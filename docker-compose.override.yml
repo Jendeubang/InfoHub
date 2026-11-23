@@ -1,0 +1,34 @@
+# 本地二次开发构建加速覆盖（自动生成，自动被 docker compose 加载）
+# 目的：绕开 Docker Hub 成品大镜像拉不动的问题，改为本地源码构建，
+#       并为 Go / npm / Playwright / protoc 依赖注入国内镜像源。
+# 上游 docker-compose.yml 不做任何修改，便于季度 rebase 升级。
+
+services:
+  app:
+    build:
+      # 精简版 Dockerfile：去掉 browserskill 阶段（需 clone GitHub + 编译 Rust，
+      # 国内不可达且对企微问答无关；二进制缺失时运行时优雅降级）
+      dockerfile: docker/Dockerfile.app.local
+      args:
+        # Go 模块代理（Dockerfile.app 已声明 ARG GOPROXY_ARG，但上游 compose 未透传）
+        GOPROXY_ARG: ${GOPROXY_ARG:-https://goproxy.cn,direct}
+        GOSUMDB_ARG: ${GOSUMDB_ARG:-off}
+        # 跳过 Rust/anydoc 工具链：省去 GitHub 下载与数分钟编译
+        # 首期 CL-01 长连接验证不需要 Office 进程内解析能力
+        WITH_ANYDOC: ${WITH_ANYDOC:-0}
+
+  frontend:
+    build:
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+
+  docreader:
+    build:
+      # 精简版 Dockerfile：grpc_health_probe 从 GitHub wget 改为本地 COPY
+      dockerfile: docker/Dockerfile.docreader.local
+      args:
+        # Dockerfile.docreader 的 sed 替换的是 "http://deb.debian.org" 整段，
+        # 因此这里必须带完整协议头，否则会生成无协议的 URI 导致 URI parse 失败。
+        APT_MIRROR: ${APT_MIRROR:-https://mirrors.tencent.com}
+        PLAYWRIGHT_DOWNLOAD_HOST: ${PLAYWRIGHT_DOWNLOAD_HOST:-https://npmmirror.com/mirrors/playwright}
+        PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST: ${PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST:-https://npmmirror.com/mirrors/playwright/webkit}
