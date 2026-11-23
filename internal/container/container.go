@@ -77,6 +77,7 @@ import (
 	seafileConnector "github.com/Tencent/WeKnora/internal/datasource/connector/seafile"
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
 	"github.com/Tencent/WeKnora/internal/event"
+	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
 	imPkg "github.com/Tencent/WeKnora/internal/im"
@@ -566,6 +567,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewHousekeepingService))
 	must(container.Invoke(startHousekeepingService))
 	logger.Debugf(ctx, "[Container] Knowledge housekeeping runner registered")
+
+	// WeCom directory sync (SPEC-ID-02, T-08) — extension layer, additive only.
+	must(container.Provide(wecomdir.NewRepository))
+	must(container.Provide(wecomdir.NewSyncService))
+	must(container.Provide(wecomdir.NewHandler))
+	must(container.Invoke(startWecomDirectorySync))
+	logger.Debugf(ctx, "[Container] WeCom directory sync registered")
 	must(container.Provide(chatpipeline.NewEventManager))
 	must(container.Invoke(chatpipeline.NewPluginSearch))
 	must(container.Invoke(chatpipeline.NewPluginRerank))
@@ -2283,6 +2291,20 @@ func startUserMachineGC(gc *sandboxalloc.UserMachineGC, cleaner interfaces.Resou
 	}()
 	cleaner.RegisterWithName("UserMachineGC", func() error {
 		close(stop)
+		return nil
+	})
+}
+
+// startWecomDirectorySync starts the hourly WeCom contacts sync (SPEC-ID-02).
+// The service owns its cron and Stop(); we only wire lifecycle into the cleaner.
+func startWecomDirectorySync(svc *wecomdir.SyncService, cleaner interfaces.ResourceCleaner) {
+	ctx := context.Background()
+	if err := svc.Start(ctx); err != nil {
+		logger.Warnf(ctx, "[Container] failed to start WeCom directory sync: %v", err)
+		return
+	}
+	cleaner.RegisterWithName("WecomDirectorySync", func() error {
+		svc.Stop(ctx)
 		return nil
 	})
 }
