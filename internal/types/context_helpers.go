@@ -55,6 +55,19 @@ func UserIDFromContext(ctx context.Context) (string, bool) {
 	return v, ok && v != ""
 }
 
+// WithBoundLocalUserID stamps the local WeKnora users.id resolved for an IM
+// identity (SPEC-ID-03/T-10). Kept separate from UserIDContextKey so the
+// synthetic IM identity (system-N) and session scoping stay unchanged.
+func WithBoundLocalUserID(ctx context.Context, userID string) context.Context {
+	return context.WithValue(ctx, BoundLocalUserIDContextKey, userID)
+}
+
+// BoundLocalUserIDFromContext extracts the bound local user id, if any.
+func BoundLocalUserIDFromContext(ctx context.Context) (string, bool) {
+	v, ok := ctx.Value(BoundLocalUserIDContextKey).(string)
+	return v, ok && v != ""
+}
+
 // WithWikiEditSource marks ctx so wiki page writes performed under it are
 // attributed to the given edit source (WikiEditSourceUser / Agent / Revert).
 // Writes without the mark are attributed to the ingest pipeline.

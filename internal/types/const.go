@@ -29,6 +29,10 @@ const (
 	// PrincipalAuthSourceContextKey records how the auth middleware verified
 	// the principal (web session, API key mode, embed, IM, MCP endpoint).
 	PrincipalAuthSourceContextKey ContextKey = "PrincipalAuthSource"
+	// BoundLocalUserIDContextKey carries the local WeKnora users.id bound to
+	// an IM identity (SPEC-ID-03/T-10). Distinct from UserIDContextKey so the
+	// synthetic IM identity remains intact; T-15 guard reads this for scoping.
+	BoundLocalUserIDContextKey ContextKey = "BoundLocalUserID"
 	// TenantAPIKeyScopeContextKey carries per-API-key operation and KB scopes.
 	TenantAPIKeyScopeContextKey ContextKey = "TenantAPIKeyScope"
 	// AuditAPIKeyContextKey carries the API key id/name for activity
