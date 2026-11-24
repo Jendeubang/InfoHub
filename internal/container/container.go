@@ -79,6 +79,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/event"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
+	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
@@ -592,6 +593,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(wecomdir.NewOAuthHandler))
 	must(container.Invoke(startWecomDirectorySync))
 	logger.Debugf(ctx, "[Container] WeCom directory sync registered")
+	// T-18 (ADR-007): manufacturing glossary for pre-retrieval query expansion.
+	glossary.SetExpander(glossary.DefaultExpander)
 	must(container.Provide(chatpipeline.NewEventManager))
 	must(container.Invoke(chatpipeline.NewPluginSearch))
 	must(container.Invoke(chatpipeline.NewPluginRerank))
