@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-24 17:45。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-24 17:52。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -48,11 +48,11 @@
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
-| 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI + T-13 子部门递归授权 + 鲁棒性评测并发修复）；GATE-0 出口 AC-13 待生产环境验证 |
+| 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI + T-13 子部门递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS 修复）；GATE-0 出口 AC-13 待生产环境验证 |
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云 qwen3.8-flash（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
-企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）。
+企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）。
 
 **红线仍在**：CL-02 签字前禁止上传任何真实受控文件（当前全是假文档）。
 
@@ -154,6 +154,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `internal/extension/docreview/`                             | 文档生命周期状态机 + 版本零容忍过滤（T-23/T-24）       |
 | `internal/extension/{imreply,glossary,fallback,admission}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入             |
 | `frontend/src/extensions/`                                  | 文档治理 UI（台账/审核/部门授权）                   |
+| `frontend/nginx.conf` / `frontend/nginx-http.conf`           | 前端 nginx 模板；动态 DNS 解析后端，避免容器 IP 漂移导致 502      |
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000146**；新增从 000147 起     |
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
 | `.workbuddy/testdata/项目快照-2026-11-24.md`                  | **当前最全状态快照**（验收表/命令/限制/待办）           |
@@ -179,4 +180,5 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - dig 注册 service 用 `Provide` 会与接口重复 provider → 用 `container.Decorate` 包装（T-15/T-23 已验证）。
 - SSE 流式帧解析边 read 边切 `\n\n` 会丢分片 → 先 read 完整流再按行解析。
 - 单例规则/服务持有请求级可变 map → 查询扩展并发触发 `fatal error: concurrent map writes`；blocked 集合必须由 `Filter` 返回、guard 局部持有（commit `c1eeb96`）。
+- 前端 nginx 启动时静态解析 `app` 并缓存 IP → app 容器重建后 IP 漂移，网页所有 `/api` 返回 502，看起来像“知识库没了”；模板已改为 `resolver 127.0.0.11` + 变量代理，运行时可先 `docker exec WeKnora-frontend nginx -s reload` 应急。
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
