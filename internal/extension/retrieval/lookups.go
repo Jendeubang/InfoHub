@@ -58,13 +58,7 @@ func (d *DBLookups) CanAccess(ctx context.Context, localUserID, kbID string) (bo
 		Where("kb_id = ?", kbID).Select("level").Scan(&level).Error; err != nil {
 		return false, fmt.Errorf("get visibility: %w", err)
 	}
-	if level == "whitelist" {
-		// Whitelist entries live in kb_visibility metadata when seeded (T-12+).
-		// Until that schema exists, fail closed.
-		return false, nil
-	}
-
-	// dept: gather the user's department ids from the synced directory.
+	// Gather the user's department ids (needed by both whitelist-dept and dept).
 	var deptIDs []int64
 	if err := d.db.WithContext(ctx).Table("user_dept_map m").
 		Joins("JOIN wecom_user u ON m.user_id = u.id").
@@ -72,6 +66,11 @@ func (d *DBLookups) CanAccess(ctx context.Context, localUserID, kbID string) (bo
 		Select("m.dept_id").Scan(&deptIDs).Error; err != nil {
 		return false, fmt.Errorf("user departments: %w", err)
 	}
+
+	if level == "whitelist" {
+		return d.whitelistAccess(ctx, localUserID, deptIDs, kbID)
+	}
+
 	if len(deptIDs) == 0 {
 		return false, nil
 	}
@@ -90,4 +89,48 @@ func (d *DBLookups) CanAccess(ctx context.Context, localUserID, kbID string) (bo
 		return false, fmt.Errorf("grant lookup: %w", err)
 	}
 	return DeptAuthorized(deptIDs, allNodes, grants), nil
+}
+
+// whitelistAccess checks kb_whitelist_entry (SPEC-AU-01, T-whitelist):
+//   - subject_type='user' with subject_id == localUserID -> allow
+//   - subject_type='dept' -> reuse T-13 ancestor-chain logic (dept entries
+//     are treated as include_children=true grants for their subtree)
+//   - no entries -> fail closed (whitelist means explicit allow only)
+func (d *DBLookups) whitelistAccess(
+	ctx context.Context, localUserID string, deptIDs []int64, kbID string,
+) (bool, error) {
+	var entries []struct {
+		SubjectType string `json:"subject_type"`
+		SubjectID   string `json:"subject_id"`
+	}
+	if err := d.db.WithContext(ctx).Table("kb_whitelist_entry").
+		Where("kb_id = ?", kbID).
+		Select("subject_type, subject_id").Scan(&entries).Error; err != nil {
+		return false, fmt.Errorf("whitelist lookup: %w", err)
+	}
+	if len(entries) == 0 {
+		return false, nil // fail closed
+	}
+
+	deptGrants := make([]DeptGrant, 0)
+	for _, e := range entries {
+		if e.SubjectType == "user" && e.SubjectID == localUserID {
+			return true, nil
+		}
+		if e.SubjectType == "dept" {
+			var id int64
+			if _, err := fmt.Sscan(e.SubjectID, &id); err == nil {
+				deptGrants = append(deptGrants, DeptGrant{DeptID: id, IncludeChildren: true})
+			}
+		}
+	}
+	if len(deptGrants) == 0 || len(deptIDs) == 0 {
+		return false, nil
+	}
+	var allNodes []DeptNode
+	if err := d.db.WithContext(ctx).Table("wecom_department").
+		Select("dept_id AS id, parent_id").Scan(&allNodes).Error; err != nil {
+		return false, fmt.Errorf("department tree: %w", err)
+	}
+	return DeptAuthorized(deptIDs, allNodes, deptGrants), nil
 }

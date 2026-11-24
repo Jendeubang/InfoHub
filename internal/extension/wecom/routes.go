@@ -15,7 +15,7 @@ type guards interface {
 // Called from internal/router/router.go at the registration point (ADR-006).
 func RegisterRoutes(
 	r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, oh *OAuthHandler,
-	dh *DepartmentsHandler, gh *GrantHandler, g guards,
+	dh *DepartmentsHandler, gh *GrantHandler, wh *WhitelistHandler, g guards,
 ) {
 	if h == nil && vh == nil && oh == nil && dh == nil && gh == nil {
 		return
@@ -49,6 +49,10 @@ func RegisterRoutes(
 		if gh != nil {
 			admin.GET("/grants", gh.ListGrants)
 			admin.PUT("/grants", gh.SetGrants)
+		}
+		if wh != nil {
+			admin.GET("/whitelist", wh.List)
+			admin.PUT("/whitelist", wh.Set)
 		}
 	}
 }
