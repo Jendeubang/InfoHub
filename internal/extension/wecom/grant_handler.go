@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// GrantHandler persists department-to-KB authorizations (T-14).
+// GrantHandler 持久化部门到知识库的授权（T-14）。
 type GrantHandler struct{ db *gorm.DB }
 
 func NewGrantHandler(db *gorm.DB) *GrantHandler { return &GrantHandler{db: db} }
@@ -22,7 +22,7 @@ type grantBody struct {
 	IncludeChildren bool    `json:"include_children"`
 }
 
-// ListGrants handles GET /api/ext/wecom/grants?kb_id=...
+// ListGrants 处理 GET /api/ext/wecom/grants?kb_id=...
 func (h *GrantHandler) ListGrants(c *gin.Context) {
 	kbID := c.Query("kb_id")
 	q := h.db.WithContext(c.Request.Context()).Table("kb_dept_grant").Select("dept_id, include_children")
@@ -40,7 +40,7 @@ func (h *GrantHandler) ListGrants(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
 }
 
-// SetGrants handles PUT /api/ext/wecom/grants — replaces all grants for a KB.
+// SetGrants 处理 PUT /api/ext/wecom/grants —— 替换某库的全部授权。
 func (h *GrantHandler) SetGrants(c *gin.Context) {
 	var body grantBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.KBID == "" {

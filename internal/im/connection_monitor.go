@@ -18,7 +18,7 @@ const (
 	defaultAlertRepeatEvery = 5 * time.Minute // suppress alert storms
 )
 
-// healthSample is one channel's status reading from a monitor pass.
+// healthSample 是监控器一轮采样中某通道的状态读数。
 type healthSample struct {
 	id        string
 	tenantID  uint64
@@ -28,7 +28,7 @@ type healthSample struct {
 	detail    string
 }
 
-// channelHealth is in-memory state for one channel; never persisted.
+// channelHealth 是某通道的内存状态；从不做持久化。
 type channelHealth struct {
 	downSince   time.Time
 	lastAlertAt time.Time
@@ -36,12 +36,12 @@ type channelHealth struct {
 	lastDetail  string
 }
 
-// ConnectionMonitor periodically checks IM adapters that implement
-// ConnectionStatusProvider and logs down/recovery events (T-04).
+// ConnectionMonitor 周期性检查实现了 ConnectionStatusProvider
+// 的 IM 适配器，并记录掉线/恢复事件（T-04）。
 //
-// Multi-replica note: only the leader replica holds a websocket channel in
-// s.channels; other replicas see no entry and simply skip it — absence is
-// never treated as "down" (service.go leader election).
+// 多副本说明：只有 leader 副本在 s.channels 中持有 websocket 通道；
+// 其他副本看不到条目就直接跳过—— absence 绝不被视为
+// 「掉线」（见 service.go 的 leader 选举）。
 type ConnectionMonitor struct {
 	svc       *Service
 	audit     interfaces.AuditLogService
@@ -66,13 +66,13 @@ func NewConnectionMonitor(svc *Service, audit interfaces.AuditLogService) *Conne
 	}
 }
 
-// Start begins the background ticker. Idempotent-safe when called once at wiring.
+// Start 启动后台 ticker。接线处只调用一次，幂等安全。
 func (m *ConnectionMonitor) Start(ctx context.Context) {
 	go func() {
 		defer close(m.done)
 		ticker := time.NewTicker(m.interval)
 		defer ticker.Stop()
-		// Check once on start so a channel already down is caught promptly.
+		// 启动时先检查一次，以便及时发现已经掉线的通道。
 		m.check(ctx)
 		for {
 			select {
@@ -86,7 +86,7 @@ func (m *ConnectionMonitor) Start(ctx context.Context) {
 	logger.Infof(ctx, "[IMHealth] monitor started (interval=%s threshold=%s)", m.interval, m.threshold)
 }
 
-// Stop halts the monitor and waits for the in-flight check to finish.
+// Stop 停止监控器并等待进行中的检查完成。
 func (m *ConnectionMonitor) Stop(ctx context.Context) {
 	close(m.stop)
 	select {
@@ -96,9 +96,9 @@ func (m *ConnectionMonitor) Stop(ctx context.Context) {
 	}
 }
 
-// check samples every adapter that exposes connection status.
+// check 对所有暴露连接状态的适配器采样。
 func (m *ConnectionMonitor) check(ctx context.Context) {
-	// Snapshot adapters under read lock; do network/audit work outside the lock.
+	// 在读锁下快照适配器；网络/审计操作放到锁外执行。
 	var samples []healthSample
 
 	m.svc.mu.RLock()
@@ -140,7 +140,7 @@ func (m *ConnectionMonitor) check(ctx context.Context) {
 			continue
 		}
 
-		// Not connected.
+		// 未连接状态。
 		if !h.wasDown {
 			h.wasDown = true
 			h.downSince = now
@@ -149,7 +149,7 @@ func (m *ConnectionMonitor) check(ctx context.Context) {
 		if downFor <= m.threshold {
 			continue
 		}
-		// >2min down: alert on first crossing, then every repeat interval.
+		// 掉线超过 2 分钟：首次跨越阈值告警，之后每 5 分钟重发。
 		if h.lastAlertAt.IsZero() || now.Sub(h.lastAlertAt) >= defaultAlertRepeatEvery {
 			h.lastAlertAt = now
 			logger.WarnWithFields(ctx, map[string]any{
@@ -164,7 +164,7 @@ func (m *ConnectionMonitor) check(ctx context.Context) {
 		}
 	}
 
-	// Drop states for channels no longer running (avoid unbounded growth).
+	// 清理已停止通道的状态（避免无界增长）。
 	for id := range m.states {
 		found := false
 		for _, s := range samples {
@@ -185,7 +185,7 @@ func (m *ConnectionMonitor) clearState(h *channelHealth) {
 	h.lastAlertAt = time.Time{}
 }
 
-// writeAudit is best-effort: a logging failure never affects monitoring.
+// writeAudit 尽力而为：日志失败绝不影响监控本身。
 func (m *ConnectionMonitor) writeAudit(ctx context.Context, s healthSample, event string, duration time.Duration) {
 	if m.audit == nil {
 		return

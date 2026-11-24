@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// validTransition encodes SPEC §6.1: (from, event) -> to.
+// validTransition 编码 SPEC §6.1 的状态转换表：(当前状态, 事件) → 目标状态。
 var validTransition = map[string]string{
 	StatusDraft + "|" + EventSubmitReview:   StatusInReview,
 	StatusInReview + "|" + EventReject:      StatusDraft,
@@ -18,7 +18,7 @@ var validTransition = map[string]string{
 	StatusSuperseded + "|" + EventArchive:   StatusArchived,
 }
 
-// NextState returns the target state for a transition, or an error if invalid.
+// NextState 返回转换的目标状态；非法转换返回错误。
 func NextState(from, event string) (string, error) {
 	to, ok := validTransition[from+"|"+event]
 	if !ok {
@@ -27,7 +27,7 @@ func NextState(from, event string) (string, error) {
 	return to, nil
 }
 
-// validateGuard checks the SPEC §6.1 guard conditions before a transition.
+// validateGuard 在状态转换前校验 SPEC §6.1 的守卫条件。
 func validateGuard(row *LifecycleRow, req TransitionRequest) error {
 	switch req.Event {
 	case EventSubmitReview:
@@ -42,7 +42,7 @@ func validateGuard(row *LifecycleRow, req TransitionRequest) error {
 		if req.EffectiveFrom == nil {
 			return fmt.Errorf("approve requires effective_from")
 		}
-		// Approver must have the owner department in scope (single-person approval).
+		// 审批人必须拥有归口部门的权限（首期单人审批）。
 		if row.OwnerDeptID != nil && !containsDept(req.ActorDeptIDs, *row.OwnerDeptID) {
 			return fmt.Errorf("approver lacks authority for owner dept %d", *row.OwnerDeptID)
 		}
@@ -67,7 +67,7 @@ func containsDept(ids []int64, target int64) bool {
 	return false
 }
 
-// IsRetrievable implements SPEC-DG-01: only published AND within validity.
+// IsRetrievable 实现 SPEC-DG-01：仅 published 且在有效期内的文档可召回。
 func IsRetrievable(row *LifecycleRow, today time.Time) bool {
 	if row == nil || row.Status != StatusPublished {
 		return false
@@ -81,7 +81,7 @@ func IsRetrievable(row *LifecycleRow, today time.Time) bool {
 	return true
 }
 
-// ExpiringSoon supports DG-04's "30 days to expiry" filter.
+// ExpiringSoon 支撑 DG-04 的「N 天内失效」筛选。
 func ExpiringSoon(row *LifecycleRow, today time.Time, within time.Duration) bool {
 	if row == nil || row.Status != StatusPublished || row.EffectiveTo == nil {
 		return false

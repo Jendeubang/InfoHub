@@ -34,7 +34,7 @@ type SetVisibilityRequest struct {
 	Level string `json:"level" binding:"required"`
 }
 
-// SetVisibility configures the level for a KB.
+// PUT /api/ext/wecom/visibility/:kb_id
 // PUT /api/ext/wecom/visibility/:kb_id
 func (h *VisibilityHandler) SetVisibility(c *gin.Context) {
 	kbID := c.Param("kb_id")

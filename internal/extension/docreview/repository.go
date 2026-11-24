@@ -13,8 +13,8 @@ type Repository struct{ db *gorm.DB }
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
-// CreateInitial inserts a draft lifecycle row for a newly uploaded document.
-// doc_no/version are parsed from the filename by the caller (T-19 parity).
+// CreateInitial 为新上传的文档插入一条 draft 生命周期记录。
+// doc_no/version 由调用方从文件名解析（与 T-19 一致）。
 func (r *Repository) CreateInitial(
 	ctx context.Context, knowledgeID, kbID string, tenantID uint64, docNo, version string, ownerDept *int64,
 ) error {
@@ -33,7 +33,7 @@ func (r *Repository) CreateInitial(
 	}).Error
 }
 
-// Get reads a lifecycle row by knowledge id.
+// Get 按文档 ID 读取生命周期记录。
 func (r *Repository) Get(ctx context.Context, knowledgeID string) (*LifecycleRow, error) {
 	var row LifecycleRow
 	err := r.db.WithContext(ctx).Table("doc_lifecycle").
@@ -48,8 +48,8 @@ func (r *Repository) Get(ctx context.Context, knowledgeID string) (*LifecycleRow
 	return &row, nil
 }
 
-// Transition applies a guarded state change with side effects in one transaction.
-// Approve side effect: older published versions of the same doc_no -> superseded.
+// Transition 在单个事务内执行带守卫的状态转换及副作用。
+// 批准发布的副作用：同 doc_no 的旧发布版本自动置为 superseded。
 func (r *Repository) Transition(ctx context.Context, req TransitionRequest) (*LifecycleRow, error) {
 	var out *LifecycleRow
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -79,7 +79,7 @@ func (r *Repository) Transition(ctx context.Context, req TransitionRequest) (*Li
 			updates["reviewed_at"] = now
 			updates["published_at"] = now
 			updates["effective_from"] = req.EffectiveFrom
-			// DG-02: supersede older published versions of the same doc_no.
+			// DG-02：将同 doc_no 的旧发布版本标记为已被替代。
 			if e := tx.Table("doc_lifecycle").
 				Where("tenant_id = ? AND doc_no = ? AND status = ? AND knowledge_id <> ?",
 					row.TenantID, row.DocNo, StatusPublished, req.KnowledgeID).
@@ -103,7 +103,7 @@ func (r *Repository) Transition(ctx context.Context, req TransitionRequest) (*Li
 	return out, err
 }
 
-// ListByStatus supports the document ledger (DG-04) and expiry sweeps.
+// ListByStatus 支撑文档台账（DG-04）与到期扫描。
 func (r *Repository) ListByStatus(ctx context.Context, status string) ([]LifecycleRow, error) {
 	var rows []LifecycleRow
 	err := r.db.WithContext(ctx).Table("doc_lifecycle").

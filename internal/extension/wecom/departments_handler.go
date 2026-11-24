@@ -9,14 +9,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// DepartmentsHandler exposes the synced WeCom department tree (T-14).
+// DepartmentsHandler 暴露已同步的企微部门树（T-14）。
 type DepartmentsHandler struct{ db *gorm.DB }
 
 func NewDepartmentsHandler(db *gorm.DB) *DepartmentsHandler {
 	return &DepartmentsHandler{db: db}
 }
 
-// List handles GET /api/v1/ext/wecom/departments.
+// List 处理 GET /api/v1/ext/wecom/departments。
 func (h *DepartmentsHandler) List(c *gin.Context) {
 	var rows []Department
 	if err := h.db.WithContext(c.Request.Context()).Table("wecom_department").
@@ -28,8 +28,8 @@ func (h *DepartmentsHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
 }
 
-// KnowledgeBases handles GET /api/v1/ext/wecom/kb-list — a lightweight list
-// for the authorization UI to pick a KB without importing upstream handler.
+// KnowledgeBases 处理 GET /api/v1/ext/wecom/kb-list —— 轻量列表，
+// 供授权 UI 选择知识库，无需引入上游 handler。
 func (h *DepartmentsHandler) KnowledgeBases(c *gin.Context) {
 	tid, ok := types.TenantIDFromContext(c.Request.Context())
 	if !ok {

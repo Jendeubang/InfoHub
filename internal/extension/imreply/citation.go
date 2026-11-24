@@ -1,8 +1,8 @@
-// Package imreply renders WeKnora citation tags into IM-readable text and
-// splits over-long replies (SPEC-CH-02/MD-05, T-03).
+// Package imreply 把 WeKnora 引用标签渲染为 IM 可读文本，
+// 并处理超长回复（SPEC-CH-02/MD-05，T-03）。
 //
-// Additive-only (ADR-006): extension package wired via an optional setter;
-// upstream cleanIMContent behavior is unchanged when no renderer is set.
+// 纯增量（ADR-006）：扩展包经可选 setter 接入；
+// 未设置渲染器时上游 cleanIMContent 行为不变。
 package imreply
 
 import (
@@ -17,14 +17,14 @@ var (
 	attrRe   = regexp.MustCompile(`([a-zA-Z_]+)="([^"]*)"`)
 )
 
-// Renderer converts model-protocol citation tags into inline readable sources.
+// Renderer 把模型协议的引用标签转为行内可读来源。
 type Renderer struct{}
 
 func NewRenderer() *Renderer { return &Renderer{} }
 
-// RenderCitations replaces <kb doc="..."/> with "【来源：...】" and
-// <web url="..." title="..."/> with a compact source mark. Idempotent:
-// plain text without tags is returned unchanged.
+// RenderCitations 把 <kb doc="..."/> 替换为 "【来源：...】"，
+// 把 <web url="..." title="..."/> 替换为精简来源标记。幂等：
+// 没有标签的纯文本原样返回。
 func (r *Renderer) RenderCitations(s string) string {
 	if s == "" || (!strings.Contains(s, "<kb") && !strings.Contains(s, "<web")) {
 		return s
@@ -59,9 +59,9 @@ func parseAttrs(raw string) map[string]string {
 	return out
 }
 
-// formatDocLabel extracts doc_no / version / effective date from a filename
-// like "WI-QA-012_A1_20260101_外观不良判定标准.md" -> "WI-QA-012 A/1".
-// Falls back to the raw name when the convention doesn't match.
+// formatDocLabel 从文件名提取 doc_no / 版本 / 生效日期，
+// 如 "WI-QA-012_A1_20260101_外观不良判定标准.md" → "WI-QA-012 A/1"。
+// 不符合命名约定时回退为原始文件名。
 func formatDocLabel(doc string) string {
 	name := doc
 	if i := strings.LastIndexAny(name, `/\\`); i >= 0 {
@@ -69,7 +69,7 @@ func formatDocLabel(doc string) string {
 	}
 	name = strings.TrimSuffix(name, ".md")
 
-	// Convention: <doc_no>_<A#>_<YYYYMMDD>_<title>
+	// 命名约定：<doc_no>_<A#>_<YYYYMMDD>_<title>
 	parts := strings.SplitN(name, "_", 4)
 	if len(parts) >= 2 {
 		docNo := parts[0]

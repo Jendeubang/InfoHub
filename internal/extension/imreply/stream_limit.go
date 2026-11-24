@@ -2,10 +2,10 @@ package imreply
 
 import "unicode/utf8"
 
-// TruncateForStream caps a streaming frame to the byte limit, keeping valid
-// UTF-8 and appending a short hint so the user knows to open Web for the rest.
-// Used by WeCom's replace-protocol stream frames where chunked multi-message
-// delivery is impossible (one streamID = one bubble, later frame replaces text).
+// TruncateForStream 把流式帧截断到字节上限，保持 UTF-8 合法，
+// 并追加简短提示告知用户去 Web 端查看完整内容。
+// 用于企微 replace 协议的流式帧：无法分片连发
+// （一个 streamID 对应一个气泡，后一帧替换前一帧）。
 func TruncateForStream(s string, limit int) string {
 	if limit <= 0 {
 		limit = DefaultChunkBytes
@@ -14,7 +14,7 @@ func TruncateForStream(s string, limit int) string {
 		return s
 	}
 
-	// Reserve room for the hint.
+	// 为提示文案预留空间。
 	hint := "……（内容过长，请在 Web 端查看完整答案）"
 	budget := limit - len(hint)
 	if budget <= 0 {

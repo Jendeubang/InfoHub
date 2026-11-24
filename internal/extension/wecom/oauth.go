@@ -12,13 +12,13 @@ import (
 	"github.com/Tencent/WeKnora/internal/im"
 )
 
-// WeCom web-app OAuth (not standard OIDC):
-//  1. GET /cgi-bin/oauth2/authorize?corpid=&redirect_uri=&response_type=code&scope=snsapi_base&state=
-//  2. GET /cgi-bin/oauth2/access_token?corpid=&corpsecret=&code=  -> access_token + userid
-//  3. (scope=snsapi_userinfo only) GET /cgi-bin/user/getuserinfo -> userid
-//
-// We use snsapi_base: silent inside WeCom workbench, no consent page —
-// matches SPEC-ID-01 "no login flash, <=2s to session".
+// 企微网页应用 OAuth（非标准 OIDC）：
+// 1. GET /cgi-bin/oauth2/authorize?corpid=...&scope=snsapi_base&state=...
+// 2. GET /cgi-bin/oauth2/access_token?corpid=...&code=... → access_token + userid
+// 3.（仅 snsapi_userinfo）GET /cgi-bin/user/getuserinfo → userid
+// 
+// 采用 snsapi_base：企微工作台内静默授权、无确认页——
+// 符合 SPEC-ID-01「无登录闪烁，≤2s 到达会话」。
 const wecomOAuthBase = "https://open.weixin.qq.com"
 
 type oauthTokenResponse struct {
@@ -29,7 +29,7 @@ type oauthTokenResponse struct {
 	ExpiresIn   int    `json:"expires_in"`
 }
 
-// BuildOAuthURL builds the WeCom web authorize URL with a signed state (CSRF).
+// BuildOAuthURL 构造带签名 state 的企微授权地址（防 CSRF）。
 func BuildOAuthURL(corpID, redirectURI, state string) string {
 	q := url.Values{}
 	q.Set("corpid", corpID)
@@ -37,13 +37,13 @@ func BuildOAuthURL(corpID, redirectURI, state string) string {
 	q.Set("response_type", "code")
 	q.Set("scope", "snsapi_base")
 	q.Set("state", state)
-	// WeCom authorize endpoint uses #wechat_redirect suffix.
+	// 企微授权端点需带 #wechat_redirect 后缀。
 	return wecomOAuthBase + "/connect/oauth2/authorize?" + q.Encode() + "#wechat_redirect"
 }
 
-// ExchangeOAuthCode exchanges an authorization code for the WeCom userid.
-// Uses the SAME corpsecret as contacts sync (self-built app secret); access
-// token here is short-lived and only used to resolve the userid.
+// ExchangeOAuthCode 用授权码换取企微 userid。
+// 使用与通讯录同步相同的 corpsecret（自建应用 secret）；此处
+// access_token 短期有效，仅用于解析 userid。
 func ExchangeOAuthCode(ctx context.Context, apiBase, corpID, corpSecret, code string) (string, error) {
 	if apiBase == "" {
 		apiBase = "https://qyapi.weixin.qq.com"
@@ -78,7 +78,7 @@ func ExchangeOAuthCode(ctx context.Context, apiBase, corpID, corpSecret, code st
 	return result.UserID, nil
 }
 
-// MarshalTokens is a small helper for the callback JSON response.
+// MarshalTokens 是回调 JSON 响应的小工具。
 func MarshalTokens(access, refresh string) string {
 	b, _ := json.Marshal(map[string]string{"access_token": access, "refresh_token": refresh})
 	return string(b)

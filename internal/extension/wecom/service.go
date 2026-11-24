@@ -22,7 +22,7 @@ const (
 	envSyncEnabled = "WECOM_DIR_SYNC_ENABLED"
 )
 
-// SyncService orchestrates directory sync (SPEC-ID-02, T-08).
+// SyncService 编排通讯录同步（SPEC-ID-02，T-08）。
 type SyncService struct {
 	repo *Repository
 	mu   sync.Mutex
@@ -40,8 +40,8 @@ func NewSyncService(repo *Repository) *SyncService {
 	}
 }
 
-// loadConfig reads credentials from env. The secret may be plaintext (dev) or
-// enc:v1:... (production, via utils.DecryptStoredSecret using SYSTEM_AES_KEY).
+// loadConfig 从环境变量读取凭据。secret 可以是明文（开发）或
+// enc:v1:...（生产，经 utils.DecryptStoredSecret + SYSTEM_AES_KEY）。
 func loadConfig() (Config, error) {
 	corpID := strings.TrimSpace(os.Getenv(envCorpID))
 	secret := strings.TrimSpace(os.Getenv(envCorpSecret))
@@ -58,13 +58,13 @@ func loadConfig() (Config, error) {
 	return Config{CorpID: corpID, CorpSecret: secret}, nil
 }
 
-// SyncEnabled reports whether periodic sync should run.
-// Disabled by default so an unconfigured install doesn't spam errors.
+// SyncEnabled 判断是否需要启动周期同步。
+// 默认关闭，避免未配置的实例刷错误日志。
 func SyncEnabled() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv(envSyncEnabled)), "true")
 }
 
-// SyncOnce runs one full sync. Safe to call manually via the API endpoint.
+// SyncOnce 执行一次完整同步；可通过 API 手动调用。
 func (s *SyncService) SyncOnce(ctx context.Context) (*SyncStats, error) {
 	cfg, err := loadConfig()
 	if err != nil {
@@ -74,7 +74,7 @@ func (s *SyncService) SyncOnce(ctx context.Context) (*SyncStats, error) {
 	started := time.Now()
 	stats := &SyncStats{SyncedAt: started}
 
-	// 1) departments
+	// 1）部门
 	depts, err := client.ListDepartments(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list departments: %w", err)
@@ -84,7 +84,7 @@ func (s *SyncService) SyncOnce(ctx context.Context) (*SyncStats, error) {
 	}
 	stats.Departments = len(depts)
 
-	// 2) users — iterate all departments, dedupe by userid (one user, many depts)
+	// 2）成员——遍历所有部门，按 userid 去重（一人多部门）
 	seen := map[string]User{}
 	for _, d := range depts {
 		users, err := client.ListUsers(ctx, d.DeptID)
@@ -92,7 +92,7 @@ func (s *SyncService) SyncOnce(ctx context.Context) (*SyncStats, error) {
 			return nil, fmt.Errorf("list users dept=%d: %w", d.DeptID, err)
 		}
 		for _, u := range users {
-			// merge dept membership for users appearing in multiple departments
+			// 同一用户出现在多个部门时合并其部门关系
 			if prev, ok := seen[u.UserID]; ok {
 				u.Department = append(prev.Department, u.Department...)
 			}
@@ -113,7 +113,7 @@ func (s *SyncService) SyncOnce(ctx context.Context) (*SyncStats, error) {
 	stats.Users = len(userList)
 	stats.Disabled = disabled
 
-	// 3) deactivate members not seen (departed employees, AC-04)
+	// 3）停用本次未出现的成员（离职，AC-04）
 	stale, err := s.repo.MarkStale(ctx, ids, started)
 	if err != nil {
 		return nil, fmt.Errorf("mark stale: %w", err)
@@ -126,7 +126,7 @@ func (s *SyncService) SyncOnce(ctx context.Context) (*SyncStats, error) {
 	return stats, nil
 }
 
-// Start registers the hourly cron. Idempotent.
+// Start 注册每小时定时任务。幂等。
 func (s *SyncService) Start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -150,14 +150,14 @@ func (s *SyncService) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop halts the scheduler and waits for in-flight syncs (used by ResourceCleaner).
+// Stop 停止调度器并等待进行中的同步（供 ResourceCleaner 调用）。
 func (s *SyncService) Stop(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.started {
 		return
 	}
-	// cron.Stop() returns a context.Context (robfig/cron v3); wait on its Done().
+	// cron.Stop() 返回 context.Context（robfig/cron v3）；等待其 Done()。
 	if !weruntime.WaitFor(s.cron.Stop().Done(), 10*time.Second) {
 		logger.Warnf(ctx, "[WecomDir] in-flight sync still running after 10s; continuing shutdown")
 	}

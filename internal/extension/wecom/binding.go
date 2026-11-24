@@ -17,12 +17,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// BindResolver auto-binds a WeCom userid to a local WeKnora account on the
-// first IM message (SPEC-ID-03, T-10). Implements im.IdentityResolver.
-//
-// Design constraints (ADR-004/006, and the session-scope invariant in
-// internal/im/service.go): we ONLY stamp a context value via the IM hook —
-// we never rewrite sessions.user_id, so existing IM session reuse keeps working.
+// BindResolver 在首次 IM 消息时把企微 userid 自动绑定到 WeKnora 本地账号
+// （SPEC-ID-03，T-10）。实现 im.IdentityResolver。
+// 
+// 设计约束（ADR-004/006，以及 internal/im/service.go 中的会话作用域不变量）：
+// 只通过 IM hook 写入一个 context 值——
+// 绝不改写 sessions.user_id，因此现有 IM 会话复用逻辑保持不变。
 type BindResolver struct {
 	db       *gorm.DB
 	userRepo interfaces.UserRepository
@@ -32,13 +32,13 @@ func NewBindResolver(db *gorm.DB, userRepo interfaces.UserRepository) *BindResol
 	return &BindResolver{db: db, userRepo: userRepo}
 }
 
-// Resolve implements im.IdentityResolver.
-// Rules:
-//  1. Disabled WeCom member (离职) -> refuse (no local account, AC-04).
-//  2. Already bound + local user active + tenant matches -> return it (idempotent).
-//  3. Unbound -> auto-create a local shadow account and bind it (auto mode).
-//  4. Concurrency: conditional UPDATE ... WHERE local_user_id IS NULL; on
-//     RowsAffected=0 re-read (another goroutine won the race).
+// Resolve 实现 im.IdentityResolver。
+// 规则：
+// 1. 企微成员已离职（disabled）→ 拒绝（不创建本地账号，AC-04）。
+// 2. 已绑定 + 本地用户 active + 租户匹配 → 直接返回（幂等）。
+// 3. 未绑定 → 自动创建本地影子账号并绑定（自动模式）。
+// 4. 并发：条件 UPDATE ... WHERE local_user_id IS NULL；
+//    RowsAffected=0 时重读（另一个 goroutine 抢先绑定）。
 func (r *BindResolver) Resolve(
 	ctx context.Context, msg *im.IncomingMessage, channel *im.IMChannel,
 ) (*types.User, error) {
@@ -48,7 +48,7 @@ func (r *BindResolver) Resolve(
 	userid := msg.UserID
 	tenantID := channel.TenantID
 
-	// 1) Read the WeCom mirror row.
+	// 1）读取企微镜像记录。
 	var row struct {
 		ID           string
 		UserID       string
@@ -64,8 +64,8 @@ func (r *BindResolver) Resolve(
 		return nil, fmt.Errorf("lookup wecom_user %s: %w", userid, err)
 	}
 	if row.ID == "" {
-		// Not in synced directory (e.g. external group member): no binding,
-		// upstream synthetic IM identity stays in effect.
+		// 不在同步目录中（如外部群成员）：不绑定，
+		// 上游合成 IM 身份继续生效。
 		return nil, nil
 	}
 	if row.Status == "disabled" {
@@ -73,7 +73,7 @@ func (r *BindResolver) Resolve(
 		return nil, fmt.Errorf("wecom user %s is disabled", userid)
 	}
 
-	// 2) Already bound -> validate local account and return.
+	// 2）已绑定 → 校验本地账号并返回。
 	if row.LocalUserID != nil && *row.LocalUserID != "" {
 		u, err := r.userRepo.GetUserByID(ctx, *row.LocalUserID)
 		if err != nil {
@@ -85,8 +85,8 @@ func (r *BindResolver) Resolve(
 		return nil, fmt.Errorf("bound user %s inactive or wrong tenant", *row.LocalUserID)
 	}
 
-	// 3) Auto-create a local shadow account (no login possible).
-	// Username/Email must be unique and within column limits (types/user.go).
+	// 3）自动创建本地影子账号（不可登录）。
+	// Username/Email 必须唯一且在列长度限制内（types/user.go）。
 	digest := sha256.Sum256([]byte(userid))
 	short := hex.EncodeToString(digest[:])[:16]
 	local := &types.User{
@@ -101,7 +101,7 @@ func (r *BindResolver) Resolve(
 		return nil, fmt.Errorf("create local user for %s: %w", userid, err)
 	}
 
-	// 4) Conditional backfill (idempotent under concurrency).
+	// 4）条件回填（并发下幂等）。
 	res := r.db.WithContext(ctx).Table("wecom_user").
 		Where("userid = ? AND (local_user_id IS NULL OR local_user_id = '')", userid).
 		Updates(map[string]any{
@@ -112,7 +112,7 @@ func (r *BindResolver) Resolve(
 		return nil, fmt.Errorf("bind wecom user %s: %w", userid, res.Error)
 	}
 	if res.RowsAffected == 0 {
-		// Another goroutine bound first — re-read and use the winner's account.
+		// 另一个 goroutine 先绑定——重读并使用胜出者的账号。
 		var winner string
 		if e := r.db.WithContext(ctx).Table("wecom_user").
 			Where("userid = ?", userid).Select("local_user_id").Scan(&winner).Error; e != nil {
@@ -130,7 +130,7 @@ func (r *BindResolver) Resolve(
 	return local, nil
 }
 
-// HashMobile is shared with the directory sync service for conflict matching.
+// HashMobile 与通讯录同步服务共用，用于冲突匹配。
 func HashMobile(mobile string) string {
 	if mobile == "" {
 		return ""

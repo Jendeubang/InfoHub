@@ -4,15 +4,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// rbacGuards is defined in package router; we accept the two guard funcs it
-// exposes through a small local interface to avoid an import cycle.
+// rbacGuards 定义在 router 包；这里用本地小接口接收它暴露的两个
+// guard 方法，避免循环导入。
 type guards interface {
 	Admin() gin.HandlerFunc
 	Viewer() gin.HandlerFunc
 }
 
-// RegisterRoutes mounts the contacts-sync endpoint under /api/ext/wecom.
-// Called from internal/router/router.go at the registration point (ADR-006).
+// RegisterRoutes 把通讯录同步接口挂载到 /api/ext/wecom。
+// 由 internal/router/router.go 在注册点调用（ADR-006）。
 func RegisterRoutes(
 	r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, oh *OAuthHandler,
 	dh *DepartmentsHandler, gh *GrantHandler, wh *WhitelistHandler, g guards,
@@ -20,8 +20,8 @@ func RegisterRoutes(
 	if h == nil && vh == nil && oh == nil && dh == nil && gh == nil {
 		return
 	}
-	// OAuth endpoints must be public: the browser isn't logged in yet.
-	// They are self-protected by a signed one-time state (CSRF/replay).
+	// OAuth 端点必须公开：浏览器此时尚未登录。
+	// 它们通过一次性签名 state 自保护（防 CSRF/重放）。
 	if oh != nil {
 		oauth := r.Group("/ext/wecom/oauth")
 		{
@@ -32,12 +32,12 @@ func RegisterRoutes(
 
 	ext := r.Group("/ext/wecom")
 	{
-		// Read-only data for the authorization UI (Viewer+).
+		// 供授权 UI 读取的只读数据（Viewer+）。
 		if dh != nil {
 			ext.GET("/departments", g.Viewer(), dh.List)
 			ext.GET("/kb-list", g.Viewer(), dh.KnowledgeBases)
 		}
-		// Mutating endpoints stay Admin.
+		// 会修改数据的接口保持 Admin 权限。
 		admin := ext.Group("", g.Admin())
 		if h != nil {
 			admin.POST("/contacts/sync", h.TriggerSync)
