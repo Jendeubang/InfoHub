@@ -79,6 +79,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/event"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
+	"github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
@@ -2111,6 +2112,8 @@ func registerIMService(
 	imService.SetIdentityResolver(wecomdir.NewBindResolver(db, userRepo))
 	// T-03 (SPEC-CH-02/MD-05): render citation tags + split over-long replies.
 	imPkg.SetReplyRenderer(imreply.DefaultRenderer{})
+	// T-22 (SPEC-MD-06): replace no-evidence answers at the final boundary.
+	imPkg.SetAnswerGuard(fallback.NewGuard())
 
 	imService.RegisterAdapterFactory("wecom", wecom.NewFactory())
 	imService.RegisterAdapterFactory("feishu", feishu.NewFactory(feishu.RegionFeishu))

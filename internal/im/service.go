@@ -2931,6 +2931,17 @@ loop:
 	finalErr := qaErr
 	noVisibleContent := !streamedAny && strings.TrimSpace(resolvedAnswer) == ""
 	authServices := append([]imMCPAuthService(nil), mcpAuthServices...)
+
+	// T-22 (SPEC-MD-06/ERR-07): guard against answers with no cited evidence.
+	// Optional hook; nil keeps upstream behavior. Applied before display and
+	// DB persistence so IM users and the stored message stay consistent.
+	if guard := GetAnswerGuard(); guard != nil && !noVisibleContent {
+		if replaced, ok := guard.Replace(answer, len(assistantMsg.KnowledgeReferences), false); ok {
+			answer = replaced
+			parts.Answer = replaced
+			logger.Warnf(ctx, "[IM] low-confidence answer replaced with no-evidence fallback")
+		}
+	}
 	bufMu.Unlock()
 
 	outCtx := imOutboundContext(ctx)
