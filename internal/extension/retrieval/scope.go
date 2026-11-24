@@ -107,12 +107,16 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 	return nil
 }
 
-// LifecycleRule is the future hook for status=published / validity filtering
-// (T-23, MS2). No lifecycle columns exist yet (Chunk.Status is an index
-// state, not a doc status), so the default rule is a no-op. The interface
-// exists so ADR-004/005's "one funnel for all three filters" holds structurally.
+// LifecycleRule filters status=published + validity at the guard funnel
+// (ADR-005). T-23 replaces the no-op with a real doc_lifecycle-backed rule.
 type LifecycleRule interface {
 	Filter(ctx context.Context, kbID string, params *types.SearchParams) error
+}
+
+// ResultFilter is an OPTIONAL extension of LifecycleRule: post-filters search
+// results when SearchParams has no exclusion field (upstream limitation).
+type ResultFilter interface {
+	FilterResults([]*types.SearchResult) []*types.SearchResult
 }
 
 type noopLifecycleRule struct{}
