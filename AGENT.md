@@ -70,6 +70,13 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 6. **术语改写（ADR-007）**：同义词词典为配置数据，在检索前做 Query 改写与 OR 扩展，不得塞进 prompt。
 7. **Code Review 门禁**：每个 PR 必须标注 SPEC-ID；无来源实现一律拒绝。
 8. **板块完成即同步文档（用户明确要求）**：每完成一个功能板块/任务，**同一回合内**更新 AGENT.md（状态/澄清项/下一步/文件索引）+ 项目快照 + 每日日志，再提交 commit。禁止"先汇报完成、文档以后补"——文档滞后视为交付缺陷。细则见 `.workbuddy/memory/MEMORY.md`。
+9. **本地多模态环境（VLM/ASR）**：
+   - VLM：Ollama `qwen3-vl:2b`（1.89GB），知识库 vlm_config 绑定 model_id `d1bf3e21-e1be-4091-8610-ca5bc15fc086`
+   - ASR：faster-whisper-small + FastAPI 包装（`scripts/local_asr_service.py`），监听 `127.0.0.1:9000`，知识库 asr_config 绑定 model_id `723a8f78-e7f9-4409-b8f6-a547f6364bfc`
+   - `.env` 的 `SSRF_WHITELIST_EXTRA` 已含 `host.docker.internal`（必须与 compose 默认值合并，否则覆盖）
+   - **启动顺序**：先起 ASR 服务（用 envs/default 的 python：`~/.workbuddy/binaries/python/envs/default/Scripts/python.exe scripts/local_asr_service.py`），再确保 Ollama 双栈监听，最后 docker compose up
+   - ASR 服务绕过 faster-whisper 的 av 解码（av 19 不兼容），改用 imageio-ffmpeg 转 16kHz WAV → numpy
+   - 两个模型都验证过：图片上传触发 VLM 描述入库、音频上传触发 ASR 转写入库
 
 ---
 
