@@ -49,32 +49,38 @@ func (g *GuardService) SetLifecycleRule(rule LifecycleRule) {
 	}
 }
 
-// apply 在这个唯一漏斗中执行三类过滤：
+// apply 在这个唯一漏斗中执行两类过滤：
 // 1. 权限范围（当前已启用）
 // 2. 生命周期状态 + 有效期（T-23/MS2 前仅有框架）
-func (g *GuardService) apply(ctx context.Context, kbID string, params *types.SearchParams) error {
+//
+// 返回的 blocked 集合是本次请求局部变量，绝不共享给其他并发请求。
+func (g *GuardService) apply(ctx context.Context, kbID string, params *types.SearchParams) (map[string]bool, error) {
 	if err := g.scope.Apply(ctx, kbID, params); err != nil {
 		// Warning（如 dept 模式未配置授权）仅审计、放行。
 		if w, ok := err.(*Warning); ok {
 			g.recordAudit(ctx, kbID, "retrieval.guard_warning", w.Message)
 		} else {
 			g.recordDenial(ctx, kbID, err)
-			return err
+			return nil, err
 		}
 	}
-	if err := g.lifecycle.Filter(ctx, kbID, params); err != nil {
+	blocked, err := g.lifecycle.Filter(ctx, kbID, params)
+	if err != nil {
 		g.recordDenial(ctx, kbID, err)
-		return err
+		return nil, err
 	}
-	return nil
+	return blocked, nil
 }
 
 // postFilter 应用可选的结果级生命周期过滤（T-23/T-24）。
 // 调用方未指定 KnowledgeIDs 时，仅靠前置过滤无法排除不可召回文档——
-// 上游 SearchParams 没有排除字段。
-func (g *GuardService) postFilter(results []*types.SearchResult) []*types.SearchResult {
+// 上游 SearchParams 没有排除字段。blocked 来自 apply 的请求级返回值。
+func (g *GuardService) postFilter(blocked map[string]bool, results []*types.SearchResult) []*types.SearchResult {
+	if len(blocked) == 0 {
+		return results
+	}
 	if rf, ok := g.lifecycle.(ResultFilter); ok {
-		return rf.FilterResults(results)
+		return rf.FilterResults(blocked, results)
 	}
 	return results
 }
@@ -83,14 +89,15 @@ func (g *GuardService) postFilter(results []*types.SearchResult) []*types.Search
 func (g *GuardService) HybridSearch(
 	ctx context.Context, id string, params types.SearchParams,
 ) ([]*types.SearchResult, error) {
-	if err := g.apply(ctx, id, &params); err != nil {
+	blocked, err := g.apply(ctx, id, &params)
+	if err != nil {
 		return nil, err
 	}
 	results, err := g.KnowledgeBaseService.HybridSearch(ctx, id, params)
 	if err != nil {
 		return nil, err
 	}
-	return g.postFilter(results), nil
+	return g.postFilter(blocked, results), nil
 }
 
 // HybridSearchWithRerank 同样加守卫——HTTP API 直接调用它，
@@ -98,7 +105,8 @@ func (g *GuardService) HybridSearch(
 func (g *GuardService) HybridSearchWithRerank(
 	ctx context.Context, id string, params types.SearchParams,
 ) (*types.RetrievalResult, error) {
-	if err := g.apply(ctx, id, &params); err != nil {
+	blocked, err := g.apply(ctx, id, &params)
+	if err != nil {
 		return nil, err
 	}
 	result, err := g.KnowledgeBaseService.HybridSearchWithRerank(ctx, id, params)
@@ -106,7 +114,7 @@ func (g *GuardService) HybridSearchWithRerank(
 		return nil, err
 	}
 	if result != nil {
-		result.Results = g.postFilter(result.Results)
+		result.Results = g.postFilter(blocked, result.Results)
 	}
 	return result, nil
 }
