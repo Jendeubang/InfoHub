@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/logger"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -338,6 +339,12 @@ func (c *LongConnClient) EndStream(ctx context.Context, incoming *im.IncomingMes
 }
 
 func (c *LongConnClient) sendStreamFrame(incoming *im.IncomingMessage, streamID, content string, finish bool) error {
+	// T-03: cap every stream frame (replace protocol can't split into multiple
+	// bubbles). Renderer registered => truncate over-long frames with a Web hint.
+	if r := im.GetReplyRenderer(); r != nil && r.ChunkLimit() > 0 {
+		content = imreply.TruncateForStream(content, r.ChunkLimit())
+	}
+
 	var reqID string
 	if incoming.Extra != nil {
 		reqID = incoming.Extra["req_id"]
