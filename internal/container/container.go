@@ -77,6 +77,7 @@ import (
 	seafileConnector "github.com/Tencent/WeKnora/internal/datasource/connector/seafile"
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
 	"github.com/Tencent/WeKnora/internal/handler"
@@ -2094,6 +2095,8 @@ func registerIMService(
 	// T-10 (SPEC-ID-03): bind WeCom userid to a local account on first IM message.
 	// Setter-only hook — upstream IM behavior unchanged when resolver is nil.
 	imService.SetIdentityResolver(wecomdir.NewBindResolver(db, userRepo))
+	// T-03 (SPEC-CH-02/MD-05): render citation tags + split over-long replies.
+	imPkg.SetReplyRenderer(imreply.DefaultRenderer{})
 
 	imService.RegisterAdapterFactory("wecom", wecom.NewFactory())
 	imService.RegisterAdapterFactory("feishu", feishu.NewFactory(feishu.RegionFeishu))

@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/logger"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -297,13 +298,37 @@ func (a *WebhookAdapter) SendReply(ctx context.Context, incoming *im.IncomingMes
 		return fmt.Errorf("get access token: %w", err)
 	}
 
+	// T-03: split over-long markdown replies into consecutive messages.
+	if r := im.GetReplyRenderer(); r != nil && r.ChunkLimit() > 0 {
+		parts := imreply.SplitReply(reply.Content, r.ChunkLimit())
+		if len(parts) > 1 {
+			for _, part := range parts {
+				clone := *reply
+				clone.Content = part
+				if e := a.sendReplyWithToken(ctx, accessToken, incoming, &clone); e != nil {
+					return e
+				}
+			}
+			return nil
+		}
+	}
+
+	return a.sendReplyWithToken(ctx, accessToken, incoming, reply)
+}
+
+// sendReplyWithToken sends one reply using an already-fetched access token.
+// Extracted so the T-03 chunking loop can reuse the same token across parts.
+func (a *WebhookAdapter) sendReplyWithToken(
+	ctx context.Context, accessToken string, incoming *im.IncomingMessage, reply *im.ReplyMessage,
+) error {
 	// For group chats, try sending to the group via appchat API first.
 	// This works for groups created via /cgi-bin/appchat/create.
 	if incoming.ChatType == im.ChatTypeGroup && incoming.ChatID != "" {
-		if err := a.sendToAppChat(ctx, accessToken, incoming.ChatID, reply); err == nil {
+		appErr := a.sendToAppChat(ctx, accessToken, incoming.ChatID, reply)
+		if appErr == nil {
 			return nil
 		}
-		logger.Debugf(ctx, "[WeCom] appchat/send failed for chat=%s, falling back to touser: %v", incoming.ChatID, err)
+		logger.Debugf(ctx, "[WeCom] appchat/send failed for chat=%s, falling back to touser: %v", incoming.ChatID, appErr)
 	}
 
 	// Fallback (or direct message): send to the user directly.
