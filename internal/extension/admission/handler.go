@@ -14,7 +14,7 @@ type Handler struct{ repo *DLQRepository }
 
 func NewHandler(repo *DLQRepository) *Handler { return &Handler{repo: repo} }
 
-// ListDLQ handles GET /api/ext/admission/dlq
+// ListDLQ 处理 GET /api/ext/admission/dlq
 func (h *Handler) ListDLQ(c *gin.Context) {
 	tenantID, ok := types.TenantIDFromContext(c.Request.Context())
 	if !ok {
@@ -30,7 +30,7 @@ func (h *Handler) ListDLQ(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
 }
 
-// ResolveDLQ handles POST /api/ext/admission/dlq/:id/resolve
+// ResolveDLQ 处理 POST /api/ext/admission/dlq/:id/resolve
 func (h *Handler) ResolveDLQ(c *gin.Context) {
 	if err := h.repo.Resolve(c.Request.Context(), c.Param("id")); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
@@ -39,7 +39,7 @@ func (h *Handler) ResolveDLQ(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
-// DescribeRule returns the admission rules for the frontend (ERR-11/12 hints).
+// DescribeRule 返回给前端的准入规则（ERR-11/12 的提示文案）。
 // GET /api/ext/admission/rules
 func (h *Handler) DescribeRule(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{

@@ -26,9 +26,9 @@ const (
 	defaultFrontendBase  = "http://localhost"
 )
 
-// OAuthHandler implements WeCom web-app OAuth (T-07, CL-10, ADR-008).
-// It mirrors the existing OIDC callback contract so the frontend's
-// #oidc_result= handler works unchanged (AC-03: no login flash).
+// OAuthHandler 实现企微网页 OAuth（T-07，CL-10，ADR-008）。
+// 沿用现有 OIDC 回调契约，使前端的
+// #oidc_result= 处理逻辑无需改动（AC-03：无登录闪烁）。
 type OAuthHandler struct {
 	db        *gorm.DB
 	userRepo  interfaces.UserRepository
@@ -43,8 +43,8 @@ func NewOAuthHandler(
 	return &OAuthHandler{db: db, userRepo: userRepo, tokenRepo: tokenRepo, audit: audit}
 }
 
-// Start redirects the browser to WeCom web authorization.
-// GET /api/ext/wecom/oauth/start?redirect_uri=<frontend callback>
+// Start 把浏览器重定向到企微网页授权。
+// GET /api/ext/wecom/oauth/start?redirect_uri=<前端回调>
 func (h *OAuthHandler) Start(c *gin.Context) {
 	cfg, err := loadConfig()
 	if err != nil {
@@ -55,7 +55,7 @@ func (h *OAuthHandler) Start(c *gin.Context) {
 	if redirectURI == "" {
 		redirectURI = frontendBase() + "/"
 	}
-	// Sign a short-lived state to bind this browser (CSRF, replay protection).
+	// 签署短期 state 绑定当前浏览器（防 CSRF/重放）。
 	state, err := utils.SignOIDCState(&utils.OIDCStatePayload{
 		Nonce:       uuid.New().String(),
 		RedirectURI: redirectURI,
@@ -72,8 +72,8 @@ func (h *OAuthHandler) Start(c *gin.Context) {
 	c.Redirect(http.StatusFound, target)
 }
 
-// Callback exchanges code for WeCom userid, resolves the bound local user,
-// issues WeKnora tokens and redirects to the frontend with #oidc_result=.
+// Callback 用 code 换 userid，解析已绑定的本地用户，
+// 签发 WeKnora token 并带 #oidc_result= 重定向回前端。
 // GET /api/ext/wecom/oauth/callback?code=&state=
 func (h *OAuthHandler) Callback(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -122,8 +122,8 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 	if localUserID == "" {
-		// Not bound yet: user must first @ the bot in WeCom (T-10 auto-binding),
-		// or an admin binds them explicitly (future work). Fail closed.
+		// 尚未绑定：用户须先在企微 @ 机器人（T-10 自动绑定），
+		// 或由管理员显式绑定（后续工作）。此处 fail-closed。
 		h.redirectError(ctx, c, fe, "not_bound", "WeCom account not linked to a local user")
 		return
 	}
@@ -158,7 +158,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 	c.Redirect(http.StatusFound, fe+"#oidc_result="+url.QueryEscape(string(payload)))
 }
 
-// resolveLocalUser looks up the bound local user for a WeCom userid.
+// resolveLocalUser 按企微 userid 查找已绑定的本地用户。
 func (h *OAuthHandler) resolveLocalUser(ctx context.Context, wecomUserID string) (string, string, error) {
 	var localID, status string
 	err := h.db.WithContext(ctx).Table("wecom_user").
@@ -171,8 +171,8 @@ func (h *OAuthHandler) resolveLocalUser(ctx context.Context, wecomUserID string)
 	return localID, status, nil
 }
 
-// issueTokens signs JWTs with JWT_SECRET and persists them (mirrors upstream
-// generateTokensForTenant; kept here to remain additive).
+// issueTokens 用 JWT_SECRET 签发 JWT 并持久化（参照上游
+// generateTokensForTenant；保留在此以保持纯增量）。
 func (h *OAuthHandler) issueTokens(ctx context.Context, user *types.User) (string, string, error) {
 	secret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
 	if secret == "" {

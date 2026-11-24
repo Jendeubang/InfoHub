@@ -1,6 +1,6 @@
 import type { RouteRecordRaw } from 'vue-router'
 
-// 文档治理页面（T-14/T-25/T-26）—— additively merged into /platform children.
+// 文档治理页面（T-14/T-25/T-26）—— 增量合并到 /platform 的子路由。
 export const extensionRoutes: RouteRecordRaw[] = [
   {
     path: 'doc-governance',

@@ -7,31 +7,31 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// ScopeGuard decides whether a caller may search a KB and, if so, narrows the
-// search scope. This is the single permission funnel for IM and Web (ADR-004/005).
+// ScopeGuard 判断调用方是否可以检索知识库，并在允许时收窄检索范围。
+// 这是 IM 与 Web 共用的唯一权限漏斗（ADR-004/005）。
 type ScopeGuard struct {
 	visibility VisibilityLookup
 	grants     GrantLookup
 }
 
-// VisibilityLookup reads the KB visibility level (public/dept/whitelist).
+// VisibilityLookup 读取知识库的可见性级别（public/dept/whitelist）。
 type VisibilityLookup interface {
 	Level(ctx context.Context, kbID string) (string, error)
 }
 
-// GrantLookup answers "may this local user see this KB via department grant?".
+// GrantLookup 判断该本地用户是否能通过部门授权访问此知识库。
 type GrantLookup interface {
 	CanAccess(ctx context.Context, localUserID, kbID string) (bool, error)
 }
 
-// GrantConfigured is an optional capability: whether ANY grant row exists for
-// a KB. Used for graceful rollout (fail-open only when unconfigured).
+// GrantConfigured 是可选能力：判断知识库是否存在任何授权记录。
+// 用于渐进式上线（仅在未配置授权时放行）。
 type GrantConfigured interface {
 	HasAnyGrant(ctx context.Context, kbID string) (bool, error)
 }
 
-// Warning is a non-blocking signal: the guard records an audit entry but lets
-// the search proceed. Used for the "dept mode but no grants configured" case.
+// Warning 是非阻塞信号：guard 记录审计日志但放行检索。
+// 用于「dept 模式但尚未配置授权」的场景。
 type Warning struct{ Message string }
 
 func (w *Warning) Error() string { return w.Message }
@@ -45,11 +45,10 @@ func NewScopeGuard(v VisibilityLookup, g GrantLookup) *ScopeGuard {
 	return &ScopeGuard{visibility: v, grants: g}
 }
 
-// Apply narrows params in place. Returns an error to fail closed.
+// Apply 就地收窄检索参数；返回错误时表示拒绝（fail-closed）。
 //
-// Identity resolution: IM carries BoundLocalUserID (T-10); Web falls back to
-// UserIDContextKey. System admins bypass scope narrowing (upstream already
-// authorizes them; guard does not duplicate that check).
+// 身份解析：IM 携带 BoundLocalUserID（T-10），Web 回退到 UserIDContextKey。
+// 系统管理员跳过收窄（上游已完成授权，guard 不重复校验）。
 func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.SearchParams) error {
 	if params == nil {
 		return nil
@@ -60,7 +59,7 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 		return fmt.Errorf("visibility lookup: %w", err)
 	}
 
-	// public: no narrowing.
+	// public：无需收窄。
 	if level == "public" {
 		return nil
 	}
@@ -70,10 +69,9 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 		uid, _ = types.UserIDFromContext(ctx)
 	}
 
-	// Graceful rollout: if the KB has NO grant rows at all, authorization is
-	// not configured yet. Allow the search regardless of identity, but signal
-	// a warning so the guard records an audit entry. Fail-open ONLY for the
-	// unconfigured case — never when grants exist and exclude this user.
+	// 渐进式上线：若知识库完全没有授权记录，说明授权尚未配置。
+	// 此时无论身份如何都放行，但发出警告让 guard 记录审计。
+	// 仅在未配置时 fail-open；一旦存在授权且不包含该用户，必定拒绝。
 	if probe, ok := g.grants.(GrantConfigured); ok {
 		configured, err := probe.HasAnyGrant(ctx, kbID)
 		if err != nil {
@@ -84,11 +82,11 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 		}
 	}
 
-	// Grants ARE configured — from here on fail closed.
+	// 已配置授权——从此处开始严格拒绝（fail-closed）。
 	if uid == "" {
 		return fmt.Errorf("no local identity for scoped KB %s (fail-closed)", kbID)
 	}
-	// Synthetic IM users (system-N) have no department mapping -> deny.
+	// IM 合成用户（system-N）没有部门映射，直接拒绝。
 	if types.IsSyntheticUserID(uid) {
 		return fmt.Errorf("synthetic identity %s cannot access scoped KB %s", uid, kbID)
 	}
@@ -101,20 +99,20 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 		return fmt.Errorf("user %s denied access to KB %s (visibility=%s)", uid, kbID, level)
 	}
 
-	// Keep id in the KB set: upstream pickPrimary requires it (knowledgebase_search.go:261).
-	// Narrowing KnowledgeIDs here flows down to every engine's WHERE via
-	// buildRetrievalParams -> RetrieveParams -> repository filters.
+	// 保留 id 在知识库集合中：上游 pickPrimary 依赖它（knowledgebase_search.go:261）。
+	// 此处收窄 KnowledgeIDs 会经 buildRetrievalParams → RetrieveParams
+	// 下推到各检索引擎的 WHERE 条件。
 	return nil
 }
 
-// LifecycleRule filters status=published + validity at the guard funnel
-// (ADR-005). T-23 replaces the no-op with a real doc_lifecycle-backed rule.
+// LifecycleRule 在 guard 漏斗中执行 status=published 与有效期过滤（ADR-005）。
+// T-23 用基于 doc_lifecycle 的真实规则替换了原来的空实现。
 type LifecycleRule interface {
 	Filter(ctx context.Context, kbID string, params *types.SearchParams) error
 }
 
-// ResultFilter is an OPTIONAL extension of LifecycleRule: post-filters search
-// results when SearchParams has no exclusion field (upstream limitation).
+// ResultFilter 是 LifecycleRule 的可选扩展：当 SearchParams 没有排除字段时
+// （上游限制），对检索结果做后置过滤。
 type ResultFilter interface {
 	FilterResults([]*types.SearchResult) []*types.SearchResult
 }

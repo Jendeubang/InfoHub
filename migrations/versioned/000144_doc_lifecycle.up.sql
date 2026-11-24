@@ -1,6 +1,6 @@
--- Migration: 000144_doc_lifecycle
--- Description: Document lifecycle state machine for controlled quality docs (SPEC-DG-01/§6.1, T-23)
--- Additive: independent table keyed by knowledge_id; upstream knowledges table untouched.
+-- 迁移：000144_doc_lifecycle
+-- 说明：受控质量文件的生命周期状态机（SPEC-DG-01/§6.1，T-23）
+-- 纯增量：以 knowledge_id 关联的独立表，不改动上游 knowledges 表。
 DO $$ BEGIN RAISE NOTICE '[Migration 000144] Creating doc_lifecycle'; END $$;
 
 CREATE TABLE IF NOT EXISTS doc_lifecycle (
@@ -30,7 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_doc_lifecycle_doc_no ON doc_lifecycle(tenant_id, 
 CREATE INDEX IF NOT EXISTS idx_doc_lifecycle_status ON doc_lifecycle(status);
 CREATE INDEX IF NOT EXISTS idx_doc_lifecycle_kb ON doc_lifecycle(knowledge_base_id);
 CREATE INDEX IF NOT EXISTS idx_doc_lifecycle_expiry ON doc_lifecycle(effective_to) WHERE status='published';
--- Enforce one published version per doc_no (SPEC-DG-02) at DB level.
+-- 在数据库层强制同一 doc_no 只有一个发布版本（SPEC-DG-02）。
 CREATE UNIQUE INDEX IF NOT EXISTS idx_doc_lifecycle_one_published
     ON doc_lifecycle(tenant_id, doc_no) WHERE status='published';
 

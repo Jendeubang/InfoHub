@@ -26,7 +26,7 @@ func TestExpand(t *testing.T) {
 	if len(got) == 0 {
 		t.Fatal("expected expansions for slang query")
 	}
-	// Must contain the canonical-term replacement.
+	// 必须包含规范词替换后的变体。
 	found := false
 	for _, v := range got {
 		if v == "飞边高度超过多少判不良" {
@@ -37,7 +37,7 @@ func TestExpand(t *testing.T) {
 		t.Errorf("canonical variant missing: %v", got)
 	}
 
-	// Already canonical -> no variants (avoid duplicate retrieval work).
+	// 已是规范词 → 不生成变体（避免重复检索）。
 	if v := Expand("飞边判定标准是什么", 3); len(v) != 0 {
 		t.Errorf("canonical query should not expand: %v", v)
 	}

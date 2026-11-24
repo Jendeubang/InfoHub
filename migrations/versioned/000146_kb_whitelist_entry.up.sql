@@ -1,6 +1,6 @@
--- Migration: 000146_kb_whitelist_entry
--- Description: Whitelist entries for SPEC-AU-01 (whitelist visibility level)
--- Additive: independent table; kb_visibility.level='whitelist' activates it.
+-- 迁移：000146_kb_whitelist_entry
+-- 说明：SPEC-AU-01 的白名单记录（whitelist 可见性级别）
+-- 纯增量：独立表；kb_visibility.level='whitelist' 时启用。
 DO $$ BEGIN RAISE NOTICE '[Migration 000146] Creating kb_whitelist_entry'; END $$;
 
 CREATE TABLE IF NOT EXISTS kb_whitelist_entry (

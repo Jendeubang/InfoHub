@@ -1,6 +1,6 @@
-// Package fallback implements low-confidence answer guarding (SPEC-MD-06,
-// ERR-07/08/09, T-22). Additive-only: optional hook at the IM final-answer
-// boundary; no changes to the LLM prompt or retrieval pipeline.
+// Package fallback 实现低置信度答案守卫（SPEC-MD-06，
+// ERR-07/08/09，T-22）。纯增量：在 IM 最终答案边界挂可选 hook，
+// 不改动 LLM prompt 或检索链路。
 package fallback
 
 import (
@@ -10,28 +10,28 @@ import (
 )
 
 const (
-	// NoEvidenceReply is used when the model produced text but cited nothing.
-	// It never invents content and offers a concrete next step (SPEC-MD-06.2).
+	// NoEvidenceReply 用于模型生成了文本却没有任何引用的情况。
+	// 它绝不编造内容，并给出明确的下一步（SPEC-MD-06.2）。
 	NoEvidenceReply = "知识库中没有找到可引用的相关内容，因此我不能给出确定答案。" +
 		"请换个问法，或联系质量部确认是否有对应文件。"
 
-	// TimeoutReply accompanies ERR-08: model timed out, show raw retrieval only.
+	// TimeoutReply 对应 ERR-08：模型超时，仅展示检索原文。
 	TimeoutReply = "AI 生成超时，以下为检索到的原文片段（未经 AI 汇总）："
 )
 
-// Guard decides whether an answer needs fallback replacement.
+// Guard 判断答案是否需要兜底替换。
 type Guard struct {
-	// MinAnswerRunes: shorter answers with zero citations are suspicious.
+	// MinAnswerRunes：过短且零引用的答案也可疑。
 	MinAnswerRunes int
 }
 
 func NewGuard() *Guard { return &Guard{MinAnswerRunes: 8} }
 
-// NeedsFallback reports whether an answer should be replaced.
-// Rules (all must hold to trigger):
-//   - answer has substantive text (not empty/fallback already)
-//   - answer carries no citation markers (<kb .../> or IM source link)
-//   - not already a fallback string
+// NeedsFallback 判断答案是否应被替换。
+// 触发条件（须同时满足）：
+// - 答案有实质文本（非空、非已是兜底）
+// - 答案没有任何引用标记（<kb .../> 或 IM 来源链接）
+// - 尚未是兜底文本
 func (g *Guard) NeedsFallback(answer string, citationCount int, isAlreadyFallback bool) bool {
 	if isAlreadyFallback || citationCount > 0 {
 		return false
@@ -43,7 +43,7 @@ func (g *Guard) NeedsFallback(answer string, citationCount int, isAlreadyFallbac
 	return len([]rune(s)) >= g.MinAnswerRunes
 }
 
-// Replace returns the guarded answer.
+// Replace 返回守卫处理后的答案。
 func (g *Guard) Replace(answer string, citationCount int, isAlreadyFallback bool) (string, bool) {
 	if !g.NeedsFallback(answer, citationCount, isAlreadyFallback) {
 		return answer, false
@@ -51,9 +51,9 @@ func (g *Guard) Replace(answer string, citationCount int, isAlreadyFallback bool
 	return NoEvidenceReply, true
 }
 
-// DegradeWithRefs builds an ERR-08/09 degradation reply from retrieved
-// snippets when the model timed out or is unavailable. Never invents content:
-// only uses the raw Content of the provided references.
+// DegradeWithRefs 在模型超时/不可用时，用检索片段构造
+// ERR-08/09 降级回复。绝不编造内容：
+// 只使用传入引用的原始 Content。
 func DegradeWithRefs(err error, refs []string, maxRefs int) (string, bool) {
 	if err == nil || len(refs) == 0 {
 		return "", false
@@ -76,9 +76,9 @@ func DegradeWithRefs(err error, refs []string, maxRefs int) (string, bool) {
 	return out, true
 }
 
-// Degrade converts a QA failure + retrieved references into an ERR-08/09
-// degradation reply. Called from the IM final-answer boundary where the
-// assistant message already holds its retrieval results.
+// Degrade 把 QA 失败 + 已检索引用转成 ERR-08/09 降级回复。
+// 在 IM 最终答案边界调用，此时助手消息已持有检索结果。
+// 
 func Degrade(err error, refs types.References) (string, bool) {
 	if err == nil || len(refs) == 0 {
 		return "", false

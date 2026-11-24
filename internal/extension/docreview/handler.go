@@ -10,11 +10,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// filenameRe parses "WI-QA-012_A1_20260101_外观不良判定标准.md"
+// filenameRe 解析受控文件名，如 "WI-QA-012_A1_20260101_外观不良判定标准.md"
 var filenameRe = regexp.MustCompile(`^([A-Za-z0-9\-]+)_([AB]\d+)_(\d{8})_`)
 
-// ParseFilename extracts doc_no, version and effective date from a controlled
-// filename. Falls back to empty fields when the convention doesn't match.
+// ParseFilename 从受控文件名中提取 doc_no、版本和生效日期；
+// 文件名不符合命名约定时返回空字段。
 func ParseFilename(name string) (docNo, version string, effective *time.Time) {
 	n := name
 	if i := strings.LastIndexAny(n, `/\\`); i >= 0 {
@@ -43,7 +43,7 @@ type transitionBody struct {
 	Reason        string `json:"reason"`
 }
 
-// Transition handles POST /api/ext/doc/:knowledge_id/transition
+// Transition 处理 POST /api/ext/doc/:knowledge_id/transition
 func (h *Handler) Transition(c *gin.Context) {
 	var body transitionBody
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -73,7 +73,7 @@ func (h *Handler) Transition(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }
 
-// Get handles GET /api/ext/doc/:knowledge_id
+// Get 处理 GET /api/ext/doc/:knowledge_id
 func (h *Handler) Get(c *gin.Context) {
 	row, err := h.repo.Get(c.Request.Context(), c.Param("knowledge_id"))
 	if err != nil {
@@ -83,7 +83,7 @@ func (h *Handler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }
 
-// Ledger handles GET /api/ext/doc/ledger?status=&expiring_days=30
+// Ledger 处理 GET /api/ext/doc/ledger?status=&expiring_days=30
 func (h *Handler) Ledger(c *gin.Context) {
 	status := strings.TrimSpace(c.Query("status"))
 	if status == "" {
@@ -94,7 +94,7 @@ func (h *Handler) Ledger(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
-	// DG-04: filter expiring within N days when asked.
+	// DG-04：按需筛选 N 天内即将失效的文档。
 	if days := c.Query("expiring_days"); days != "" {
 		var n int
 		if _, e := fmt.Sscan(days, &n); e == nil {

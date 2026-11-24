@@ -11,8 +11,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// VisibilityRepository manages KB visibility levels (migration 000142, SPEC-AU-01).
-// Levels: public (all) / dept (department-only, default) / whitelist (explicit users).
+// VisibilityRepository 管理知识库可见性级别（迁移 000142，SPEC-AU-01）。
+// 级别：public（全员）/ dept（仅部门，默认）/ whitelist（指定用户）。
 type VisibilityRepository struct {
 	db *gorm.DB
 }
@@ -21,8 +21,8 @@ func NewVisibilityRepository(db *gorm.DB) *VisibilityRepository {
 	return &VisibilityRepository{db: db}
 }
 
-// validLevel enforces the CHECK constraint at the application layer too,
-// giving a clear error instead of a raw DB violation.
+// validLevel 在应用层也执行 CHECK 约束，
+// 给出清晰错误而不是原始数据库报错。
 func validLevel(level string) bool {
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "public", "dept", "whitelist":

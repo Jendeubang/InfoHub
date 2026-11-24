@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// TestClientTokenCacheAndListDepartments verifies:
-//  1. token is fetched once and reused (5-min margin caching)
-//  2. department list decodes the WeCom errcode envelope correctly
+// TestClientTokenCacheAndListDepartments 验证：
+// 1. token 只获取一次并复用（5 分钟边际缓存）
+// 2. 部门列表能正确解析企微 errcode 信封
 func TestClientTokenCacheAndListDepartments(t *testing.T) {
 	var tokenCalls int32
 
@@ -37,7 +37,7 @@ func TestClientTokenCacheAndListDepartments(t *testing.T) {
 	client := NewClient(Config{
 		CorpID:  "corp-test",
 		APIBase: srv.URL,
-		// corpsecret is empty here; gettoken handler ignores it
+		// 此处 corpsecret 为空；gettoken 处理器忽略它
 	})
 	ctx := context.Background()
 
@@ -49,7 +49,7 @@ func TestClientTokenCacheAndListDepartments(t *testing.T) {
 		t.Fatalf("unexpected departments: %+v", depts)
 	}
 
-	// second call should reuse cached token
+	// 第二次调用应复用缓存的 token
 	if _, err := client.ListDepartments(ctx); err != nil {
 		t.Fatalf("second ListDepartments: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestClientTokenCacheAndListDepartments(t *testing.T) {
 	}
 }
 
-// TestClientListUsers verifies department_id is passed and errcode is surfaced.
+// TestClientListUsers 验证 department_id 已传入且 errcode 能上抛。
 func TestClientListUsers(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

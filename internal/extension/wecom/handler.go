@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Handler exposes manual sync trigger (TAD §5.2: POST /api/ext/wecom/contacts/sync).
+// Handler 暴露手动同步触发接口（TAD §5.2：POST /api/ext/wecom/contacts/sync）。
 type Handler struct {
 	svc *SyncService
 }
@@ -15,9 +15,9 @@ func NewHandler(svc *SyncService) *Handler {
 	return &Handler{svc: svc}
 }
 
-// TriggerSync runs a synchronous directory sync and returns stats.
-// Admin-only (wired via rbacGuards.Admin() in routes.go) — directory data
-// is sensitive and sync changes access scope.
+// TriggerSync 执行同步并返回统计。
+// 仅管理员可用（routes.go 中经 rbacGuards.Admin() 接线）——
+// 通讯录数据敏感，同步会改变访问范围。
 func (h *Handler) TriggerSync(c *gin.Context) {
 	ctx := c.Request.Context()
 	stats, err := h.svc.SyncOnce(ctx)

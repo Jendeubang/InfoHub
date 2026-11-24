@@ -9,14 +9,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// LifecycleRule implements retrieval.LifecycleRule: filters out documents
-// that are not published or outside their validity window (ADR-005).
-//
-// Two-stage enforcement (both at the single guard funnel):
-//  1. Filter(): narrow params.KnowledgeIDs when the caller specified a subset.
-//  2. BlockedKnowledgeIDs(): the set of non-retrievable IDs; the guard applies
-//     it as a post-filter to search results (upstream SearchParams has no
-//     exclusion field, so pre-filter alone cannot guarantee AC-06).
+// LifecycleRule 实现 retrieval.LifecycleRule：过滤掉未发布或不有效期内
+// 的文档（ADR-005）。
+// 
+// 两阶段执行（均在唯一 guard 漏斗内）：
+// 1. Filter()：调用方指定文档子集时收窄 params.KnowledgeIDs。
+// 2. BlockedKnowledgeIDs()：不可召回的 ID 集合；guard 将其作为
+//    检索结果后置过滤（上游 SearchParams 没有排除字段，
+//    仅靠前置过滤无法保证 AC-06）。
 type LifecycleRule struct {
 	db      *gorm.DB
 	blocked map[string]bool // per-request blocked set (set by Filter, read by guard)
@@ -26,9 +26,9 @@ func NewLifecycleRule(db *gorm.DB) *LifecycleRule {
 	return &LifecycleRule{db: db, blocked: make(map[string]bool)}
 }
 
-// Filter computes the non-retrievable set for this KB and narrows explicit
-// KnowledgeIDs. Thread-safety: guard creates one rule per request in T-24
-// wiring; if shared, guard must serialize (documented at wiring point).
+// Filter 计算本知识库不可召回的文档集合，并收窄显式指定的
+// KnowledgeIDs。线程安全：T-24 接线时 guard 为每次请求创建一个规则；
+// 若共享实例，guard 必须串行化（接线处已说明）。
 func (r *LifecycleRule) Filter(ctx context.Context, kbID string, params *types.SearchParams) error {
 	if params == nil {
 		return nil
@@ -80,12 +80,12 @@ func (r *LifecycleRule) Filter(ctx context.Context, kbID string, params *types.S
 	return nil
 }
 
-// IsBlocked reports whether a knowledge id must be removed from results.
+// IsBlocked 判断某文档 ID 是否需要从结果中移除。
 func (r *LifecycleRule) IsBlocked(knowledgeID string) bool {
 	return r.blocked != nil && r.blocked[knowledgeID]
 }
 
-// FilterResults removes blocked documents from search results (post-filter).
+// FilterResults 从检索结果中剔除被拦截的文档（后置过滤）。
 func (r *LifecycleRule) FilterResults(results []*types.SearchResult) []*types.SearchResult {
 	if len(r.blocked) == 0 {
 		return results

@@ -27,11 +27,11 @@ func TestRenderCitationsWebAndIdempotent(t *testing.T) {
 	if !strings.Contains(out, "【来源：示例】") || strings.Contains(out, "<web") {
 		t.Errorf("web tag render failed: %s", out)
 	}
-	// Idempotent: rendering an already-rendered string changes nothing.
+	// 幂等性：已渲染的字符串再次渲染不变。
 	if again := r.RenderCitations(out); again != out {
 		t.Errorf("not idempotent: %q -> %q", out, again)
 	}
-	// Plain text untouched.
+	// 纯文本保持不变。
 	plain := "普通答案，没有引用标签"
 	if r.RenderCitations(plain) != plain {
 		t.Error("plain text was modified")
@@ -54,7 +54,7 @@ func TestSplitReplyLong(t *testing.T) {
 	if !strings.Contains(parts[0], "（1/") || !strings.HasSuffix(parts[len(parts)-1], "/"+itoa(len(parts))+"）") {
 		t.Errorf("missing part labels: first=%q last=%q", parts[0][:20], parts[len(parts)-1][len(parts[len(parts)-1])-20:])
 	}
-	// Every part must be valid UTF-8 and within a sane byte bound.
+	// 每片必须是合法 UTF-8 且字节数在合理范围内。
 	for i, p := range parts {
 		if !utf8.ValidString(p) {
 			t.Errorf("part %d invalid utf8", i)

@@ -1,13 +1,13 @@
-// Package docreview implements the document lifecycle state machine
-// (SPEC-DG-01 §6.1) and controlled-version filtering (SPEC-DG-02, T-23/T-24).
-//
-// Additive-only: independent doc_lifecycle table (migration 000144), no
-// upstream knowledges changes; wired into retrieval/guard via LifecycleRule.
+// Package docreview 实现文档生命周期状态机
+// （SPEC-DG-01 §6.1）与受控版本过滤（SPEC-DG-02，T-23/T-24）。
+// 
+// 纯增量实现：独立的 doc_lifecycle 表（迁移 000144），不改动
+// 上游 knowledges 表；通过 LifecycleRule 接入 retrieval/guard。
 package docreview
 
 import "time"
 
-// Status values from SPEC §6.1.
+// 状态取值来自 SPEC §6.1。
 const (
 	StatusDraft      = "draft"
 	StatusInReview   = "in_review"
@@ -17,7 +17,7 @@ const (
 	StatusArchived   = "archived"
 )
 
-// LifecycleRow is one document's lifecycle record.
+// LifecycleRow 是单篇文档的生命周期记录。
 type LifecycleRow struct {
 	ID              string     `json:"id"`
 	KnowledgeID     string     `json:"knowledge_id"`
@@ -37,7 +37,7 @@ type LifecycleRow struct {
 	PublishedAt     *time.Time `json:"published_at,omitempty"`
 }
 
-// Transition events (SPEC §6.1 table).
+// 状态转换事件（SPEC §6.1 表格）。
 const (
 	EventSubmitReview  = "submit_review"
 	EventReject        = "reject"
@@ -48,16 +48,16 @@ const (
 	EventArchive       = "archive"
 )
 
-// TransitionRequest carries the event and the guard-condition data.
+// TransitionRequest 携带事件及守卫条件所需的数据。
 type TransitionRequest struct {
 	KnowledgeID  string
 	Event        string
 	ActorID      string
 	ActorDeptIDs []int64
-	// Approve guards
+	// 批准发布的守卫条件
 	EffectiveFrom *time.Time
-	// Reject / deactivate guards
+	// 驳回 / 停用的守卫条件
 	Reason string
-	// New-version link
+	// 新版本关联
 	SupersedesKnowledgeID string
 }

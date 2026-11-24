@@ -7,9 +7,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 )
 
-// sendChunkedReply splits an over-long reply into independent stream bubbles.
-// Each call to LongConnClient.SendReply allocates a fresh streamID, so multiple
-// calls render as consecutive messages in WeCom (replace semantics do not
+// sendChunkedReply 把超长回复拆成多个独立 stream 气泡发送。
+// 每次调用 LongConnClient.SendReply 都会分配新的 streamID，
+// 因此多次调用在企微里显示为连续消息（replace 语义不跨 streamID）。
 // apply across different stream IDs).
 func (a *WSAdapter) sendChunkedReply(
 	ctx context.Context, incoming *im.IncomingMessage, reply *im.ReplyMessage, limit int,

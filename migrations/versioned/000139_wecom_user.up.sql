@@ -1,5 +1,5 @@
--- Migration: 000139_wecom_user
--- Description: WeCom user mirror for identity binding and deactivation (SPEC-ID-02/03)
+-- 迁移：000139_wecom_user
+-- 说明：企微成员镜像，用于身份绑定与离职停用（SPEC-ID-02/03）
 DO $$ BEGIN RAISE NOTICE '[Migration 000139] Creating wecom_user'; END $$;
 
 CREATE TABLE IF NOT EXISTS wecom_user (

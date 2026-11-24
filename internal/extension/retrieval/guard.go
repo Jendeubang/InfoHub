@@ -1,10 +1,10 @@
-// Package retrieval implements the single retrieval guard funnel (ADR-004/005).
-//
-// It decorates interfaces.KnowledgeBaseService and applies permission
-// narrowing to HybridSearch / HybridSearchWithRerank — the single convergence
-// point used by Web, IM, Agent, FAQ and HTTP API (12 call sites verified).
-// All other interface methods are forwarded via Go embedding, so upstream
-// behavior is untouched (additive-only, ADR-006).
+// Package retrieval 实现唯一的检索 guard 漏斗（ADR-004/005）。
+// 
+// 它装饰 interfaces.KnowledgeBaseService，对 HybridSearch /
+// HybridSearchWithRerank 施加权限收窄——这是 Web、IM、Agent、FAQ 与
+// HTTP API 的唯一汇聚点（已核实 12 处调用）。
+// 其余接口方法通过 Go 嵌入自动转发，因此上游行为不受影响
+// （纯增量，ADR-006）。
 package retrieval
 
 import (
@@ -17,9 +17,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
-// GuardService wraps a KnowledgeBaseService with a permission guard.
-// Embedding the interface means unmodified methods forward to inner
-// automatically; we override only the two retrieval methods.
+// GuardService 为 KnowledgeBaseService 包装一层权限守卫。
+// 嵌入接口意味着未重写的方法自动转发给内部实现；
+// 这里只重写两个检索方法。
 type GuardService struct {
 	interfaces.KnowledgeBaseService // embedded: all other methods forward
 	scope                          *ScopeGuard
@@ -27,7 +27,7 @@ type GuardService struct {
 	audit                          interfaces.AuditLogService
 }
 
-// NewGuardService builds the guarded service.
+// NewGuardService 构造带守卫的服务。
 func NewGuardService(
 	inner interfaces.KnowledgeBaseService,
 	scope *ScopeGuard,
@@ -41,20 +41,20 @@ func NewGuardService(
 	}
 }
 
-// SetLifecycleRule replaces the no-op lifecycle rule with a real one
-// (T-23/T-24 doc_lifecycle-backed rule). Called at DI wiring only.
+// SetLifecycleRule 用真实规则替换空实现
+// （T-23/T-24 基于 doc_lifecycle 的规则）。仅在 DI 接线处调用。
 func (g *GuardService) SetLifecycleRule(rule LifecycleRule) {
 	if rule != nil {
 		g.lifecycle = rule
 	}
 }
 
-// apply runs all three filter families at this one funnel:
-//  1. permission scope (active now)
-//  2. lifecycle status + validity (framework only until T-23/MS2)
+// apply 在这个唯一漏斗中执行三类过滤：
+// 1. 权限范围（当前已启用）
+// 2. 生命周期状态 + 有效期（T-23/MS2 前仅有框架）
 func (g *GuardService) apply(ctx context.Context, kbID string, params *types.SearchParams) error {
 	if err := g.scope.Apply(ctx, kbID, params); err != nil {
-		// Warning (e.g. dept mode unconfigured) = audit only, allow through.
+		// Warning（如 dept 模式未配置授权）仅审计、放行。
 		if w, ok := err.(*Warning); ok {
 			g.recordAudit(ctx, kbID, "retrieval.guard_warning", w.Message)
 		} else {
@@ -69,9 +69,9 @@ func (g *GuardService) apply(ctx context.Context, kbID string, params *types.Sea
 	return nil
 }
 
-// postFilter applies the optional result-level lifecycle filter (T-23/T-24).
-// Pre-filter alone cannot exclude non-retrievable docs when the caller didn't
-// specify KnowledgeIDs — upstream SearchParams has no exclusion field.
+// postFilter 应用可选的结果级生命周期过滤（T-23/T-24）。
+// 调用方未指定 KnowledgeIDs 时，仅靠前置过滤无法排除不可召回文档——
+// 上游 SearchParams 没有排除字段。
 func (g *GuardService) postFilter(results []*types.SearchResult) []*types.SearchResult {
 	if rf, ok := g.lifecycle.(ResultFilter); ok {
 		return rf.FilterResults(results)
@@ -79,7 +79,7 @@ func (g *GuardService) postFilter(results []*types.SearchResult) []*types.Search
 	return results
 }
 
-// HybridSearch is the guarded override.
+// HybridSearch 是带守卫的重写方法。
 func (g *GuardService) HybridSearch(
 	ctx context.Context, id string, params types.SearchParams,
 ) ([]*types.SearchResult, error) {
@@ -93,8 +93,8 @@ func (g *GuardService) HybridSearch(
 	return g.postFilter(results), nil
 }
 
-// HybridSearchWithRerank is also guarded — the HTTP API calls this directly,
-// so leaving it unguarded would bypass the funnel.
+// HybridSearchWithRerank 同样加守卫——HTTP API 直接调用它，
+// 不设防会绕过整个漏斗。
 func (g *GuardService) HybridSearchWithRerank(
 	ctx context.Context, id string, params types.SearchParams,
 ) (*types.RetrievalResult, error) {
@@ -111,13 +111,13 @@ func (g *GuardService) HybridSearchWithRerank(
 	return result, nil
 }
 
-// recordDenial writes an access_denied audit entry.
+// recordDenial 写入一条 access_denied 审计记录。
 func (g *GuardService) recordDenial(ctx context.Context, kbID string, reason error) {
 	g.recordAudit(ctx, kbID, "retrieval.access_denied", fmt.Sprintf("%v", reason))
 }
 
-// recordAudit writes an audit entry when available. Auditing is best-effort:
-// a logging failure must never turn a clean decision into a 500.
+// recordAudit 在审计服务可用时写入记录。审计尽力而为：
+// 日志失败绝不能把一个正常判定变成 500 错误。
 func (g *GuardService) recordAudit(ctx context.Context, kbID, action, message string) {
 	if g.audit == nil {
 		return
