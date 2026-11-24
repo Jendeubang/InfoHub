@@ -5,6 +5,8 @@ package fallback
 
 import (
 	"strings"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 const (
@@ -47,4 +49,55 @@ func (g *Guard) Replace(answer string, citationCount int, isAlreadyFallback bool
 		return answer, false
 	}
 	return NoEvidenceReply, true
+}
+
+// DegradeWithRefs builds an ERR-08/09 degradation reply from retrieved
+// snippets when the model timed out or is unavailable. Never invents content:
+// only uses the raw Content of the provided references.
+func DegradeWithRefs(err error, refs []string, maxRefs int) (string, bool) {
+	if err == nil || len(refs) == 0 {
+		return "", false
+	}
+	if maxRefs <= 0 {
+		maxRefs = 3
+	}
+	out := TimeoutReply
+	n := maxRefs
+	if len(refs) < n {
+		n = len(refs)
+	}
+	for i := 0; i < n; i++ {
+		snippet := refs[i]
+		if len(snippet) > 300 {
+			snippet = snippet[:300] + "…"
+		}
+		out += "\n\n" + snippet
+	}
+	return out, true
+}
+
+// Degrade converts a QA failure + retrieved references into an ERR-08/09
+// degradation reply. Called from the IM final-answer boundary where the
+// assistant message already holds its retrieval results.
+func Degrade(err error, refs types.References) (string, bool) {
+	if err == nil || len(refs) == 0 {
+		return "", false
+	}
+	snippets := make([]string, 0, len(refs))
+	for _, r := range refs {
+		if r == nil {
+			continue
+		}
+		text := r.Content
+		if text == "" {
+			text = r.MatchedContent
+		}
+		if text == "" {
+			text = r.KnowledgeTitle
+		}
+		if text != "" {
+			snippets = append(snippets, text)
+		}
+	}
+	return DegradeWithRefs(err, snippets, 3)
 }

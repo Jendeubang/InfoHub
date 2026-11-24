@@ -22,6 +22,7 @@ import (
 
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/config"
+	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
@@ -2950,6 +2951,11 @@ loop:
 		fallback := imNoAnswerFallback
 		if finalErr != nil {
 			fallback = imQAFailureReply(finalErr)
+			// T-22/ERR-08/09: when the model failed but retrieval succeeded,
+			// degrade to raw retrieved snippets instead of a generic error.
+			if degraded, ok := imfallback.Degrade(finalErr, assistantMsg.KnowledgeReferences); ok {
+				fallback = degraded
+			}
 		}
 		finalDisplay = fallback
 		if answer == "" {

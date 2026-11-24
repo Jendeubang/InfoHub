@@ -1,6 +1,10 @@
 package fallback
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+)
 
 func TestNeedsFallback(t *testing.T) {
 	g := NewGuard()
@@ -34,5 +38,18 @@ func TestReplace(t *testing.T) {
 	got, changed = g.Replace(keep, 2, false)
 	if changed || got != keep {
 		t.Errorf("cited answer should be kept: %q changed=%v", got, changed)
+	}
+}
+
+func TestDegradeWithRefs(t *testing.T) {
+	got, ok := DegradeWithRefs(context.DeadlineExceeded, []string{"A级面>0.05mm判不良", "B级面>0.10mm"}, 2)
+	if !ok || !strings.Contains(got, "超时") || !strings.Contains(got, "A级面") {
+		t.Errorf("degrade reply wrong: %q ok=%v", got, ok)
+	}
+	if _, ok := DegradeWithRefs(nil, []string{"x"}, 2); ok {
+		t.Error("nil error should not degrade")
+	}
+	if _, ok := DegradeWithRefs(context.DeadlineExceeded, nil, 2); ok {
+		t.Error("no refs should not degrade")
 	}
 }
