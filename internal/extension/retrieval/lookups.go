@@ -76,21 +76,18 @@ func (d *DBLookups) CanAccess(ctx context.Context, localUserID, kbID string) (bo
 		return false, nil
 	}
 
-	// A grant row matching any of the user's departments, or a parent grant
-	// with include_children where the user's dept is a descendant.
-	var n int64
-	err := d.db.WithContext(ctx).Table("kb_dept_grant g").
-		Where("g.kb_id = ?", kbID).
-		Where(`(
-			g.dept_id IN ? OR
-			(g.include_children = true AND EXISTS (
-				SELECT 1 FROM wecom_department d
-				WHERE d.dept_id IN ? AND d.parent_id = g.dept_id
-			))
-		)`, deptIDs, deptIDs).
-		Count(&n).Error
-	if err != nil {
+	// T-13: load full department tree + this KB's grants, then evaluate
+	// ancestor-chain authorization with a pure, unit-tested function.
+	var allNodes []DeptNode
+	if err := d.db.WithContext(ctx).Table("wecom_department").
+		Select("dept_id AS id, parent_id").Scan(&allNodes).Error; err != nil {
+		return false, fmt.Errorf("department tree: %w", err)
+	}
+	var grants []DeptGrant
+	if err := d.db.WithContext(ctx).Table("kb_dept_grant").
+		Where("kb_id = ?", kbID).
+		Select("dept_id, include_children").Scan(&grants).Error; err != nil {
 		return false, fmt.Errorf("grant lookup: %w", err)
 	}
-	return n > 0, nil
+	return DeptAuthorized(deptIDs, allNodes, grants), nil
 }
