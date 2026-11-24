@@ -40,7 +40,7 @@ func (h *WhitelistHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
 }
 
-// Set handles PUT /api/ext/wecom/whitelist — replaces all entries for a KB.
+// Set 处理 PUT /api/ext/wecom/whitelist —— 替换某库的全部白名单记录。
 func (h *WhitelistHandler) Set(c *gin.Context) {
 	var body whitelistBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.KBID == "" {

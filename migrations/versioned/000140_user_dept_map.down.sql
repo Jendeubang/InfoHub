@@ -1,2 +1,2 @@
--- Migration 000140 down: drop the user-department relation table.
+-- 迁移 000140 回滚：删除用户-部门关系表。
 DROP TABLE IF EXISTS user_dept_map;

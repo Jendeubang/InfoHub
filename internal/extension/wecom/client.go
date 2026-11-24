@@ -12,9 +12,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 )
 
-// Client is a minimal WeCom Contacts API client.
-// Token caching logic mirrors internal/im/wecom/webhook_adapter.go:400-446,
-// adapted for the address-book secret. Uses im.DecodeIMResponse for errcode handling.
+// Client 是精简的企微通讯录 API 客户端。
+// Token 缓存逻辑参照 internal/im/wecom/webhook_adapter.go:400-446，
+// 适配通讯录 secret；用 im.DecodeIMResponse 处理 errcode。
 type Client struct {
 	config Config
 
@@ -24,7 +24,7 @@ type Client struct {
 	http      *http.Client
 }
 
-// NewClient constructs a Contacts API client from the (decrypted) config.
+// NewClient 用（已解密的）配置构造通讯录 API 客户端。
 func NewClient(config Config) *Client {
 	return &Client{
 		config: config,
@@ -32,7 +32,7 @@ func NewClient(config Config) *Client {
 	}
 }
 
-// accessToken fetches and caches a token with a 5-minute safety margin.
+// accessToken 获取并缓存 token，预留 5 分钟安全边际。
 func (c *Client) accessToken(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -82,7 +82,7 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 	return c.token, nil
 }
 
-// getJSON performs an authenticated GET and decodes the WeCom envelope.
+// getJSON 发起带鉴权的 GET 并解析企微响应信封。
 func (c *Client) getJSON(ctx context.Context, path string, query url.Values, target any) error {
 	token, err := c.accessToken(ctx)
 	if err != nil {
@@ -110,8 +110,8 @@ func (c *Client) getJSON(ctx context.Context, path string, query url.Values, tar
 	return nil
 }
 
-// ListDepartments fetches the full department tree.
-// Note: WeCom /department/list returns all departments in one call (no pagination).
+// ListDepartments 拉取完整部门树。
+// 注意：企微 /department/list 一次返回全部部门（无分页）。
 func (c *Client) ListDepartments(ctx context.Context) ([]Department, error) {
 	var result struct {
 		ErrCode    int          `json:"errcode"`
@@ -127,9 +127,9 @@ func (c *Client) ListDepartments(ctx context.Context) ([]Department, error) {
 	return result.Department, nil
 }
 
-// ListUsers fetches all users with full details. WeCom /user/list (no fetch_child)
-// requires iterating departments; /user/simplelist is lighter but lacks mobile/status.
-// We use /user/list with department_id per the API contract.
+// ListUsers 拉取成员详情。企微 /user/list（不设 fetch_child）
+// 需要遍历部门；/user/simplelist 更轻量但缺少 mobile/status。
+// 按 API 约定使用 /user/list + department_id。
 func (c *Client) ListUsers(ctx context.Context, deptID int64) ([]User, error) {
 	q := url.Values{}
 	q.Set("department_id", fmt.Sprintf("%d", deptID))

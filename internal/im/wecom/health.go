@@ -7,7 +7,7 @@ import (
 )
 
 // IsConnected reports whether the long connection currently holds a socket.
-// Additive method on the existing type — longconn.go is untouched.
+// IsConnected 报告长连接当前是否持有 socket。
 func (c *LongConnClient) IsConnected() bool {
 	if c == nil {
 		return false
@@ -25,8 +25,8 @@ func (c *LongConnClient) BotID() string {
 	return c.botID
 }
 
-// ConnectionStatus implements im.ConnectionStatusProvider on the WS adapter.
-// lastSeen is the observation time supplied by the monitor's success path;
+// lastSeen 由监控器在采样成功时提供；这里仅在连接健康时返回当前时间，
+// 否则返回零值，以便监控器区分「从未连接」与「健康」。
 // here we return "now" only when connected, else zero so the monitor can tell
 // a never-connected channel from a healthy one.
 func (a *WSAdapter) ConnectionStatus() (bool, time.Time, string) {

@@ -1,2 +1,2 @@
--- Migration 000145 down: drop the upload DLQ table.
+-- 迁移 000145 回滚：删除上传 DLQ 表。
 DROP TABLE IF EXISTS upload_dlq;

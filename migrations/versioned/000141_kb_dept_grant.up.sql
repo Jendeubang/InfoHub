@@ -1,5 +1,5 @@
--- Migration: 000141_kb_dept_grant
--- Description: Department-to-knowledge-base authorization with child-department inheritance (SPEC-AU-02)
+-- 迁移：000141_kb_dept_grant
+-- 说明：部门到知识库的授权，含子部门继承（SPEC-AU-02）
 DO $$ BEGIN RAISE NOTICE '[Migration 000141] Creating kb_dept_grant'; END $$;
 
 CREATE TABLE IF NOT EXISTS kb_dept_grant (

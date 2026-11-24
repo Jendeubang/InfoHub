@@ -1,5 +1,5 @@
--- Migration: 000142_kb_visibility
--- Description: Knowledge-base visibility level (public/dept/whitelist), default dept (SPEC-AU-01)
+-- 迁移：000142_kb_visibility
+-- 说明：知识库可见性级别（public/dept/whitelist），默认 dept（SPEC-AU-01）
 DO $$ BEGIN RAISE NOTICE '[Migration 000142] Creating kb_visibility'; END $$;
 
 CREATE TABLE IF NOT EXISTS kb_visibility (

@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Repository persists synced directory data into migrations 000138-000140.
+// Repository 把同步的通讯录数据写入迁移 000138-000140 的表。
 type Repository struct {
 	db *gorm.DB
 }
@@ -20,7 +20,7 @@ func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{db: db}
 }
 
-// UpsertDepartments writes the department tree. parent_id=0 means root.
+// UpsertDepartments 写入部门树；parent_id=0 表示根节点。
 func (r *Repository) UpsertDepartments(ctx context.Context, depts []Department, at time.Time) error {
 	if len(depts) == 0 {
 		return nil
@@ -44,8 +44,8 @@ func (r *Repository) UpsertDepartments(ctx context.Context, depts []Department, 
 		Create(&rows).Error
 }
 
-// UpsertUsers writes members and their dept relations in one transaction.
-// mobile is SHA-256 hashed (ERR-20: plaintext PII never stored).
+// UpsertUsers 在单个事务内写入成员及其部门关系。
+// 手机号做 SHA-256 哈希（ERR-20：绝不存明文 PII）。
 func (r *Repository) UpsertUsers(ctx context.Context, users []User, at time.Time) (disabled int, err error) {
 	if len(users) == 0 {
 		return 0, nil
@@ -63,7 +63,7 @@ func (r *Repository) UpsertUsers(ctx context.Context, users []User, at time.Time
 				mobileHash = hex.EncodeToString(sum[:])
 			}
 
-			// Upsert wecom_user by userid
+			// 按 userid upsert wecom_user
 			if e := tx.Table("wecom_user").Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "userid"}},
 				DoUpdates: clause.AssignmentColumns([]string{"name", "status", "mobile_hash", "synced_at", "updated_at"}),
@@ -77,14 +77,14 @@ func (r *Repository) UpsertUsers(ctx context.Context, users []User, at time.Time
 				return fmt.Errorf("upsert user %s: %w", u.UserID, e)
 			}
 
-			// Resolve local UUID for the user
+			// 解析该用户的本地 UUID
 			var userPK string
 			if e := tx.Table("wecom_user").Where("userid = ?", u.UserID).
 				Select("id").Scan(&userPK).Error; e != nil {
 				return fmt.Errorf("lookup user %s: %w", u.UserID, e)
 			}
 
-			// Replace dept membership (authoritative from WeCom)
+			// 替换部门关系（以企微通讯录为准）
 			if e := tx.Table("user_dept_map").Where("user_id = ?", userPK).
 				Delete(&map[string]any{}).Error; e != nil {
 				return fmt.Errorf("clear dept map %s: %w", u.UserID, e)
@@ -105,8 +105,8 @@ func (r *Repository) UpsertUsers(ctx context.Context, users []User, at time.Time
 	return disabled, err
 }
 
-// MarkStale deactivates members not seen in this sync (departed employees).
-// AC-04: disabled users lose access within 1 hour of the next incremental sync.
+// MarkStale 将本次同步中未出现的成员置为失效（离职员工）。
+// AC-04：离职用户在下次增量同步后 1 小时内失去访问权。
 func (r *Repository) MarkStale(ctx context.Context, seenUserIDs []string, at time.Time) (int64, error) {
 	q := r.db.WithContext(ctx).Table("wecom_user").
 		Where("status = ?", "active").

@@ -7,8 +7,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// DBLookups implements VisibilityLookup and GrantLookup from the extension
-// tables (000142 kb_visibility, 000141 kb_dept_grant, 000138-140 directory).
+// DBLookups 从扩展表实现 VisibilityLookup 与 GrantLookup
+// （000142 kb_visibility、000141 kb_dept_grant、000138-140 通讯录表）。
 type DBLookups struct {
 	db *gorm.DB
 }
@@ -17,7 +17,7 @@ func NewDBLookups(db *gorm.DB) *DBLookups {
 	return &DBLookups{db: db}
 }
 
-// Level returns public/dept/whitelist for a KB. Unconfigured = dept (conservative).
+// Level 返回知识库的 public/dept/whitelist 级别；未配置默认为 dept（保守）。
 func (d *DBLookups) Level(ctx context.Context, kbID string) (string, error) {
 	var level string
 	err := d.db.WithContext(ctx).Table("kb_visibility").
@@ -31,17 +31,17 @@ func (d *DBLookups) Level(ctx context.Context, kbID string) (string, error) {
 	return level, nil
 }
 
-// CanAccess answers whether localUserID may search kbID via department grant.
-//
-// Rules (SPEC-AU-01/02):
-//   - public handled by caller (no lookup)
-//   - whitelist: exact user id must appear in kb_visibility whitelist entries
-//     (stored in metadata — not yet seeded; fail closed)
-//   - dept: user's departments (user_dept_map via wecom_user.local_user_id)
-//     must intersect kb_dept_grant.dept_id for this KB, including ancestors
-//     when include_children is set. No grant rows => deny (conservative).
-// HasAnyGrant reports whether any grant row exists for a KB. Used by the
-// guard to fail-open only when authorization is not configured at all.
+// CanAccess 判断 localUserID 是否可通过部门授权检索 kbID。
+// 
+// 规则（SPEC-AU-01/02）：
+// - public：由调用方处理（不查库）
+// - whitelist：用户 ID 必须出现在 kb_visibility 的白名单记录中
+//   （存于 metadata —— 尚未初始化；当前 fail-closed）
+// - dept：用户部门（user_dept_map 经 wecom_user.local_user_id）
+//   必须与该库的 kb_dept_grant.dept_id 有交集；include_children 为真时
+//   包含祖先部门。没有任何授权记录则拒绝（保守）。
+// HasAnyGrant 判断知识库是否存在任何授权记录。供 guard 使用，
+// 仅在授权完全未配置时 fail-open。
 func (d *DBLookups) HasAnyGrant(ctx context.Context, kbID string) (bool, error) {
 	var n int64
 	if err := d.db.WithContext(ctx).Table("kb_dept_grant").
@@ -52,13 +52,13 @@ func (d *DBLookups) HasAnyGrant(ctx context.Context, kbID string) (bool, error) 
 }
 
 func (d *DBLookups) CanAccess(ctx context.Context, localUserID, kbID string) (bool, error) {
-	// Resolve level again to distinguish whitelist vs dept.
+	// 再次解析级别，用于区分 whitelist 与 dept。
 	var level string
 	if err := d.db.WithContext(ctx).Table("kb_visibility").
 		Where("kb_id = ?", kbID).Select("level").Scan(&level).Error; err != nil {
 		return false, fmt.Errorf("get visibility: %w", err)
 	}
-	// Gather the user's department ids (needed by both whitelist-dept and dept).
+	// 收集用户部门 ID（whitelist-dept 与 dept 分支都需要）。
 	var deptIDs []int64
 	if err := d.db.WithContext(ctx).Table("user_dept_map m").
 		Joins("JOIN wecom_user u ON m.user_id = u.id").
@@ -75,8 +75,8 @@ func (d *DBLookups) CanAccess(ctx context.Context, localUserID, kbID string) (bo
 		return false, nil
 	}
 
-	// T-13: load full department tree + this KB's grants, then evaluate
-	// ancestor-chain authorization with a pure, unit-tested function.
+	// T-13：加载完整部门树与该库的授权记录，再用纯函数
+	// （已单测）计算祖先链授权。
 	var allNodes []DeptNode
 	if err := d.db.WithContext(ctx).Table("wecom_department").
 		Select("dept_id AS id, parent_id").Scan(&allNodes).Error; err != nil {
@@ -91,11 +91,11 @@ func (d *DBLookups) CanAccess(ctx context.Context, localUserID, kbID string) (bo
 	return DeptAuthorized(deptIDs, allNodes, grants), nil
 }
 
-// whitelistAccess checks kb_whitelist_entry (SPEC-AU-01, T-whitelist):
-//   - subject_type='user' with subject_id == localUserID -> allow
-//   - subject_type='dept' -> reuse T-13 ancestor-chain logic (dept entries
-//     are treated as include_children=true grants for their subtree)
-//   - no entries -> fail closed (whitelist means explicit allow only)
+// whitelistAccess 检查 kb_whitelist_entry（SPEC-AU-01）：
+// - subject_type='user' 且 subject_id == localUserID → 允许
+// - subject_type='dept' → 复用 T-13 祖先链逻辑（部门记录视为
+//   其子树的 include_children=true 授权）
+// - 无记录 → fail-closed（白名单意味着仅显式允许）
 func (d *DBLookups) whitelistAccess(
 	ctx context.Context, localUserID string, deptIDs []int64, kbID string,
 ) (bool, error) {

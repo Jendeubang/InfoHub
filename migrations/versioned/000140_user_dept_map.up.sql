@@ -1,5 +1,5 @@
--- Migration: 000140_user_dept_map
--- Description: User-to-department relation (many-to-many, one user may belong to several depts, SPEC-ID-03)
+-- 迁移：000140_user_dept_map
+-- 说明：用户-部门关系（多对多，一人可属于多个部门，SPEC-ID-03）
 DO $$ BEGIN RAISE NOTICE '[Migration 000140] Creating user_dept_map'; END $$;
 
 CREATE TABLE IF NOT EXISTS user_dept_map (

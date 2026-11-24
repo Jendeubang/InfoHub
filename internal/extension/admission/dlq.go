@@ -28,8 +28,8 @@ type DLQRepository struct{ db *gorm.DB }
 
 func NewDLQRepository(db *gorm.DB) *DLQRepository { return &DLQRepository{db: db} }
 
-// Enqueue records a failed upload. Best-effort: callers must not fail the
-// whole upload because DLQ write failed.
+// Enqueue 记录一次失败的上传。尽力而为：DLQ 写入失败
+// 不应导致整个上传流程失败。
 func (r *DLQRepository) Enqueue(ctx context.Context, e *DLQEntry) error {
 	if e.ID == "" {
 		e.ID = uuid.New().String()
@@ -47,7 +47,7 @@ func (r *DLQRepository) Enqueue(ctx context.Context, e *DLQEntry) error {
 	}).Error
 }
 
-// List returns DLQ entries for a tenant, optionally filtered by status.
+// List 返回某租户的 DLQ 记录，可按状态过滤。
 func (r *DLQRepository) List(ctx context.Context, tenantID uint64, status string, limit int) ([]DLQEntry, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -61,7 +61,7 @@ func (r *DLQRepository) List(ctx context.Context, tenantID uint64, status string
 	return rows, err
 }
 
-// Resolve marks an entry resolved (called after a successful retry/reupload).
+// Resolve 将记录标记为已处理（重试/重新上传成功后调用）。
 func (r *DLQRepository) Resolve(ctx context.Context, id string) error {
 	res := r.db.WithContext(ctx).Table("upload_dlq").
 		Where("id = ?", id).

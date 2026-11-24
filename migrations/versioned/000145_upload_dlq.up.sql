@@ -1,5 +1,5 @@
--- Migration: 000145_upload_dlq
--- Description: Upload admission dead-letter queue for parse failures (SPEC-DG-05, ERR-10/12, T-27)
+-- 迁移：000145_upload_dlq
+-- 说明：解析失败的上传死信队列（SPEC-DG-05，ERR-10/12，T-27）
 DO $$ BEGIN RAISE NOTICE '[Migration 000145] Creating upload DLQ'; END $$;
 
 CREATE TABLE IF NOT EXISTS upload_dlq (

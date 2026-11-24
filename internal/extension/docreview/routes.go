@@ -7,7 +7,7 @@ type guards interface {
 	Contributor() gin.HandlerFunc
 }
 
-// RegisterRoutes mounts document lifecycle endpoints under /api/ext/doc.
+// RegisterRoutes 将文档生命周期接口挂载到 /api/ext/doc。
 func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	if h == nil {
 		return

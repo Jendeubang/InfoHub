@@ -1,7 +1,7 @@
--- Migration: 000138_wecom_department
--- Description: WeCom department tree mirror for dept-scoped KB visibility (SPEC-ID-02, CL-05)
--- Note: CL-05 resolved that upstream "organizations" is cross-tenant collaboration,
---       NOT a department tree. These tables are intentionally separate from upstream.
+-- 迁移：000138_wecom_department
+-- 说明：企微部门树镜像，用于部门级知识库可见性（SPEC-ID-02，CL-05）
+-- 注意：CL-05 已确认上游 "organizations" 是跨租户协作机制，
+--       并非部门树，因此这些表与上游实现刻意保持独立。
 DO $$ BEGIN RAISE NOTICE '[Migration 000138] Creating wecom_department'; END $$;
 
 CREATE TABLE IF NOT EXISTS wecom_department (

@@ -6,13 +6,13 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultChunkBytes is below WeCom's ~4096-byte markdown limit, leaving room
-// for the "(1/3)" suffix and markdown overhead.
+// DefaultChunkBytes 低于企微约 4096 字节的 markdown 上限，为
+// "（1/3）" 后缀与 markdown 开销留出余量。
 const DefaultChunkBytes = 3600
 
-// SplitReply splits text into UTF-8-safe chunks, preferring newline boundaries.
-// Each chunk is labeled "(i/n)" so recipients can reassemble the answer.
-// Returns a single-element slice (original text) when within the limit.
+// SplitReply 把文本按 UTF-8 安全边界切分，优先在换行处断开。
+// 每片标注 "(i/n)"，便于接收方拼回完整答案。
+// 未超限时返回单元素切片（原文）。
 func SplitReply(text string, limit int) []string {
 	if limit <= 0 {
 		limit = DefaultChunkBytes
@@ -25,14 +25,14 @@ func SplitReply(text string, limit int) []string {
 	remaining := text
 	for len(remaining) > limit {
 		cut := limit
-		// Back up to a valid UTF-8 boundary.
+		// 回退到合法的 UTF-8 边界。
 		for cut > 0 && !utf8.RuneStart(remaining[cut]) {
 			cut--
 		}
 		if cut == 0 {
 			cut = limit // extremely long rune; hard cut
 		}
-		// Prefer a newline that isn't too early.
+		// 优先选择不太靠前的换行点。
 		if nl := strings.LastIndexByte(remaining[:cut], '\n'); nl >= cut/2 {
 			cut = nl + 1
 		}
