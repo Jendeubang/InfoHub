@@ -51,6 +51,11 @@ func (a *WSAdapter) HandleURLVerification(c *gin.Context) bool {
 }
 
 func (a *WSAdapter) SendReply(ctx context.Context, incoming *im.IncomingMessage, reply *im.ReplyMessage) error {
+	// T-03: when a reply renderer is registered, split over-long answers into
+	// multiple independent stream bubbles (each SendReply uses a fresh streamID).
+	if r := im.GetReplyRenderer(); r != nil && r.ChunkLimit() > 0 {
+		return a.sendChunkedReply(ctx, incoming, reply, r.ChunkLimit())
+	}
 	return a.client.SendReply(ctx, incoming, reply)
 }
 

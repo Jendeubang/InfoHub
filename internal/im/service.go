@@ -185,7 +185,13 @@ func imQAFailureReply(err error) string {
 //  3. Rewrite storage references to HTTP URLs using their owning storage instance
 func cleanIMContent(ctx context.Context, content string, resolver *storageurl.FileServiceResolver) string {
 	content = stripImageXMLTags(content)
-	content = stripIMCitationTags(content)
+	// T-03: when an outbound renderer is registered, convert citation tags to
+	// readable sources; otherwise keep upstream behavior (strip them).
+	if r := GetReplyRenderer(); r != nil {
+		content = r.RenderCitations(content)
+	} else {
+		content = stripIMCitationTags(content)
+	}
 	if resolver != nil {
 		resolver.WithContext(ctx)
 	}
