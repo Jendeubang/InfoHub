@@ -321,6 +321,10 @@ type Service struct {
 	// prompt). May be nil, in which case a generic console hint is shown instead.
 	oauthManager *mcppkg.OAuthManager
 
+	// identityResolver optionally binds an IM user (e.g. WeCom userid) to a
+	// local WeKnora account (SPEC-ID-03/T-10). Nil = no binding, upstream default.
+	identityResolver IdentityResolver
+
 	// streamManager writes/reads QA events for distributed stop detection,
 	// consistent with the web StopSession mechanism. May be nil in Lite mode
 	// (but NewStreamManager always returns at least a memory implementation).
@@ -1795,6 +1799,17 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	}
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 	sessionCtx = withIMIdentity(sessionCtx, channel, msg)
+
+	// 1b. Optional identity binding (SPEC-ID-03/T-10): extension layer may map
+	// the IM userid to a local account. Synthetic IM identity stays intact —
+	// we only stamp the bound local user id into context for downstream guards.
+	if s.identityResolver != nil {
+		if localUser, e := s.identityResolver.Resolve(sessionCtx, msg, channel); e != nil {
+			logger.Warnf(ctx, "[IM] identity binding failed (continuing with synthetic): %v", e)
+		} else if localUser != nil {
+			sessionCtx = types.WithBoundLocalUserID(sessionCtx, localUser.ID)
+		}
+	}
 
 	// 2. Resolve or create a WeKnora session
 	channelSession, err := s.resolveSession(sessionCtx, msg, tenantID, agentID, channelID, channel.SessionMode)
