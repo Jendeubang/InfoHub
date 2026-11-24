@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-23。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-24 13:45。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -37,15 +37,23 @@
 
 ---
 
-## 3. 仓库当前状态（2026-11-23）
+## 3. 仓库当前状态（2026-11-24）
 
-| 项                     | 状态                                                                      |
-| --------------------- | ----------------------------------------------------------------------- |
-| Git 基线                | commit `8cac54f`（`baseline: WeKnora v0.9.0 upstream`），tag `v0.9.0-base` |
-| 跟踪文件                  | 6403 个，工作区干净                                                            |
-| `internal/extension/` | **尚未创建**，所有二次开发新增代码放这里                                                  |
-| `.workbuddy/`         | 已通过 `.git/info/exclude` 本地排除，不进版本库（未改上游 `.gitignore`）                   |
-| 实现阶段                  | 尚未进入 Implement；SDD 处于 Tasks 完成、GATE-0 未过                                |
+| 项 | 状态 |
+| --- | --- |
+| Git 基线 | `8cac54f` + tag `v0.9.0-base` |
+| 最新 commit | `9559ec7`（MS0/MS1/MS2 核心 + 前端 UI 全部完成），共 15 个 commit，工作区干净 |
+| 迁移版本 | **145**（000138~145 全部二次开发迁移，up/down 成对）；新增迁移从 **000146** 起 |
+| `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` |
+| `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
+| `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
+| 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI）；GATE-0 出口 AC-13 待生产环境验证 |
+| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云 qwen3.8-flash（**CL-02 签字后必须切私有 vLLM**） |
+
+**已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
+企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI。
+
+**红线仍在**：CL-02 签字前禁止上传任何真实受控文件（当前全是假文档）。
 
 Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell 用 `cd E:\Jendeubang\WeKnora-main`；Git Bash 才用 `cd /e/Jendeubang/WeKnora-main`。CMD 里写 `/e/...` 会报「系统找不到指定的路径」。
 
@@ -69,7 +77,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 
 | 项      | 文档说法         | 实际情况                                                                                                                      | 处理                              |
 | ------ | ------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| 迁移最高编号 | 000118       | 实际已到 `000137_im_session_mode_indexes`                                                                                     | **新增迁移从 000138 起**，写 000119 会冲突 |
+| 迁移最高编号 | 000118       | 当时实际到 `000137_im_session_mode_indexes`，**现二次开发已加到 000145**                                                          | 新增迁移从 **000146** 起；写 000119 会冲突 |
 | 企微接入   | 默认 websocket | `internal/im/wecom/factory.go:20` 为 `ResolveMode(channel, "websocket")`；凭据 `bot_id`/`bot_secret`/`ws_endpoint`/`bot_name` | 配置为主，暂不改代码                      |
 | 模型端点配置 | `.env` 注入    | `.env.example` 第 394~404 行有 `LLM_BASE_URL` / `LLM_PROVIDER=openai` / `EMBEDDING_BASE_URL`（注释态）                            | 走 OpenAI 兼容通道，私网地址              |
 | 企微源码能力 | 复用重连         | `internal/im/wecom/` 下有 `reconnect_test.go`、`longconn.go`、`ws_adapter.go`、`webhook_adapter.go`                            | 直接复用，勿重写                        |
@@ -77,18 +85,20 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 
 ---
 
-## 6. 当前门禁：GATE-0 未过
+## 6. 澄清项状态（2026-11-24）
 
-MS0 假设：企微长连接 + 私有模型 + 数据边界三者能同时成立。失败即止损。
+代码侧验证已完成，以下为业务/资源侧结论（决定能否上生产）：
 
-| CL    | 内容                                                                   | 失败后果                            |
-| ----- | -------------------------------------------------------------------- | ------------------------------- |
-| CL-01 | 企微「智能机器人」长连接能否开通（拿 `bot_id`/`bot_secret`）                            | 评估 webhook + 公网反代，需安全评审，工期 +3 周 |
-| CL-02 | 私有云专属 VPC 能否合规承载受控质量文件（书面签字）                                         | **项目停止，回立项评审**                  |
-| CL-03 | GPU 实例规格、显存、并发上限                                                     | 降小模型 + 量化 + 限并发（ERR-21）         |
-| CL-05 | WeKnora `Organization` 是否等价部门树（读 `internal/handler/organization.go`） | 不等价则自建部门表                       |
+| CL | 内容 | 状态 |
+| --- | --- | --- |
+| CL-01 | 企微智能机器人长连接 | ✅ 已关闭：长连接稳定 + 群内 @ 问答实测 |
+| CL-02 | 私有云合规承载受控文件 | ⏸️ 测试阶段挂起（不传真实文件）；**生产前必须三方签字，失败=项目停止** |
+| CL-03 | GPU 规格/显存/并发 | ⏸️ 待资源申请，决定 T-05 私有模型部署 |
+| CL-05 | Organization 是否等价部门树 | ✅ 已关闭：不等价，自建 `wecom_department` 等表 |
+| CL-08 | 敏感文件占比是否 ≥5% | ⏸️ 待质量部真实密级表；模拟 50% 敏感占比下三级可见性验证通过 |
+| CL-10 | OAuth 路线 | ✅ 按 ADR-008 既定：跳过 IdP 桥接，直接自研（T-07 完成） |
 
-出口标准：AC-01（企微收到带引用答案）+ AC-13（零公有模型 API 调用、断公网全流程通）通过，CL-01/02/03 有关闭结论。
+**出口标准**：AC-01 ✅；AC-13（零公有模型 API + 断公网全流程）⏸️ 待生产环境。MS1 出口 AC-02/04/05 ✅，AC-03 端点验证过（完整登录需企微 H5 环境）。MS2 出口 AC-06/07/08 ✅，AC-09 完整评测集待扩。
 
 **在 CL-02 签字前，禁止上传真实受控文件**（RSK-09，最高级风险）。
 
@@ -96,25 +106,28 @@ MS0 假设：企微长连接 + 私有模型 + 数据边界三者能同时成立�
 
 ## 7. 下一步动作（按序）
 
-**当前（门禁关闭前，不写业务代码）**
+**业务侧（阻塞生产，需对应负责人推动）**
 
-1. CL-01：企微管理员开通智能机器人 → 拿 `bot_id`/`bot_secret` → 起服务配渠道 → 群内 @ 提问，验 AC-01。
-2. CL-02：法务 / 信息安全 / 质量部书面签字确认私有云承载受控文件。
-3. CL-03 + T-05：1 卡 GPU 部署 vLLM + Qwen 量化版、BGE-M3 Embedding、BGE-Reranker；私网端点写进 `.env`。
-4. T-33：VPC 安全组白名单；T-21：断公网 + 抓包回归 AC-13。
+1. CL-02：法务 / 信息安全 / 质量部书面签字确认私有云承载受控文件（最高优先，失败即停止）。
+2. CL-08：质量部对首期 200 份文件标密级（public/dept/whitelist），确认敏感占比。
+3. CL-03 + T-05：GPU 资源到位后部署 vLLM + Qwen/BGE-M3/Rerank，私网端点写进 `.env`。
+4. T-33 + T-21：VPC 安全组白名单；断公网 + 抓包回归 AC-13。
+5. T-11：评测集从 20 题种子版扩到 100~150 题（含 30 反例），私有模型后重跑基线。
 
-**GATE-0 通过后的代码落点**
+**代码侧剩余（生产准备 / 低优先级）**
 
-1. T-11：建 100~150 题评测集（含 30 道反例题），先有 measuring stick。
-2. T-09 / T-12：新增迁移，从 **000138** 起，up/down 成对。
-3. `internal/extension/retrieval/guard.go`：权限下推 + published + 有效期，IM/Web 共用（依赖先关闭 CL-05、CL-08）。
-4. T-03：企微回复拼装，附 `doc_no + doc_version + effective_from`，超长分片。
+1. ERR-08/09：模型超时 >30s 降级返回原文片段、模型不可用降级文件搜索（TimeoutReply 常量已备，需改 QA 链路）。
+2. whitelist 成员表 `kb_whitelist_entry`（当前 whitelist 模式 fail-closed 全拒）。
+3. 前端菜单 i18n（当前"文档治理"中文硬编码，切语言不翻译）。
+4. T-28 语音提问、T-35 共享盘/PDM driver（二期，依赖 CL-04/06）。
 
 ```text
-关键路径：T-02 → T-05 → T-11 → T-17 → T-18 → T-19 → T-23 → T-25 → T-26
+已完成关键路径：T-08 → T-10 → T-12 → T-15 → T-03 → T-04 → T-07 →
+                T-23 → T-24 → T-27 → T-18 → T-22 → T-14/25/26
+剩余路径：T-02 → T-05 → T-33 → T-21（全在业务/资源侧）
 ```
 
-共享盘/PDM 同步（F7 / T-35）是二期；首期由质量部人工上传 200 份核心文件验证价值——先证明有人用，再解决自动化。
+首期由质量部人工上传 200 份核心文件验证价值——先证明有人用，再解决自动化。
 
 ---
 
@@ -126,10 +139,15 @@ MS0 假设：企微长连接 + 私有模型 + 数据边界三者能同时成立�
 | `internal/im/wecom/longconn.go` / `reconnect_test.go`       | 长连接与指数退避重连                        |
 | `internal/handler/organization.go`                          | CL-05 验证点：组织模型是否等价部门树             |
 | `internal/handler/auth.go` + `internal/utils/oidc_state.go` | 现有 OIDC/PKCE，OAuth 自研时复用 state 校验 |
-| `internal/extension/`（待建）                                   | 所有二次开发新增代码的唯一落点                   |
-| `migrations/versioned/`                                     | 版本化迁移，当前最高 000137                 |
-| `.env.example`                                              | 第 360~404 行为 LLM / Embedding 配置项  |
-| `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                     |
+| `internal/extension/wecom/`                                 | 通讯录同步、账号绑定、可见性、OAuth、部门/授权接口       |
+| `internal/extension/retrieval/guard.go`                     | **唯一拦截点**：权限下推 + published + 有效期（IM/Web 共用） |
+| `internal/extension/docreview/`                             | 文档生命周期状态机 + 版本零容忍过滤（T-23/T-24）       |
+| `internal/extension/{imreply,glossary,fallback,admission}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入             |
+| `frontend/src/extensions/`                                  | 文档治理 UI（台账/审核/部门授权）                   |
+| `migrations/versioned/`                                     | 版本化迁移，当前最高 **000145**；新增从 000146 起     |
+| `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
+| `.workbuddy/testdata/项目快照-2026-11-24.md`                  | **当前最全状态快照**（验收表/命令/限制/待办）           |
+| `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                       |
 
 
 
@@ -143,3 +161,7 @@ MS0 假设：企微长连接 + 私有模型 + 数据边界三者能同时成立�
 - 权限与版本过滤写成两套 → IM/Web 行为漂移；必须共用 `guard.go`。
 - 把同义词塞进 prompt → 占 token 且效果不稳；走检索前 Query 改写。
 - CL-02 未签字就传真实文件 → 最高级合规风险，项目可被叫停。
+- extension 包用通用名导入 → 与上游 `wecom`/`admission` 等包重名冲突（已踩 3 次）；**一律起专属别名**（`wecomdir`/`uploadadm`）。
+- API 直调知识库问答不带 `knowledge_base_ids` → 检索为空、模型凭空编造文档；必须显式传 KB。
+- dig 注册 service 用 `Provide` 会与接口重复 provider → 用 `container.Decorate` 包装（T-15/T-23 已验证）。
+- SSE 流式帧解析边 read 边切 `\n\n` 会丢分片 → 先 read 完整流再按行解析。
