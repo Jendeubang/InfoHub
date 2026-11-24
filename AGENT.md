@@ -68,6 +68,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 5. **唯一拦截点（ADR-004/005）**：权限下推 + `status=published` + 有效期过滤只在 `internal/extension/retrieval/guard.go` 一处，IM/Web 共用；禁止在多处散落过滤逻辑，禁止把过滤交给 prompt。
 6. **术语改写（ADR-007）**：同义词词典为配置数据，在检索前做 Query 改写与 OR 扩展，不得塞进 prompt。
 7. **Code Review 门禁**：每个 PR 必须标注 SPEC-ID；无来源实现一律拒绝。
+8. **板块完成即同步文档（用户明确要求）**：每完成一个功能板块/任务，**同一回合内**更新 AGENT.md（状态/澄清项/下一步/文件索引）+ 项目快照 + 每日日志，再提交 commit。禁止"先汇报完成、文档以后补"——文档滞后视为交付缺陷。细则见 `.workbuddy/memory/MEMORY.md`。
 
 ---
 
