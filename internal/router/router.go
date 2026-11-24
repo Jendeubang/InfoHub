@@ -35,6 +35,7 @@ type RouterParams struct {
 	Config                       *config.Config
 	WecomHandler                 *wecomdir.Handler
 	WecomVisibilityHandler       *wecomdir.VisibilityHandler
+	WecomOAuthHandler            *wecomdir.OAuthHandler
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -337,7 +338,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, rbacGuards)
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
-		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, rbacGuards)
+		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
 		// Fail fast if any declared API-key policy points at a route
