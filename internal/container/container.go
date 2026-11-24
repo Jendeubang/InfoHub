@@ -77,6 +77,7 @@ import (
 	seafileConnector "github.com/Tencent/WeKnora/internal/datasource/connector/seafile"
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
 	"github.com/Tencent/WeKnora/internal/event"
+	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
@@ -274,6 +275,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(docreview.NewRepository))
 	must(container.Provide(docreview.NewLifecycleRule))
 	must(container.Provide(docreview.NewHandler))
+	// T-27 (SPEC-DG-05): upload admission + dead-letter queue.
+	must(container.Provide(uploadadm.NewDLQRepository))
+	must(container.Provide(uploadadm.NewHandler))
 	// T-15 (ADR-004/005): single retrieval guard funnel. Decorate replaces the
 	// KB service with a guarded wrapper; all IM/Web/Agent callers share it.
 	// docreview.LifecycleRule is injected here, replacing the T-15 no-op.
