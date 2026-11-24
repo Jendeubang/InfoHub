@@ -2079,7 +2079,14 @@ func registerWebSearchProviders(registry *infra_web_search.Registry) {
 // registerIMService registers adapter factories, loads enabled channels, and
 // wires the process-lifetime shutdown hook. Each platform's factory lives in
 // its own subpackage to keep this file focused on wiring.
-func registerIMService(imService *imPkg.Service, cleaner interfaces.ResourceCleaner) {
+func registerIMService(
+	imService *imPkg.Service, cleaner interfaces.ResourceCleaner,
+	db *gorm.DB, userRepo interfaces.UserRepository,
+) {
+	// T-10 (SPEC-ID-03): bind WeCom userid to a local account on first IM message.
+	// Setter-only hook — upstream IM behavior unchanged when resolver is nil.
+	imService.SetIdentityResolver(wecomdir.NewBindResolver(db, userRepo))
+
 	imService.RegisterAdapterFactory("wecom", wecom.NewFactory())
 	imService.RegisterAdapterFactory("feishu", feishu.NewFactory(feishu.RegionFeishu))
 	// Lark is Feishu's international cloud: same adapter, different host/tenant.
