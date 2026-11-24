@@ -16,6 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
+	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
 	"github.com/Tencent/WeKnora/internal/handler"
@@ -38,6 +39,7 @@ type RouterParams struct {
 	WecomVisibilityHandler       *wecomdir.VisibilityHandler
 	WecomOAuthHandler            *wecomdir.OAuthHandler
 	DocReviewHandler             *docreview.Handler
+	AdmissionHandler             *uploadadm.Handler
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -342,6 +344,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, rbacGuards)
 		docreview.RegisterRoutes(v1, params.DocReviewHandler, rbacGuards)
+		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
 		// Fail fast if any declared API-key policy points at a route
