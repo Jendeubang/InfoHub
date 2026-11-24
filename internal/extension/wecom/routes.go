@@ -12,12 +12,18 @@ type guards interface {
 
 // RegisterRoutes mounts the contacts-sync endpoint under /api/ext/wecom.
 // Called from internal/router/router.go at the registration point (ADR-006).
-func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
-	if h == nil {
+func RegisterRoutes(r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, g guards) {
+	if h == nil && vh == nil {
 		return
 	}
 	ext := r.Group("/ext/wecom", g.Admin())
 	{
-		ext.POST("/contacts/sync", h.TriggerSync)
+		if h != nil {
+			ext.POST("/contacts/sync", h.TriggerSync)
+		}
+		if vh != nil {
+			ext.GET("/visibility/:kb_id", vh.GetVisibility)
+			ext.PUT("/visibility/:kb_id", vh.SetVisibility)
+		}
 	}
 }
