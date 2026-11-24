@@ -60,6 +60,18 @@ export async function setGrants(kbId: string, deptIds: number[], includeChildren
   })
 }
 
+export async function listWhitelist(kbId: string) {
+  return get<Array<{ subject_type: 'user' | 'dept'; subject_id: string }>>(
+    `/api/v1/ext/wecom/whitelist?kb_id=${encodeURIComponent(kbId)}`
+  )
+}
+
+export async function setWhitelist(
+  kbId: string, entries: Array<{ subject_type: 'user' | 'dept'; subject_id: string }>
+) {
+  return put('/api/v1/ext/wecom/whitelist', { kb_id: kbId, entries })
+}
+
 export async function listKBs() {
   return get<Array<{ id: string; name: string }>>('/api/v1/ext/wecom/kb-list')
 }
