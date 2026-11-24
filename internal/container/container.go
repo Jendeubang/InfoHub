@@ -579,6 +579,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(wecomdir.NewHandler))
 	must(container.Provide(wecomdir.NewVisibilityRepository))
 	must(container.Provide(wecomdir.NewVisibilityHandler))
+	must(container.Provide(wecomdir.NewOAuthHandler))
 	must(container.Invoke(startWecomDirectorySync))
 	logger.Debugf(ctx, "[Container] WeCom directory sync registered")
 	must(container.Provide(chatpipeline.NewEventManager))
