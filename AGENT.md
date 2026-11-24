@@ -42,7 +42,7 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | `62b0421`（ERR-08/09 模型降级），共 20 个 commit，工作区干净 |
+| 最新 commit | `8e97dbe`（全部二次开发注释中文化），共 22 个 commit，工作区干净 |
 | 迁移版本 | **146**（000138~146 全部二次开发迁移，up/down 成对）；新增迁移从 **000147** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
