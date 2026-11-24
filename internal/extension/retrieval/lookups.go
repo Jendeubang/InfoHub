@@ -1,0 +1,96 @@
+package retrieval
+
+import (
+	"context"
+	"fmt"
+
+	"gorm.io/gorm"
+)
+
+// DBLookups implements VisibilityLookup and GrantLookup from the extension
+// tables (000142 kb_visibility, 000141 kb_dept_grant, 000138-140 directory).
+type DBLookups struct {
+	db *gorm.DB
+}
+
+func NewDBLookups(db *gorm.DB) *DBLookups {
+	return &DBLookups{db: db}
+}
+
+// Level returns public/dept/whitelist for a KB. Unconfigured = dept (conservative).
+func (d *DBLookups) Level(ctx context.Context, kbID string) (string, error) {
+	var level string
+	err := d.db.WithContext(ctx).Table("kb_visibility").
+		Where("kb_id = ?", kbID).Select("level").Scan(&level).Error
+	if err != nil {
+		return "", fmt.Errorf("get visibility: %w", err)
+	}
+	if level == "" {
+		return "dept", nil
+	}
+	return level, nil
+}
+
+// CanAccess answers whether localUserID may search kbID via department grant.
+//
+// Rules (SPEC-AU-01/02):
+//   - public handled by caller (no lookup)
+//   - whitelist: exact user id must appear in kb_visibility whitelist entries
+//     (stored in metadata — not yet seeded; fail closed)
+//   - dept: user's departments (user_dept_map via wecom_user.local_user_id)
+//     must intersect kb_dept_grant.dept_id for this KB, including ancestors
+//     when include_children is set. No grant rows => deny (conservative).
+// HasAnyGrant reports whether any grant row exists for a KB. Used by the
+// guard to fail-open only when authorization is not configured at all.
+func (d *DBLookups) HasAnyGrant(ctx context.Context, kbID string) (bool, error) {
+	var n int64
+	if err := d.db.WithContext(ctx).Table("kb_dept_grant").
+		Where("kb_id = ?", kbID).Count(&n).Error; err != nil {
+		return false, fmt.Errorf("count grants: %w", err)
+	}
+	return n > 0, nil
+}
+
+func (d *DBLookups) CanAccess(ctx context.Context, localUserID, kbID string) (bool, error) {
+	// Resolve level again to distinguish whitelist vs dept.
+	var level string
+	if err := d.db.WithContext(ctx).Table("kb_visibility").
+		Where("kb_id = ?", kbID).Select("level").Scan(&level).Error; err != nil {
+		return false, fmt.Errorf("get visibility: %w", err)
+	}
+	if level == "whitelist" {
+		// Whitelist entries live in kb_visibility metadata when seeded (T-12+).
+		// Until that schema exists, fail closed.
+		return false, nil
+	}
+
+	// dept: gather the user's department ids from the synced directory.
+	var deptIDs []int64
+	if err := d.db.WithContext(ctx).Table("user_dept_map m").
+		Joins("JOIN wecom_user u ON m.user_id = u.id").
+		Where("u.local_user_id = ? AND u.status = ? AND u.deleted_at IS NULL", localUserID, "active").
+		Select("m.dept_id").Scan(&deptIDs).Error; err != nil {
+		return false, fmt.Errorf("user departments: %w", err)
+	}
+	if len(deptIDs) == 0 {
+		return false, nil
+	}
+
+	// A grant row matching any of the user's departments, or a parent grant
+	// with include_children where the user's dept is a descendant.
+	var n int64
+	err := d.db.WithContext(ctx).Table("kb_dept_grant g").
+		Where("g.kb_id = ?", kbID).
+		Where(`(
+			g.dept_id IN ? OR
+			(g.include_children = true AND EXISTS (
+				SELECT 1 FROM wecom_department d
+				WHERE d.dept_id IN ? AND d.parent_id = g.dept_id
+			))
+		)`, deptIDs, deptIDs).
+		Count(&n).Error
+	if err != nil {
+		return false, fmt.Errorf("grant lookup: %w", err)
+	}
+	return n > 0, nil
+}
