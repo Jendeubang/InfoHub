@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -146,6 +147,15 @@ func (p *PluginSearch) expandQueries(ctx context.Context, chatManage *types.Chat
 		}
 		seen[key] = struct{}{}
 		expansions = append(expansions, s)
+	}
+
+	// T-18 (ADR-007): manufacturing synonym expansion goes FIRST — it has the
+	// highest precision (dictionary-backed), unlike generic stopword variants.
+	// Placed before the limit-5 cutoff so it is never truncated.
+	if ex := glossary.GetExpander(); ex != nil {
+		for _, v := range ex.Expand(query, 3) {
+			addIfNew(v)
+		}
 	}
 
 	// 1. Remove common stopwords and create keyword-only variant
