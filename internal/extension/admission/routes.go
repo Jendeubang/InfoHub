@@ -1,0 +1,20 @@
+package admission
+
+import "github.com/gin-gonic/gin"
+
+type guards interface {
+	Viewer() gin.HandlerFunc
+	Contributor() gin.HandlerFunc
+}
+
+func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
+	if h == nil {
+		return
+	}
+	grp := r.Group("/ext/admission", g.Viewer())
+	{
+		grp.GET("/rules", h.DescribeRule)
+		grp.GET("/dlq", h.ListDLQ)
+		grp.POST("/dlq/:id/resolve", h.ResolveDLQ)
+	}
+}
