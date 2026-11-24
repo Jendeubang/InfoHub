@@ -42,7 +42,7 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | `c1eeb96`（生命周期过滤改为请求级状态，修复并发 map 写），共 28 个 commit，工作区干净 |
+| 最新 commit | 代码侧 `c1eeb96`（生命周期过滤请求级状态化，修复并发 map 写）；文档侧 `a860b35`；提交数见 `git rev-list --count HEAD`，工作区干净 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **146**（000138~146 全部二次开发迁移，up/down 成对）；新增迁移从 **000147** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` |
