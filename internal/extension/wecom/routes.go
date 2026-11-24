@@ -12,10 +12,22 @@ type guards interface {
 
 // RegisterRoutes mounts the contacts-sync endpoint under /api/ext/wecom.
 // Called from internal/router/router.go at the registration point (ADR-006).
-func RegisterRoutes(r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, g guards) {
-	if h == nil && vh == nil {
+func RegisterRoutes(
+	r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, oh *OAuthHandler, g guards,
+) {
+	if h == nil && vh == nil && oh == nil {
 		return
 	}
+	// OAuth endpoints must be public: the browser isn't logged in yet.
+	// They are self-protected by a signed one-time state (CSRF/replay).
+	if oh != nil {
+		oauth := r.Group("/ext/wecom/oauth")
+		{
+			oauth.GET("/start", oh.Start)
+			oauth.GET("/callback", oh.Callback)
+		}
+	}
+
 	ext := r.Group("/ext/wecom", g.Admin())
 	{
 		if h != nil {
