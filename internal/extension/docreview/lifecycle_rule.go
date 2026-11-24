@@ -13,25 +13,27 @@ import (
 // 的文档（ADR-005）。
 // 
 // 两阶段执行（均在唯一 guard 漏斗内）：
-// 1. Filter()：调用方指定文档子集时收窄 params.KnowledgeIDs。
-// 2. BlockedKnowledgeIDs()：不可召回的 ID 集合；guard 将其作为
-//    检索结果后置过滤（上游 SearchParams 没有排除字段，
-//    仅靠前置过滤无法保证 AC-06）。
+// 1. Filter()：计算本次请求不可召回的文档集合，并在调用方指定文档子集时
+//    收窄 params.KnowledgeIDs；集合作为返回值交给 guard 局部持有。
+// 2. FilterResults()：guard 把本次请求的集合传回来做结果后置剔除
+//    （上游 SearchParams 没有排除字段，仅靠前置过滤无法保证 AC-06）。
+//
+// 集合必须请求级隔离：查询扩展会并发调用 HybridSearch，规则实例不能持有
+// 共享可变 map，否则会触发 concurrent map writes 并跨请求串数据。
 type LifecycleRule struct {
-	db      *gorm.DB
-	blocked map[string]bool // per-request blocked set (set by Filter, read by guard)
+	db *gorm.DB
 }
 
 func NewLifecycleRule(db *gorm.DB) *LifecycleRule {
-	return &LifecycleRule{db: db, blocked: make(map[string]bool)}
+	return &LifecycleRule{db: db}
 }
 
-// Filter 计算本知识库不可召回的文档集合，并收窄显式指定的
-// KnowledgeIDs。线程安全：T-24 接线时 guard 为每次请求创建一个规则；
-// 若共享实例，guard 必须串行化（接线处已说明）。
-func (r *LifecycleRule) Filter(ctx context.Context, kbID string, params *types.SearchParams) error {
+// Filter 计算本次请求不可召回的文档集合，并收窄显式指定的 KnowledgeIDs。
+// 返回的 map 只属于本次请求，由 guard 局部持有；规则实例保持无状态，
+// 因此查询扩展并发调用 HybridSearch 时不会互相覆盖。
+func (r *LifecycleRule) Filter(ctx context.Context, kbID string, params *types.SearchParams) (map[string]bool, error) {
 	if params == nil {
-		return nil
+		return nil, nil
 	}
 
 	var rows []struct {
@@ -44,55 +46,52 @@ func (r *LifecycleRule) Filter(ctx context.Context, kbID string, params *types.S
 		Where("knowledge_base_id = ?", kbID).
 		Select("knowledge_id, status, effective_from, effective_to").
 		Scan(&rows).Error; err != nil {
-		return fmt.Errorf("lifecycle lookup: %w", err)
+		return nil, fmt.Errorf("lifecycle lookup: %w", err)
 	}
 	if len(rows) == 0 {
-		return nil // no lifecycle enrollment -> no gating (legacy documents)
+		return nil, nil // no lifecycle enrollment -> no gating (legacy documents)
 	}
 
 	now := time.Now()
-	allowed := make(map[string]bool, len(rows))
-	r.blocked = make(map[string]bool)
+	blocked := make(map[string]bool)
 	for _, row := range rows {
 		lr := &LifecycleRow{Status: row.Status, EffectiveFrom: row.EffectiveFrom, EffectiveTo: row.EffectiveTo}
-		if IsRetrievable(lr, now) {
-			allowed[row.KnowledgeID] = true
-		} else {
-			r.blocked[row.KnowledgeID] = true
+		if !IsRetrievable(lr, now) {
+			blocked[row.KnowledgeID] = true
 		}
 	}
-	if len(r.blocked) == 0 {
-		return nil
+	if len(blocked) == 0 {
+		return nil, nil
 	}
 
 	if len(params.KnowledgeIDs) > 0 {
 		kept := make([]string, 0, len(params.KnowledgeIDs))
 		for _, id := range params.KnowledgeIDs {
-			if !r.blocked[id] {
+			if !blocked[id] {
 				kept = append(kept, id)
 			}
 		}
 		params.KnowledgeIDs = kept
 		if len(kept) == 0 {
-			return fmt.Errorf("all requested documents are non-retrievable (draft/expired/superseded)")
+			return nil, fmt.Errorf("all requested documents are non-retrievable (draft/expired/superseded)")
 		}
 	}
-	return nil
+	return blocked, nil
 }
 
 // IsBlocked 判断某文档 ID 是否需要从结果中移除。
-func (r *LifecycleRule) IsBlocked(knowledgeID string) bool {
-	return r.blocked != nil && r.blocked[knowledgeID]
+func IsBlocked(blocked map[string]bool, knowledgeID string) bool {
+	return blocked != nil && blocked[knowledgeID]
 }
 
 // FilterResults 从检索结果中剔除被拦截的文档（后置过滤）。
-func (r *LifecycleRule) FilterResults(results []*types.SearchResult) []*types.SearchResult {
-	if len(r.blocked) == 0 {
+func (r *LifecycleRule) FilterResults(blocked map[string]bool, results []*types.SearchResult) []*types.SearchResult {
+	if len(blocked) == 0 {
 		return results
 	}
 	out := make([]*types.SearchResult, 0, len(results))
 	for _, res := range results {
-		if res != nil && !r.blocked[res.KnowledgeID] {
+		if res != nil && !blocked[res.KnowledgeID] {
 			out = append(out, res)
 		}
 	}

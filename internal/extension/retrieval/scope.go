@@ -107,16 +107,22 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 
 // LifecycleRule 在 guard 漏斗中执行 status=published 与有效期过滤（ADR-005）。
 // T-23 用基于 doc_lifecycle 的真实规则替换了原来的空实现。
+//
+// Filter 返回本次请求不可召回的文档集合，由 guard 局部持有并传给后置过滤。
+// 禁止把该集合放到规则单例字段上：查询扩展会并发调用 HybridSearch，
+// 共享 map 会触发 fatal error: concurrent map writes，且会跨请求串数据。
 type LifecycleRule interface {
-	Filter(ctx context.Context, kbID string, params *types.SearchParams) error
+	Filter(ctx context.Context, kbID string, params *types.SearchParams) (map[string]bool, error)
 }
 
 // ResultFilter 是 LifecycleRule 的可选扩展：当 SearchParams 没有排除字段时
 // （上游限制），对检索结果做后置过滤。
 type ResultFilter interface {
-	FilterResults([]*types.SearchResult) []*types.SearchResult
+	FilterResults(blocked map[string]bool, results []*types.SearchResult) []*types.SearchResult
 }
 
 type noopLifecycleRule struct{}
 
-func (noopLifecycleRule) Filter(context.Context, string, *types.SearchParams) error { return nil }
+func (noopLifecycleRule) Filter(context.Context, string, *types.SearchParams) (map[string]bool, error) {
+	return nil, nil
+}
