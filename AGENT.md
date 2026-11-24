@@ -42,12 +42,12 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | `9559ec7`（MS0/MS1/MS2 核心 + 前端 UI 全部完成），共 15 个 commit，工作区干净 |
+| 最新 commit | `6745b19`（T-13 子部门递归授权），共 17 个 commit，工作区干净 |
 | 迁移版本 | **145**（000138~145 全部二次开发迁移，up/down 成对）；新增迁移从 **000146** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
-| 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI）；GATE-0 出口 AC-13 待生产环境验证 |
+| 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI + T-13 子部门递归授权）；GATE-0 出口 AC-13 待生产环境验证 |
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云 qwen3.8-flash（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
@@ -117,6 +117,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 
 **代码侧剩余（生产准备 / 低优先级）**
 
+0. ~~T-13 子部门递归授权~~ ✅ 已完成（commit `6745b19`，任意深度祖先链，双向实测）。
 1. ERR-08/09：模型超时 >30s 降级返回原文片段、模型不可用降级文件搜索（TimeoutReply 常量已备，需改 QA 链路）。
 2. whitelist 成员表 `kb_whitelist_entry`（当前 whitelist 模式 fail-closed 全拒）。
 3. 前端菜单 i18n（当前"文档治理"中文硬编码，切语言不翻译）。
