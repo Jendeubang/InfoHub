@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-24 13:45。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-24 17:45。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -42,17 +42,17 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | `33d7a70`（注释中文化文档同步），共 25 个 commit，工作区干净 |
+| 最新 commit | `c1eeb96`（生命周期过滤改为请求级状态，修复并发 map 写），共 28 个 commit，工作区干净 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **146**（000138~146 全部二次开发迁移，up/down 成对）；新增迁移从 **000147** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
-| 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI + T-13 子部门递归授权）；GATE-0 出口 AC-13 待生产环境验证 |
+| 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI + T-13 子部门递归授权 + 鲁棒性评测并发修复）；GATE-0 出口 AC-13 待生产环境验证 |
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云 qwen3.8-flash（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
-企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI。
+企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）。
 
 **红线仍在**：CL-02 签字前禁止上传任何真实受控文件（当前全是假文档）。
 
@@ -86,7 +86,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 
 | 项      | 文档说法         | 实际情况                                                                                                                      | 处理                              |
 | ------ | ------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| 迁移最高编号 | 000118       | 当时实际到 `000137_im_session_mode_indexes`，**现二次开发已加到 000145**                                                          | 新增迁移从 **000146** 起；写 000119 会冲突 |
+| 迁移最高编号 | 000118       | 当时实际到 `000137_im_session_mode_indexes`，**现二次开发已加到 000146**                                                          | 新增迁移从 **000147** 起；写 000119 会冲突 |
 | 企微接入   | 默认 websocket | `internal/im/wecom/factory.go:20` 为 `ResolveMode(channel, "websocket")`；凭据 `bot_id`/`bot_secret`/`ws_endpoint`/`bot_name` | 配置为主，暂不改代码                      |
 | 模型端点配置 | `.env` 注入    | `.env.example` 第 394~404 行有 `LLM_BASE_URL` / `LLM_PROVIDER=openai` / `EMBEDDING_BASE_URL`（注释态）                            | 走 OpenAI 兼容通道，私网地址              |
 | 企微源码能力 | 复用重连         | `internal/im/wecom/` 下有 `reconnect_test.go`、`longconn.go`、`ws_adapter.go`、`webhook_adapter.go`                            | 直接复用，勿重写                        |
@@ -107,7 +107,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | CL-08 | 敏感文件占比是否 ≥5% | ⏸️ 待质量部真实密级表；模拟 50% 敏感占比下三级可见性验证通过 |
 | CL-10 | OAuth 路线 | ✅ 按 ADR-008 既定：跳过 IdP 桥接，直接自研（T-07 完成） |
 
-**出口标准**：AC-01 ✅；AC-13（零公有模型 API + 断公网全流程）⏸️ 待生产环境。MS1 出口 AC-02/04/05 ✅，AC-03 端点验证过（完整登录需企微 H5 环境）。MS2 出口 AC-06/07/08 ✅，AC-09 完整评测集待扩。
+**出口标准**：AC-01 ✅；AC-13（零公有模型 API + 断公网全流程）⏸️ 待生产环境。MS1 出口 AC-02/04/05 ✅，AC-03 端点验证过（完整登录需企微 H5 环境）。MS2 出口 AC-06/07/08 ✅，AC-09 种子 20/20 ✅ + 鲁棒性 18/18 ✅（完整 100~150 题待 T-05 后重跑）。
 
 **在 CL-02 签字前，禁止上传真实受控文件**（RSK-09，最高级风险）。
 
@@ -121,7 +121,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 2. CL-08：质量部对首期 200 份文件标密级（public/dept/whitelist），确认敏感占比。
 3. CL-03 + T-05：GPU 资源到位后部署 vLLM + Qwen/BGE-M3/Rerank，私网端点写进 `.env`。
 4. T-33 + T-21：VPC 安全组白名单；断公网 + 抓包回归 AC-13。
-5. T-11：评测集从 20 题种子版扩到 100~150 题（含 30 反例），私有模型后重跑基线。
+5. T-11：已完成 18 场景鲁棒性扩展（18/18）；剩余从 20+18 扩到 100~150 题（含 30 反例），私有模型后重跑基线。
 
 **代码侧剩余（生产准备 / 低优先级）**
 
@@ -154,9 +154,12 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `internal/extension/docreview/`                             | 文档生命周期状态机 + 版本零容忍过滤（T-23/T-24）       |
 | `internal/extension/{imreply,glossary,fallback,admission}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入             |
 | `frontend/src/extensions/`                                  | 文档治理 UI（台账/审核/部门授权）                   |
-| `migrations/versioned/`                                     | 版本化迁移，当前最高 **000145**；新增从 000146 起     |
+| `migrations/versioned/`                                     | 版本化迁移，当前最高 **000146**；新增从 000147 起     |
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
 | `.workbuddy/testdata/项目快照-2026-11-24.md`                  | **当前最全状态快照**（验收表/命令/限制/待办）           |
+| `.workbuddy/testdata/eval-set-robustness.md`                | 鲁棒性评测集（18 场景，18/18）                     |
+| `.workbuddy/testdata/eval-robustness-20261124-174225.md`    | 鲁棒性最终报告                                |
+| `.workbuddy/testdata/run_eval_robustness.py`                | 鲁棒性评测脚本（预热/硬截止/重试/同义关键词）             |
 | `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                       |
 
 
@@ -175,3 +178,5 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - API 直调知识库问答不带 `knowledge_base_ids` → 检索为空、模型凭空编造文档；必须显式传 KB。
 - dig 注册 service 用 `Provide` 会与接口重复 provider → 用 `container.Decorate` 包装（T-15/T-23 已验证）。
 - SSE 流式帧解析边 read 边切 `\n\n` 会丢分片 → 先 read 完整流再按行解析。
+- 单例规则/服务持有请求级可变 map → 查询扩展并发触发 `fatal error: concurrent map writes`；blocked 集合必须由 `Filter` 返回、guard 局部持有（commit `c1eeb96`）。
+- 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
