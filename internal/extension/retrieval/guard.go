@@ -41,6 +41,14 @@ func NewGuardService(
 	}
 }
 
+// SetLifecycleRule replaces the no-op lifecycle rule with a real one
+// (T-23/T-24 doc_lifecycle-backed rule). Called at DI wiring only.
+func (g *GuardService) SetLifecycleRule(rule LifecycleRule) {
+	if rule != nil {
+		g.lifecycle = rule
+	}
+}
+
 // apply runs all three filter families at this one funnel:
 //  1. permission scope (active now)
 //  2. lifecycle status + validity (framework only until T-23/MS2)
@@ -61,6 +69,16 @@ func (g *GuardService) apply(ctx context.Context, kbID string, params *types.Sea
 	return nil
 }
 
+// postFilter applies the optional result-level lifecycle filter (T-23/T-24).
+// Pre-filter alone cannot exclude non-retrievable docs when the caller didn't
+// specify KnowledgeIDs — upstream SearchParams has no exclusion field.
+func (g *GuardService) postFilter(results []*types.SearchResult) []*types.SearchResult {
+	if rf, ok := g.lifecycle.(ResultFilter); ok {
+		return rf.FilterResults(results)
+	}
+	return results
+}
+
 // HybridSearch is the guarded override.
 func (g *GuardService) HybridSearch(
 	ctx context.Context, id string, params types.SearchParams,
@@ -68,7 +86,11 @@ func (g *GuardService) HybridSearch(
 	if err := g.apply(ctx, id, &params); err != nil {
 		return nil, err
 	}
-	return g.KnowledgeBaseService.HybridSearch(ctx, id, params)
+	results, err := g.KnowledgeBaseService.HybridSearch(ctx, id, params)
+	if err != nil {
+		return nil, err
+	}
+	return g.postFilter(results), nil
 }
 
 // HybridSearchWithRerank is also guarded — the HTTP API calls this directly,
@@ -79,7 +101,14 @@ func (g *GuardService) HybridSearchWithRerank(
 	if err := g.apply(ctx, id, &params); err != nil {
 		return nil, err
 	}
-	return g.KnowledgeBaseService.HybridSearchWithRerank(ctx, id, params)
+	result, err := g.KnowledgeBaseService.HybridSearchWithRerank(ctx, id, params)
+	if err != nil {
+		return nil, err
+	}
+	if result != nil {
+		result.Results = g.postFilter(result.Results)
+	}
+	return result, nil
 }
 
 // recordDenial writes an access_denied audit entry.
