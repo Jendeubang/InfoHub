@@ -592,6 +592,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(wecomdir.NewVisibilityRepository))
 	must(container.Provide(wecomdir.NewVisibilityHandler))
 	must(container.Provide(wecomdir.NewOAuthHandler))
+	must(container.Provide(wecomdir.NewDepartmentsHandler))
+	must(container.Provide(wecomdir.NewGrantHandler))
 	must(container.Invoke(startWecomDirectorySync))
 	logger.Debugf(ctx, "[Container] WeCom directory sync registered")
 	// T-18 (ADR-007): manufacturing glossary for pre-retrieval query expansion.

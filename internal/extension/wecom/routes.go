@@ -8,14 +8,16 @@ import (
 // exposes through a small local interface to avoid an import cycle.
 type guards interface {
 	Admin() gin.HandlerFunc
+	Viewer() gin.HandlerFunc
 }
 
 // RegisterRoutes mounts the contacts-sync endpoint under /api/ext/wecom.
 // Called from internal/router/router.go at the registration point (ADR-006).
 func RegisterRoutes(
-	r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, oh *OAuthHandler, g guards,
+	r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, oh *OAuthHandler,
+	dh *DepartmentsHandler, gh *GrantHandler, g guards,
 ) {
-	if h == nil && vh == nil && oh == nil {
+	if h == nil && vh == nil && oh == nil && dh == nil && gh == nil {
 		return
 	}
 	// OAuth endpoints must be public: the browser isn't logged in yet.
@@ -28,14 +30,25 @@ func RegisterRoutes(
 		}
 	}
 
-	ext := r.Group("/ext/wecom", g.Admin())
+	ext := r.Group("/ext/wecom")
 	{
+		// Read-only data for the authorization UI (Viewer+).
+		if dh != nil {
+			ext.GET("/departments", g.Viewer(), dh.List)
+			ext.GET("/kb-list", g.Viewer(), dh.KnowledgeBases)
+		}
+		// Mutating endpoints stay Admin.
+		admin := ext.Group("", g.Admin())
 		if h != nil {
-			ext.POST("/contacts/sync", h.TriggerSync)
+			admin.POST("/contacts/sync", h.TriggerSync)
 		}
 		if vh != nil {
-			ext.GET("/visibility/:kb_id", vh.GetVisibility)
-			ext.PUT("/visibility/:kb_id", vh.SetVisibility)
+			admin.GET("/visibility/:kb_id", vh.GetVisibility)
+			admin.PUT("/visibility/:kb_id", vh.SetVisibility)
+		}
+		if gh != nil {
+			admin.GET("/grants", gh.ListGrants)
+			admin.PUT("/grants", gh.SetGrants)
 		}
 	}
 }
