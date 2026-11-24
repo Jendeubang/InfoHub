@@ -76,3 +76,22 @@ func itoa(n int) string {
 	}
 	return string(b)
 }
+
+func TestTruncateForStream(t *testing.T) {
+	short := "短答案"
+	if got := TruncateForStream(short, 100); got != short {
+		t.Errorf("short text changed: %q", got)
+	}
+
+	long := strings.Repeat("中", 2000) // 6000 bytes, over limit
+	got := TruncateForStream(long, 100)
+	if len(got) > 100 {
+		t.Errorf("not truncated: %d bytes", len(got))
+	}
+	if !utf8.ValidString(got) {
+		t.Error("invalid UTF-8 after truncation")
+	}
+	if !strings.Contains(got, "Web") {
+		t.Errorf("missing Web hint: %q", got[len(got)-30:])
+	}
+}
