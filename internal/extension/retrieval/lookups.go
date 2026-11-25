@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
 )
 
@@ -26,7 +27,7 @@ func (d *DBLookups) Level(ctx context.Context, kbID string) (string, error) {
 		return "", fmt.Errorf("get visibility: %w", err)
 	}
 	if level == "" {
-		return "dept", nil
+		return string(types.DefaultVisibility), nil
 	}
 	return level, nil
 }

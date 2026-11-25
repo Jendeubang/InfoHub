@@ -9,17 +9,20 @@ package uploadguard
 
 import (
 	"context"
+	"io"
 	"mime/multipart"
 	"path/filepath"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
+	"github.com/Tencent/WeKnora/internal/extension/imagegov"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
 
 // Service 装饰 KnowledgeService，只覆盖 CreateKnowledgeFromFile，
@@ -28,6 +31,7 @@ type Service struct {
 	interfaces.KnowledgeService
 	dlq  *admission.DLQRepository
 	docs *docreview.Repository
+	db   *gorm.DB
 }
 
 // DecorateKnowledgeService 是 dig.Decorate 函数：dig 把原始的
@@ -36,8 +40,9 @@ func DecorateKnowledgeService(
 	inner interfaces.KnowledgeService,
 	dlq *admission.DLQRepository,
 	docs *docreview.Repository,
+	db *gorm.DB,
 ) interfaces.KnowledgeService {
-	return &Service{KnowledgeService: inner, dlq: dlq, docs: docs}
+	return &Service{KnowledgeService: inner, dlq: dlq, docs: docs, db: db}
 }
 
 func (s *Service) CreateKnowledgeFromFile(
@@ -70,9 +75,10 @@ func (s *Service) CreateKnowledgeFromFile(
 		return knowledge, err
 	}
 
-	// ③ 生命周期登记：图片由 imagegov.Register 写 published 记录，
-	// 跳过以免唯一键冲突或把图片阻塞在 draft。
+	// ③ 图片统一走 imagegov：像素哈希 + 受控编号 + published 生命周期。
+	// Web 与 IM 入口都收敛到这里，避免两条路径各写一次。
 	if docparser.IsImageFormat(strings.ToLower(filepath.Ext(knowledge.FileName))) {
+		s.registerImage(ctx, knowledge, file)
 		return knowledge, nil
 	}
 	docNo, version, _ := docreview.ParseFilename(knowledge.FileName)
@@ -89,6 +95,38 @@ func (s *Service) CreateKnowledgeFromFile(
 		logger.Warnf(ctx, "[UploadGuard] create lifecycle failed: knowledge=%s err=%v", knowledge.ID, e)
 	}
 	return knowledge, nil
+}
+
+// registerImage 为图片计算像素哈希、改受控文件名并登记生命周期。
+// IM 入口已经用原始字节做过内容去重，这里只做登记（Register 内部幂等）。
+func (s *Service) registerImage(ctx context.Context, knowledge *types.Knowledge, file *multipart.FileHeader) {
+	if s.db == nil {
+		return
+	}
+	src, err := file.Open()
+	if err != nil {
+		logger.Warnf(ctx, "[UploadGuard] open image failed: knowledge=%s err=%v", knowledge.ID, err)
+		return
+	}
+	defer src.Close()
+	data, err := io.ReadAll(src)
+	if err != nil {
+		logger.Warnf(ctx, "[UploadGuard] read image failed: knowledge=%s err=%v", knowledge.ID, err)
+		return
+	}
+	hash := imagegov.ContentHash(data)
+	if hash == "" {
+		return
+	}
+	name := imagegov.ControlledFileName(hash, strings.TrimPrefix(strings.ToLower(filepath.Ext(knowledge.FileName)), "."))
+	if e := s.db.WithContext(ctx).Table("knowledges").Where("id = ?", knowledge.ID).
+		Update("title", name).Error; e != nil {
+		logger.Warnf(ctx, "[UploadGuard] rename image failed: knowledge=%s err=%v", knowledge.ID, e)
+	}
+	if e := imagegov.Register(s.db, knowledge.ID, knowledge.KnowledgeBaseID,
+		knowledge.TenantID, hash); e != nil {
+		logger.Warnf(ctx, "[UploadGuard] register image failed: knowledge=%s err=%v", knowledge.ID, e)
+	}
 }
 
 // inspect 执行准入嗅探；不允许时写 DLQ。返回 nil 表示无需拦截。
