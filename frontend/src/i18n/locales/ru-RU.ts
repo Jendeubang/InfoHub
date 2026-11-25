@@ -7,6 +7,7 @@ import datasource from './ru-RU/datasource.ts'
 import model from './ru-RU/model.ts'
 import settings from './ru-RU/settings.ts'
 import system from './ru-RU/system.ts'
+import docGovernance from './ru-RU/docGovernance.ts'
 
 export default {
   ...common,
@@ -18,4 +19,5 @@ export default {
   ...model,
   ...settings,
   ...system,
+  ...docGovernance,
 }

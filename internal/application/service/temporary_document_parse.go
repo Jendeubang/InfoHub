@@ -26,24 +26,24 @@ const (
 	// defaultTemporaryDocumentImageOCRMaxPages caps how many page images a
 	// scanned / image-only document may send to the VLM, bounding OCR latency.
 	// Override via WEKNORA_CHAT_ATTACHMENT_OCR_MAX_PAGES.
-	defaultTemporaryDocumentImageOCRMaxPages = 8
+	defaultTemporaryDocumentImageOCRMaxPages = types.ImageOCRMaxPages
 	// temporaryDocumentLowTextRunes is the extracted-text threshold (in runes,
 	// ignoring image markdown) below which a document is treated as
 	// scanned/image-only and eligible for the VLM OCR fallback.
-	temporaryDocumentLowTextRunes = 200
+	temporaryDocumentLowTextRunes = types.ImageLowTextRunes
 	// defaultTemporaryDocumentOCRConcurrency bounds how many page images are
 	// OCR'd by the VLM at once. Multi-page scans benefit from concurrent OCR
 	// (wall-clock latency drops roughly linearly); the default matches the page
 	// cap so a full scan finishes in a single wave. Raising it loads the VLM
 	// backend harder — tune via WEKNORA_CHAT_ATTACHMENT_OCR_CONCURRENCY.
-	defaultTemporaryDocumentOCRConcurrency = 8
+	defaultTemporaryDocumentOCRConcurrency = types.ImageOCRConcurrency
 	// temporaryDocumentOCRSufficientRunes is the OCR-yield threshold (in runes)
 	// above which a standalone image is treated as text-rich enough that a VLM
 	// caption fallback is unnecessary. Mirrors RAGFlow's OCR>VLM cascade cutoff
 	// (~32 chars): text-bearing screenshots / scans are served by OCR alone,
 	// while sparse-text images (diagrams, photos, icons) fall back to a caption
 	// whose semantic description is more useful than the little text OCR found.
-	temporaryDocumentOCRSufficientRunes = 32
+	temporaryDocumentOCRSufficientRunes = types.ImageOCRSufficientRunes
 )
 
 // temporaryDocumentImageOCRMaxPages returns the max page count OCR'd per
