@@ -186,4 +186,5 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 单例规则/服务持有请求级可变 map → 查询扩展并发触发 `fatal error: concurrent map writes`；blocked 集合必须由 `Filter` 返回、guard 局部持有（commit `c1eeb96`）。
 - 前端 nginx 启动时静态解析 `app` 并缓存 IP → app 容器重建后 IP 漂移，网页所有 `/api` 返回 502，看起来像“知识库没了”；模板已改为 `resolver 127.0.0.11` + 变量代理，运行时可先 `docker exec WeKnora-frontend nginx -s reload` 应急。
 - 企微 `MarkStale` 会禁用所有“本次同步未出现”的 active 成员；本地手工管理员必须标记 `wecom_user.managed_by_sync=false`（迁移 000147），否则每小时被误禁用，Web/API 问答全量拒答。
+- 图片问答走 `image_only`，证据是图片本身（VLM 描述），天然没有 `<kb/>` 引用；兜底守卫必须传入 `hasImageEvidence=true` 豁免，否则 AI 已生成的答案会被整段替换成“知识库没有可引用内容”。
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
