@@ -190,4 +190,5 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 企微 `MarkStale` 会禁用所有“本次同步未出现”的 active 成员；本地手工管理员必须标记 `wecom_user.managed_by_sync=false`（迁移 000147），否则每小时被误禁用，Web/API 问答全量拒答。
 - 图片问答走 `image_only`，证据是图片本身（VLM 描述），天然没有 `<kb/>` 引用；兜底守卫必须传入 `hasImageEvidence=true` 豁免，否则 AI 已生成的答案会被整段替换成“知识库没有可引用内容”。
 - 模型容易把会话中的独立新问题误判成 `follow_up`（跳过 KB 检索）。注册 `intentfix` 校正器：自包含问题（有实体/数值、无指代）强制回 `kb_search`；真正的追问（上面/它/第二点）保持不动。
+- 同一张图片重复上传会产生多个 OCR 版本，答案会出现“版本差异”自我矛盾；群图 FileKey 每次不同，不能只靠文件名去重。发现后软删除旧记录并把 chunks/embeddings `is_enabled=false`。
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
