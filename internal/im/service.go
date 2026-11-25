@@ -2937,7 +2937,10 @@ loop:
 	// Optional hook; nil keeps upstream behavior. Applied before display and
 	// DB persistence so IM users and the stored message stay consistent.
 	if guard := GetAnswerGuard(); guard != nil && !noVisibleContent {
-		if replaced, ok := guard.Replace(answer, len(assistantMsg.KnowledgeReferences), false); ok {
+		// 图片问答的证据是图片本身（VLM 已生成描述），天然没有 <kb/> 引用；
+		// 传给守卫避免被误判为“无证据幻觉”而整体替换。
+		hasImageEvidence := len(imageURLs) > 0
+		if replaced, ok := guard.Replace(answer, len(assistantMsg.KnowledgeReferences), false, hasImageEvidence); ok {
 			answer = replaced
 			parts.Answer = replaced
 			logger.Warnf(ctx, "[IM] low-confidence answer replaced with no-evidence fallback")

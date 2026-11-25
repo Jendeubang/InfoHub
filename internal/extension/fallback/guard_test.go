@@ -9,35 +9,43 @@ import (
 func TestNeedsFallback(t *testing.T) {
 	g := NewGuard()
 	cases := []struct {
-		answer     string
-		citations  int
-		alreadyFb  bool
-		want       bool
+		answer      string
+		citations   int
+		alreadyFb   bool
+		hasImage    bool
+		want        bool
 	}{
-		{"根据行业通用标准，飞边应小于0.1mm", 0, false, true}, // no evidence -> guard
-		{"A级面>0.05mm判不良", 1, false, false},            // cited -> keep
-		{"", 0, false, false},                              // empty handled elsewhere
-		{"已有兜底文本", 0, true, false},                    // don't double-fallback
-		{"短", 0, false, false},                            // below min runes
+		{"根据行业通用标准，飞边应小于0.1mm", 0, false, false, true}, // no evidence -> guard
+		{"A级面>0.05mm判不良", 1, false, false, false},            // cited -> keep
+		{"", 0, false, false, false},                              // empty handled elsewhere
+		{"已有兜底文本", 0, true, false, false},                    // don't double-fallback
+		{"短", 0, false, false, false},                            // below min runes
+		{"阻燃ABS密度1.01~1.2", 0, false, true, false},            // image evidence -> keep
 	}
 	for _, c := range cases {
-		got := g.NeedsFallback(c.answer, c.citations, c.alreadyFb)
+		got := g.NeedsFallback(c.answer, c.citations, c.alreadyFb, c.hasImage)
 		if got != c.want {
-			t.Errorf("NeedsFallback(%q, %d, %v) = %v want %v", c.answer, c.citations, c.alreadyFb, got, c.want)
+			t.Errorf("NeedsFallback(%q, %d, %v, %v) = %v want %v", c.answer, c.citations, c.alreadyFb, c.hasImage, got, c.want)
 		}
 	}
 }
 
 func TestReplace(t *testing.T) {
 	g := NewGuard()
-	got, changed := g.Replace("行业通用标准说应该0.1mm", 0, false)
+	got, changed := g.Replace("行业通用标准说应该0.1mm", 0, false, false)
 	if !changed || got != NoEvidenceReply {
 		t.Errorf("should replace: %q changed=%v", got, changed)
 	}
 	keep := "有引用的答案"
-	got, changed = g.Replace(keep, 2, false)
+	got, changed = g.Replace(keep, 2, false, false)
 	if changed || got != keep {
 		t.Errorf("cited answer should be kept: %q changed=%v", got, changed)
+	}
+	// 图片证据场景：无知识库引用也必须保留答案
+	imageAns := "根据表格，阻燃ABS密度为1.01~1.2"
+	got, changed = g.Replace(imageAns, 0, false, true)
+	if changed || got != imageAns {
+		t.Errorf("image-backed answer should be kept: %q changed=%v", got, changed)
 	}
 }
 

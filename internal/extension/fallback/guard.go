@@ -31,9 +31,11 @@ func NewGuard() *Guard { return &Guard{MinAnswerRunes: 8} }
 // 触发条件（须同时满足）：
 // - 答案有实质文本（非空、非已是兜底）
 // - 答案没有任何引用标记（<kb .../> 或 IM 来源链接）
+// - 本轮没有图片证据：图片问答的证据是图片本身（VLM 已生成描述），
+//   天然不会有 <kb/> 引用，不能当作“无证据幻觉”误伤。
 // - 尚未是兜底文本
-func (g *Guard) NeedsFallback(answer string, citationCount int, isAlreadyFallback bool) bool {
-	if isAlreadyFallback || citationCount > 0 {
+func (g *Guard) NeedsFallback(answer string, citationCount int, isAlreadyFallback, hasImageEvidence bool) bool {
+	if isAlreadyFallback || citationCount > 0 || hasImageEvidence {
 		return false
 	}
 	s := strings.TrimSpace(answer)
@@ -44,8 +46,9 @@ func (g *Guard) NeedsFallback(answer string, citationCount int, isAlreadyFallbac
 }
 
 // Replace 返回守卫处理后的答案。
-func (g *Guard) Replace(answer string, citationCount int, isAlreadyFallback bool) (string, bool) {
-	if !g.NeedsFallback(answer, citationCount, isAlreadyFallback) {
+// hasImageEvidence 由调用方传入：本轮请求是否带图片（且已成功生成图片描述）。
+func (g *Guard) Replace(answer string, citationCount int, isAlreadyFallback, hasImageEvidence bool) (string, bool) {
+	if !g.NeedsFallback(answer, citationCount, isAlreadyFallback, hasImageEvidence) {
 		return answer, false
 	}
 	return NoEvidenceReply, true
