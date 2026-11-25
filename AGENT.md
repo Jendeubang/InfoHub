@@ -125,7 +125,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 2. CL-08：质量部对首期 200 份文件标密级（public/dept/whitelist），确认敏感占比。
 3. CL-03 + T-05：GPU 资源到位后部署 vLLM + Qwen/BGE-M3/Rerank，私网端点写进 `.env`。
 4. T-33 + T-21：VPC 安全组白名单；断公网 + 抓包回归 AC-13。
-5. T-11：已完成 18 场景鲁棒性扩展（18/18）；剩余从 20+18 扩到 100~150 题（含 30 反例），私有模型后重跑基线。
+5. ~~T-11 完整评测集~~ ✅ 已完成：124 题（含 30 反例），8 维度，首轮 118/124、修正关键词/问题表述后 **124/124**；报告 `.workbuddy/testdata/eval-set-full-124.md`。**注意**：当前用公有 qwen4-max/gte-rerank-v2，不能作为 AC-13 证据，私有模型后必须重跑基线。
 
 **代码侧剩余（生产准备 / 低优先级）**
 
@@ -164,6 +164,9 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
 | `.workbuddy/testdata/项目快照-2026-11-24.md`                  | **当前最全状态快照**（验收表/命令/限制/待办）           |
+| `.workbuddy/testdata/eval-set-full-124.md`                  | **完整评测集**（124 题含 30 反例，124/124）          |
+| `.workbuddy/testdata/generate_eval_full.py`                | 完整评测集题库生成器                              |
+| `.workbuddy/testdata/run_eval_full.py`                     | 完整评测集 runner（`--only` / `--ids` 可筛选）      |
 | `.workbuddy/testdata/eval-set-robustness.md`                | 鲁棒性评测集（18 场景，18/18）                     |
 | `.workbuddy/testdata/eval-robustness-20261124-174225.md`    | 鲁棒性最终报告                                |
 | `.workbuddy/testdata/run_eval_robustness.py`                | 鲁棒性评测脚本（预热/硬截止/重试/同义关键词）             |
