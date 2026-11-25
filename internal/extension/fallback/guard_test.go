@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 func TestNeedsFallback(t *testing.T) {
@@ -46,6 +48,20 @@ func TestReplace(t *testing.T) {
 	got, changed = g.Replace(imageAns, 0, false, true)
 	if changed || got != imageAns {
 		t.Errorf("image-backed answer should be kept: %q changed=%v", got, changed)
+	}
+}
+
+func TestDegradeFileSearch(t *testing.T) {
+	refs := types.References{
+		&types.SearchResult{KnowledgeTitle: "WI-QA-012 A/1", Content: "A级面飞边高度>0.05mm判不良"},
+		&types.SearchResult{KnowledgeTitle: "WI-PE-021 A/2", Content: "ABS料筒温度180℃"},
+	}
+	got, ok := DegradeFileSearch(context.DeadlineExceeded, refs, 5)
+	if !ok || !strings.Contains(got, FileSearchReply) || !strings.Contains(got, "WI-QA-012") || !strings.Contains(got, "0.05mm") {
+		t.Errorf("file-search degrade wrong: %q ok=%v", got, ok)
+	}
+	if _, ok := DegradeFileSearch(nil, refs, 5); ok {
+		t.Error("nil error should not degrade")
 	}
 }
 

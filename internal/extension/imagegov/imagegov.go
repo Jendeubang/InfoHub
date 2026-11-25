@@ -9,6 +9,7 @@ package imagegov
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"image"
@@ -32,11 +33,12 @@ func ContentHash(data []byte) string {
 	}
 	bounds := img.Bounds()
 	h := sha256.New()
-	fmt.Fprintf(h, "%dx%d|", bounds.Dx(), bounds.Dy())
+	_ = binary.Write(h, binary.LittleEndian, int32(bounds.Dx()))
+	_ = binary.Write(h, binary.LittleEndian, int32(bounds.Dy()))
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			r, g, b, a := img.At(x, y).RGBA()
-			fmt.Fprintf(h, "%d,%d,%d,%d;", r>>8, g>>8, b>>8, a>>8)
+			h.Write([]byte{byte(r >> 8), byte(g >> 8), byte(b >> 8), byte(a >> 8)})
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))

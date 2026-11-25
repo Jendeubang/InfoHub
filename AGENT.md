@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-25 11:45。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-25 11:55。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -130,7 +130,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 **代码侧剩余（生产准备 / 低优先级）**
 
 0. ~~T-13 子部门递归授权~~ ✅ 已完成（commit `6745b19`，任意深度祖先链，双向实测）。
-1. ~~ERR-08/09 超时降级返回原文片段~~ ✅ 已完成（commit `62b0421`）；ERR-09"整体切换文件搜索模式"仍为简化实现（当前返回原文片段）。
+1. ~~ERR-08/09 超时降级返回原文片段~~ ✅ 已完成（commit `62b0421`）；~~ERR-09 完整文件搜索模式~~ ✅ 已完成（`DegradeFileSearch`：模型失败时按文件标题列出最多 5 条原文片段，标注未经 AI 汇总）。
 2. ~~whitelist 成员表~~ ✅ 已完成（commit `362d1a8`，user/dept 主体，dept 复用 T-13 祖先链）；前端编辑器也已补齐（成员/部门增删保存）。
 3. ~~前端菜单 i18n~~ ✅ 已完成（6 个 locale 增加 `menu.docGovernance`）。
 4. ~~T-28 语音提问~~ ✅ 单聊语音已可用（企微自带 STT）；群聊语音受平台限制需会话存档（方案见 `群聊内容进知识库-方案对比.md`）。T-35 共享盘/PDM driver 仍为二期（依赖 CL-04/06）。
@@ -168,6 +168,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `.workbuddy/testdata/run_eval_robustness.py`                | 鲁棒性评测脚本（预热/硬截止/重试/同义关键词）             |
 | `.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`         | 腾讯会议纪要/转写导入方案评估（三档路径 + T-39 建议）        |
 | `.workbuddy/testdata/meeting-minutes/`                      | 虚构会议纪要上传/审核发布/召回验证报告与脚本              |
+| `.workbuddy/testdata/backfill_imagegov.py`                 | 历史图片治理回填脚本（像素哈希/受控编号/生命周期）          |
 | `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                       |
 
 
@@ -195,4 +196,4 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
 - 兜底守卫把问候/闲聊/通用问题也替换成“知识库没有可引用内容” → 现由意图 prompt override + 图片豁免处理；`greeting`/`chitchat` 正常聊天，`kb_search` 零引用才兜底，防止编造文档。
 - `qwen-image-2.1-pro` 是文生图模型，不能做 OCR；百炼视觉理解用 `qwen3-vl-plus`（已实测整表转录准确）。
-- IM 图片每次下载字节不同（企微重压缩），按 `file_hash` 去重无效；`imagegov` 按解码后像素 SHA-256 去重，并用受控文件名 `IMG-YYYYMMDD-<hash8>_A0_YYYYMMDD.jpg` 让引用显示编号/版本/生效日。
+- IM 图片每次下载字节不同（企微重压缩），按 `file_hash` 去重无效；`imagegov` 按解码后像素 SHA-256 去重，并用受控文件名 `IMG-YYYYMMDD-<hash8>_A0_YYYYMMDD.jpg` 让引用显示编号/版本/生效日。历史图片用 `.workbuddy/testdata/backfill_imagegov.py`（ffmpeg raw RGBA + DB 更新）回填。

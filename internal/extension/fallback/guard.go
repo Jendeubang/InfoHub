@@ -17,6 +17,8 @@ const (
 
 	// TimeoutReply 对应 ERR-08：模型超时，仅展示检索原文。
 	TimeoutReply = "AI 生成超时，以下为检索到的原文片段（未经 AI 汇总）："
+	// FileSearchReply 对应 ERR-09 完整模式：模型不可用时整体切换到文件搜索结果。
+	FileSearchReply = "AI 生成失败，已切换为文件搜索模式。以下为检索到的原文片段（未经 AI 汇总，请自行核对来源）："
 )
 
 // Guard 判断答案是否需要兜底替换。
@@ -103,4 +105,45 @@ func Degrade(err error, refs types.References) (string, bool) {
 		}
 	}
 	return DegradeWithRefs(err, snippets, 3)
+}
+
+// DegradeFileSearch 是 ERR-09 的完整文件搜索降级模式。
+// 与 Degrade 的区别：展示更多命中片段，并保留文件标题/编号前缀，
+// 让用户知道每条原文来自哪个文件；内容仍只取自检索结果，绝不编造。
+func DegradeFileSearch(err error, refs types.References, maxRefs int) (string, bool) {
+	if err == nil || len(refs) == 0 {
+		return "", false
+	}
+	if maxRefs <= 0 {
+		maxRefs = 5
+	}
+	out := FileSearchReply
+	n := 0
+	for _, r := range refs {
+		if r == nil || n >= maxRefs {
+			continue
+		}
+		text := r.Content
+		if text == "" {
+			text = r.MatchedContent
+		}
+		if text == "" {
+			continue
+		}
+		if len([]rune(text)) > 300 {
+			text = string([]rune(text)[:300]) + "…"
+		}
+		title := r.KnowledgeTitle
+		if title != "" {
+			out += "\n\n【" + title + "】"
+		} else if r.KnowledgeID != "" {
+			out += "\n\n【" + r.KnowledgeID + "】"
+		}
+		out += "\n" + text
+		n++
+	}
+	if n == 0 {
+		return "", false
+	}
+	return out, true
 }
