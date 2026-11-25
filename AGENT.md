@@ -49,7 +49,7 @@
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
 | 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免）；GATE-0 出口 AC-13 待生产环境验证 |
-| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen4-max`（2026-11-25 起，替代额度耗尽的 qwen3.8-flash；**CL-02 签字后必须切私有 vLLM**） |
+| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen4-max`，Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
 企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）。
@@ -77,7 +77,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
    - **启动顺序**：先起 ASR 服务（用 envs/default 的 python：`~/.workbuddy/binaries/python/envs/default/Scripts/python.exe scripts/local_asr_service.py`），再确保 Ollama 双栈监听，最后 docker compose up
    - ASR 服务绕过 faster-whisper 的 av 解码（av 19 不兼容），改用 imageio-ffmpeg 转 16kHz WAV → numpy
    - 两个模型都验证过：图片上传触发 VLM 描述入库、音频上传触发 ASR 转写入库
-   - **Ollama 模型目录已迁至 `D:\OllamaModels`**（原 E 盘仅剩 7GB；启动需 `export OLLAMA_MODELS="D:\OllamaModels"`）。仅本地 Embedding/Rerank 用；对话 LLM 不建议本地跑：qwen3:4b 必思考、CPU 1~2 分钟，qwen2.5:3b 长 prompt 下答错
+   - **Ollama 模型目录已迁至 `D:\OllamaModels`**（原 E 盘仅剩 7GB；启动需 `export OLLAMA_MODELS="D:\OllamaModels"`）。Ollama 0.13.5 **无 `/api/rerank` 端点**，本地 `dengcao/bge-reranker-v2-m3` 文件不可用；Embedding 用本地 bge-m3，Rerank 用百炼 `gte-rerank-v2`（dashscope-rerank provider）。对话 LLM 不建议本地跑：qwen3:4b 必思考、CPU 1~2 分钟，qwen2.5:3b 长 prompt 下答错
    - **图片 OCR/描述改用百炼 `qwen3-vl-plus`**（2026-11-25 起）：注册为 `VLLM`/remote 模型，KB 的 `vlm_config.model_id` 指向它。本地 qwen3-vl:2b 对表格识别不稳定（幻觉/空输出），百炼 qwen3-vl-plus 整表转录 19 行准确。注意 `qwen-image-2.1-pro` 是文生图模型，不能做 OCR
    - 图片入库的 VLM 处理走原生异步任务 `image:multimodal`，自动生成 `image_ocr`/`image_caption` 子 chunk 并建向量索引；必须 `enable_multimodel=true` 且 VLM 服务可用，否则只有图片链接 chunk
    - **语音能力边界**：企微智能机器人只在「单聊」推 `voice` 消息（官方 `chattype=single`），群聊语音无法 @、机器人收不到；单聊语音由企微自带 STT 转文字，不依赖本地 ASR。本地 ASR 仅用于音频文件入库，当前服务停止状态。
