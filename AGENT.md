@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-25 11:55。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-25 14:00。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -45,10 +45,10 @@
 | 最新 commit | 代码侧 `c1eeb96`（生命周期过滤请求级状态化，修复并发 map 写）；文档侧 `a860b35`；提交数见 `git rev-list --count HEAD`，工作区干净 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
-| `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` |
+| `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
-| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免）；GATE-0 出口 AC-13 待生产环境验证 |
+| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线）；GATE-0 出口 AC-13 待生产环境验证 |
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen4-max`，Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
@@ -157,7 +157,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `internal/extension/wecom/`                                 | 通讯录同步、账号绑定、可见性、OAuth、部门/授权接口       |
 | `internal/extension/retrieval/guard.go`                     | **唯一拦截点**：权限下推 + published + 有效期（IM/Web 共用） |
 | `internal/extension/docreview/`                             | 文档生命周期状态机 + 版本零容忍过滤（T-23/T-24）       |
-| `internal/extension/{imreply,glossary,fallback,admission,intentfix,imagegov}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入 / 意图校正 / 图片编号与内容去重 |
+| `internal/extension/{imreply,glossary,fallback,admission,intentfix,imagegov,uploadguard}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入 / 意图校正 / 图片编号去重 / 上传准入与生命周期接线 |
 | `frontend/src/extensions/`                                  | 文档治理 UI（台账/审核/部门授权）                   |
 | `frontend/nginx.conf` / `frontend/nginx-http.conf`           | 前端 nginx 模板；动态 DNS 解析后端，避免容器 IP 漂移导致 502      |
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |
