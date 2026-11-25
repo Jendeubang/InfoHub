@@ -81,6 +81,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/glossary"
+	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
@@ -599,6 +600,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	logger.Debugf(ctx, "[Container] WeCom directory sync registered")
 	// T-18 (ADR-007): manufacturing glossary for pre-retrieval query expansion.
 	glossary.SetExpander(glossary.DefaultExpander)
+	// 校正模型把独立问题误判成 follow_up / image_only 的情况。
+	intentfix.SetCorrector(intentfix.DefaultCorrector)
 	must(container.Provide(chatpipeline.NewEventManager))
 	must(container.Invoke(chatpipeline.NewPluginSearch))
 	must(container.Invoke(chatpipeline.NewPluginRerank))
