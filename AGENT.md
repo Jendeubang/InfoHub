@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-25 09:15。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-25 11:26。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -37,7 +37,7 @@
 
 ---
 
-## 3. 仓库当前状态（2026-11-24）
+## 3. 仓库当前状态（2026-11-25）
 
 | 项 | 状态 |
 | --- | --- |
@@ -45,14 +45,14 @@
 | 最新 commit | 代码侧 `c1eeb96`（生命周期过滤请求级状态化，修复并发 map 写）；文档侧 `a860b35`；提交数见 `git rev-list --count HEAD`，工作区干净 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
-| `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` |
+| `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
-| 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI + T-13 子部门递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS 修复）；GATE-0 出口 AC-13 待生产环境验证 |
+| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免）；GATE-0 出口 AC-13 待生产环境验证 |
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen4-max`（2026-11-25 起，替代额度耗尽的 qwen3.8-flash；**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
-企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）。
+企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）。
 
 **红线仍在**：CL-02 签字前禁止上传任何真实受控文件（当前全是假文档）。
 
@@ -80,6 +80,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
    - **Ollama 模型目录已迁至 `D:\OllamaModels`**（原 E 盘仅剩 7GB；启动需 `export OLLAMA_MODELS="D:\OllamaModels"`）。仅本地 Embedding/Rerank 用；对话 LLM 不建议本地跑：qwen3:4b 必思考、CPU 1~2 分钟，qwen2.5:3b 长 prompt 下答错
    - **图片 OCR/描述改用百炼 `qwen3-vl-plus`**（2026-11-25 起）：注册为 `VLLM`/remote 模型，KB 的 `vlm_config.model_id` 指向它。本地 qwen3-vl:2b 对表格识别不稳定（幻觉/空输出），百炼 qwen3-vl-plus 整表转录 19 行准确。注意 `qwen-image-2.1-pro` 是文生图模型，不能做 OCR
    - 图片入库的 VLM 处理走原生异步任务 `image:multimodal`，自动生成 `image_ocr`/`image_caption` 子 chunk 并建向量索引；必须 `enable_multimodel=true` 且 VLM 服务可用，否则只有图片链接 chunk
+   - **语音能力边界**：企微智能机器人只在「单聊」推 `voice` 消息（官方 `chattype=single`），群聊语音无法 @、机器人收不到；单聊语音由企微自带 STT 转文字，不依赖本地 ASR。本地 ASR 仅用于音频文件入库，当前服务停止状态。
 
 ---
 
@@ -132,7 +133,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 1. ~~ERR-08/09 超时降级返回原文片段~~ ✅ 已完成（commit `62b0421`）；ERR-09"整体切换文件搜索模式"仍为简化实现（当前返回原文片段）。
 2. ~~whitelist 成员表~~ ✅ 已完成（commit `362d1a8`，user/dept 主体，dept 复用 T-13 祖先链）。
 3. 前端菜单 i18n（当前"文档治理"中文硬编码，切语言不翻译）。
-4. T-28 语音提问、T-35 共享盘/PDM driver（二期，依赖 CL-04/06）。
+4. ~~T-28 语音提问~~ ✅ 单聊语音已可用（企微自带 STT）；群聊语音受平台限制需会话存档（方案见 `群聊内容进知识库-方案对比.md`）。T-35 共享盘/PDM driver 仍为二期（依赖 CL-04/06）。
 5. T-39 腾讯会议纪要导入：评估已完成，见 `.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`；建议先手动导出 txt/docx，全自动 connector 待 CL-02 签字后启动。
 
 ```text
@@ -156,7 +157,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `internal/extension/wecom/`                                 | 通讯录同步、账号绑定、可见性、OAuth、部门/授权接口       |
 | `internal/extension/retrieval/guard.go`                     | **唯一拦截点**：权限下推 + published + 有效期（IM/Web 共用） |
 | `internal/extension/docreview/`                             | 文档生命周期状态机 + 版本零容忍过滤（T-23/T-24）       |
-| `internal/extension/{imreply,glossary,fallback,admission}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入             |
+| `internal/extension/{imreply,glossary,fallback,admission,intentfix}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入 / 意图误判校正 |
 | `frontend/src/extensions/`                                  | 文档治理 UI（台账/审核/部门授权）                   |
 | `frontend/nginx.conf` / `frontend/nginx-http.conf`           | 前端 nginx 模板；动态 DNS 解析后端，避免容器 IP 漂移导致 502      |
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |
@@ -192,3 +193,5 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 模型容易把会话中的独立新问题误判成 `follow_up`（跳过 KB 检索）。注册 `intentfix` 校正器：自包含问题（有实体/数值、无指代）强制回 `kb_search`；真正的追问（上面/它/第二点）保持不动。
 - 同一张图片重复上传会产生多个 OCR 版本，答案会出现“版本差异”自我矛盾；群图 FileKey 每次不同，不能只靠文件名去重。发现后软删除旧记录并把 chunks/embeddings `is_enabled=false`。
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
+- 兜底守卫把问候/闲聊/通用问题也替换成“知识库没有可引用内容” → 现由意图 prompt override + 图片豁免处理；`greeting`/`chitchat` 正常聊天，`kb_search` 零引用才兜底，防止编造文档。
+- `qwen-image-2.1-pro` 是文生图模型，不能做 OCR；百炼视觉理解用 `qwen3-vl-plus`（已实测整表转录准确）。
