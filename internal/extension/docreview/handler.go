@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -50,11 +51,22 @@ func (h *Handler) Transition(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "event is required"})
 		return
 	}
+	// 审批人部门由服务端从登录用户解析，前端/IM 不需要也不应传部门信息。
+	actorDepts := body.ActorDeptIDs
+	if len(actorDepts) == 0 {
+		actorDepts = h.repo.ActorDeptIDsFromContext(c.Request.Context())
+	}
+	actorID := body.ActorID
+	if actorID == "" {
+		if uid, ok := c.Get(types.UserIDContextKey.String()); ok {
+			actorID, _ = uid.(string)
+		}
+	}
 	req := TransitionRequest{
 		KnowledgeID:  c.Param("knowledge_id"),
 		Event:        body.Event,
-		ActorID:      body.ActorID,
-		ActorDeptIDs: body.ActorDeptIDs,
+		ActorID:      actorID,
+		ActorDeptIDs: actorDepts,
 		Reason:       body.Reason,
 	}
 	if body.EffectiveFrom != "" {

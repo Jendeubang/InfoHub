@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -12,6 +13,35 @@ import (
 type Repository struct{ db *gorm.DB }
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
+
+// ActorDeptIDsFromContext 从当前登录用户解析其企微部门 ID 列表。
+// 前端/IM 不掌握用户部门信息，审批人部门校验必须在服务端自动补齐。
+func (r *Repository) ActorDeptIDsFromContext(ctx context.Context) []int64 {
+	if r == nil || r.db == nil {
+		return nil
+	}
+	userID, ok := types.UserIDFromContext(ctx)
+	if !ok || userID == "" {
+		if bound, boundOK := types.BoundLocalUserIDFromContext(ctx); boundOK {
+			userID = bound
+		}
+	}
+	if userID == "" {
+		return nil
+	}
+	var ids []int64
+	// 登录上下文里可能是 WeKnora 用户 UUID（local_user_id）、企微 userid 或
+	// wecom_user.id，三种身份都要能解析到部门（SPEC-ID-03 账号绑定）。
+	err := r.db.WithContext(ctx).Table("user_dept_map m").
+		Joins("JOIN wecom_user u ON u.id = m.user_id").
+		Where("(u.userid = ? OR u.id = ? OR u.local_user_id = ?) AND u.status = ?",
+			userID, userID, userID, "active").
+		Pluck("m.dept_id", &ids).Error
+	if err != nil {
+		return nil
+	}
+	return ids
+}
 
 // CreateInitial 为新上传的文档插入一条 draft 生命周期记录。
 // doc_no/version 由调用方从文件名解析（与 T-19 一致）。

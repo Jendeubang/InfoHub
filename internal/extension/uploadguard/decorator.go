@@ -90,8 +90,20 @@ func (s *Service) CreateKnowledgeFromFile(
 	if len(version) == 2 && (version[0] == 'A' || version[0] == 'B') {
 		version = version[:1] + "/" + version[1:]
 	}
+	// 解析归口部门：没有 owner_dept 时审核流的 submit_review 守卫会拒绝。
+	var ownerDept *int64
+	if src, e := file.Open(); e == nil {
+		content, readErr := io.ReadAll(src)
+		_ = src.Close()
+		if readErr == nil {
+			ownerDept = ResolveOwnerDept(ctx, s.db, content)
+		}
+	}
+	if ownerDept == nil {
+		logger.Warnf(ctx, "[UploadGuard] owner dept unresolved: knowledge=%s file=%s", knowledge.ID, knowledge.FileName)
+	}
 	if e := s.docs.CreateInitial(ctx, knowledge.ID, knowledge.KnowledgeBaseID,
-		knowledge.TenantID, docNo, version, nil); e != nil {
+		knowledge.TenantID, docNo, version, ownerDept); e != nil {
 		logger.Warnf(ctx, "[UploadGuard] create lifecycle failed: knowledge=%s err=%v", knowledge.ID, e)
 	}
 	return knowledge, nil
