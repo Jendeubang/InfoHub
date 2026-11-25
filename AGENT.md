@@ -49,7 +49,7 @@
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
 | 实现阶段 | **代码侧任务全部完成**（MS0 可行性 + MS1 安全使用 + MS2 文档可信 + 前端 UI + T-13 子部门递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS 修复）；GATE-0 出口 AC-13 待生产环境验证 |
-| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云 qwen3.8-flash（**CL-02 签字后必须切私有 vLLM**） |
+| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen4-max`（2026-11-25 起，替代额度耗尽的 qwen3.8-flash；**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
 企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）。
@@ -77,6 +77,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
    - **启动顺序**：先起 ASR 服务（用 envs/default 的 python：`~/.workbuddy/binaries/python/envs/default/Scripts/python.exe scripts/local_asr_service.py`），再确保 Ollama 双栈监听，最后 docker compose up
    - ASR 服务绕过 faster-whisper 的 av 解码（av 19 不兼容），改用 imageio-ffmpeg 转 16kHz WAV → numpy
    - 两个模型都验证过：图片上传触发 VLM 描述入库、音频上传触发 ASR 转写入库
+   - **Ollama 模型目录已迁至 `D:\OllamaModels`**（原 E 盘仅剩 7GB；启动需 `export OLLAMA_MODELS="D:\OllamaModels"`）。仅本地 VLM/Embedding/Rerank 用；对话 LLM 不建议本地跑：qwen3:4b 必思考、CPU 1~2 分钟，qwen2.5:3b 长 prompt 下答错
 
 ---
 
