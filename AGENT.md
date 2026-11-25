@@ -77,7 +77,9 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
    - **启动顺序**：先起 ASR 服务（用 envs/default 的 python：`~/.workbuddy/binaries/python/envs/default/Scripts/python.exe scripts/local_asr_service.py`），再确保 Ollama 双栈监听，最后 docker compose up
    - ASR 服务绕过 faster-whisper 的 av 解码（av 19 不兼容），改用 imageio-ffmpeg 转 16kHz WAV → numpy
    - 两个模型都验证过：图片上传触发 VLM 描述入库、音频上传触发 ASR 转写入库
-   - **Ollama 模型目录已迁至 `D:\OllamaModels`**（原 E 盘仅剩 7GB；启动需 `export OLLAMA_MODELS="D:\OllamaModels"`）。仅本地 VLM/Embedding/Rerank 用；对话 LLM 不建议本地跑：qwen3:4b 必思考、CPU 1~2 分钟，qwen2.5:3b 长 prompt 下答错
+   - **Ollama 模型目录已迁至 `D:\OllamaModels`**（原 E 盘仅剩 7GB；启动需 `export OLLAMA_MODELS="D:\OllamaModels"`）。仅本地 Embedding/Rerank 用；对话 LLM 不建议本地跑：qwen3:4b 必思考、CPU 1~2 分钟，qwen2.5:3b 长 prompt 下答错
+   - **图片 OCR/描述改用百炼 `qwen3-vl-plus`**（2026-11-25 起）：注册为 `VLLM`/remote 模型，KB 的 `vlm_config.model_id` 指向它。本地 qwen3-vl:2b 对表格识别不稳定（幻觉/空输出），百炼 qwen3-vl-plus 整表转录 19 行准确。注意 `qwen-image-2.1-pro` 是文生图模型，不能做 OCR
+   - 图片入库的 VLM 处理走原生异步任务 `image:multimodal`，自动生成 `image_ocr`/`image_caption` 子 chunk 并建向量索引；必须 `enable_multimodel=true` 且 VLM 服务可用，否则只有图片链接 chunk
 
 ---
 
