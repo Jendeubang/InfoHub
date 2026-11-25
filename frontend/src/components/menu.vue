@@ -3,7 +3,8 @@
         <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
         <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
             <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
-                <img class="logo" src="@/assets/img/weknora.png" alt="">
+                <img class="logo" src="@/assets/img/weknora.png" alt="企业知识助手">
+                <span class="brand-name">企业知识助手</span>
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
             </div>
             <div class="logo_actions">
@@ -1405,8 +1406,19 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         overflow: hidden;
 
         .logo {
-            width: 108px;
-            height: auto;
+            width: 28px;
+            height: 28px;
+            object-fit: contain;
+            margin-right: 6px;
+        }
+
+        /* AC-15 品牌定制：主品牌文字取代上游 logo 文字 */
+        .brand-name {
+            font-size: 16px;
+            font-weight: 700;
+            color: var(--td-text-color-primary);
+            white-space: nowrap;
+            letter-spacing: .5px;
         }
 
         .lite-badge {

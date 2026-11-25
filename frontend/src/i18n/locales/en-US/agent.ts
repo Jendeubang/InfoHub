@@ -23,7 +23,7 @@ export default {
     }
   },
   assistant: {
-    title: 'WeKnora Assistant',
+    title: 'Enterprise Knowledge Assistant',
     newConversation: 'New conversation',
     history: 'Conversation history',
     untitledConversation: 'Untitled conversation',
@@ -40,7 +40,7 @@ export default {
     welcomeDesc: 'I can answer questions about WeKnora, organize knowledge and documents, and help set up agents, tools and automations.',
     help: {
       label: 'About the assistant',
-      title: 'What the WeKnora assistant can do',
+      title: 'What the enterprise knowledge assistant can do',
       identity: 'The assistant works as you. It can see and change only what your role in this workspace allows.',
       page: 'It keeps the current page attached, so it can summarize what is on screen, set up agents and automations, or fill in forms. It will not click buttons or save for you.',
       access: 'Under the input you can switch access: read-only, confirm before changes, or run recoverable changes automatically. Deletes always need your confirmation, and an admin ceiling cannot be exceeded.'
@@ -488,9 +488,9 @@ export default {
   automation: {
     conversationNotice: 'This conversation is run by an automation. Manual messages are unavailable; handle pending requests above.',
     title: 'Automations',
-    description: 'Have the WeKnora assistant run tasks on a schedule as you. You are notified of results and pending approvals.',
+    description: 'Have the enterprise knowledge assistant run tasks on a schedule as you. You are notified of results and pending approvals.',
     add: 'New automation',
-    addHint: 'Or ask the WeKnora assistant to set one up',
+    addHint: 'Or ask the enterprise knowledge assistant to set one up',
     paused: 'Paused',
     scheduleEnded: 'Ended',
     scheduleEndedHint: 'This one-time schedule has ended. Run it now, or edit the run time before resuming.',
@@ -542,7 +542,7 @@ export default {
       sections: {
         basic: {
           title: 'Basics',
-          desc: 'The WeKnora assistant runs each task. To delegate work, name the agents and their assignments in the task.'
+          desc: 'The enterprise knowledge assistant runs each task. To delegate work, name the agents and their assignments in the task.'
         },
         schedule: {
           title: 'Schedule',

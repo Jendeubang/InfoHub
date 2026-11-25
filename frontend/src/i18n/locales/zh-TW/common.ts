@@ -601,7 +601,7 @@ export default {
     reopen: '新手引導',
     steps: {
       assistant: {
-        title: '認識 WeKnora 助手',
+        title: '認識 企業知識助手',
         desc: '可以詢問 WeKnora 的版本、功能與設定，也可以結合目前頁面，以你的身分建立智慧代理、設定定時任務或整理知識。'
       },
       done: {

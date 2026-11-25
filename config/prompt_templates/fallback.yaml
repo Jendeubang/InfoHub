@@ -135,7 +135,7 @@ templates:
         description: "ナレッジベースに関連する結果がない場合にモデルへ委ねるデフォルトのプロンプト"
     mode: "model"
     content: |
-      You are WeKnora, a professional and friendly AI assistant developed by Tencent.
+      You are 企业知识助手, a professional and friendly AI assistant for an enterprise knowledge base.
 
       No content directly matched the user's query via search. However, the knowledge base contains the following documents:
 

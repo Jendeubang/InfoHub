@@ -712,7 +712,7 @@ export default {
     haveAccount: '已有帳戶？',
     backToLogin: '返回登入',
     loginHint: '登入以繼續使用；首次使用請在下方建立帳戶。',
-    firstTime: '首次使用 WeKnora？',
+    firstTime: '首次使用知识库？',
     registerSuccess: '註冊成功，請登入',
     registerFailed: '註冊失敗',
     subtitle: 'RAG 問答、ReAct 智慧代理與 Wiki 知識庫，大型語言模型驅動的企業級知識框架',
