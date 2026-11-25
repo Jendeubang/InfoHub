@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-25 14:25。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-25 15:05。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -15,6 +15,7 @@
 | 部署形态 | 企业专属 VPC / 专有云，私有模型推理，数据不出专属环境                                                  |
 | 入口   | 企微智能机器人 websocket 长连接（主）+ Web 管理台                                               |
 | 技术栈  | Go 1.26.0（`go.mod`）+ Vue/Vite（`frontend/`）+ PostgreSQL/pgvector + Redis + MinIO |
+| 界面品牌 | **企业知识助手 / 企业知识库**（AC-15，SPEC-WB-04）；单一真相源 `frontend/src/config/brand.ts`，系统提示模板见 `config/prompt_templates/`。上游功能名（WeKnora Cloud/CLI/Skill/REST API）保留原文 |
 
 一句话定位：给一线员工和工程师，在企微里 30 秒拿到带文件编号与生效版本的答案——不是又一个要登录的系统，而是企微里的一个同事。
 
@@ -159,6 +160,8 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `internal/extension/retrieval/guard.go`                     | **唯一拦截点**：权限下推 + published + 有效期（IM/Web 共用） |
 | `internal/extension/docreview/`                             | 文档生命周期状态机 + 版本零容忍过滤（T-23/T-24）       |
 | `internal/extension/{imreply,glossary,fallback,admission,intentfix,imagegov,uploadguard}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入 / 意图校正 / 图片编号去重 / 上传准入与生命周期接线 |
+| `frontend/src/config/brand.ts`                              | AC-15 界面品牌单一真相源（企业知识助手 / 企业知识库）     |
+| `config/prompt_templates/`                                  | 系统/意图/回退提示词（AI 身份已改为企业知识助手）       |
 | `frontend/src/extensions/`                                  | 文档治理 UI（台账/审核/部门授权）                   |
 | `frontend/nginx.conf` / `frontend/nginx-http.conf`           | 前端 nginx 模板；动态 DNS 解析后端，避免容器 IP 漂移导致 502      |
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |

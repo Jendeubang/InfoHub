@@ -136,7 +136,8 @@
             </svg>
           </span>
         </div>
-        <div class="menu-item" :title="$t('common.githubStarTip')" @click="openGithub">
+        <!-- AC-15 品牌定制：隐藏上游 GitHub 入口，避免界面露出 WeKnora 品牌 -->
+        <div v-if="false" class="menu-item" :title="$t('common.githubStarTip')" @click="openGithub">
           <t-icon name="logo-github" class="menu-icon" />
           <span class="menu-text-with-icon">
             <span>{{ $t('common.github') }}</span>

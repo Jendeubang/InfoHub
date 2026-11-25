@@ -1,6 +1,6 @@
 export default {
   assistant: {
-    title: 'WeKnora 助手',
+    title: '企业知识助手',
     newConversation: '新對話',
     history: '歷史對話',
     untitledConversation: '未命名對話',
@@ -17,7 +17,7 @@ export default {
     welcomeDesc: '我可以解答 WeKnora 的使用問題，整理知識與文件，幫你設定智慧代理、工具和自動化。',
     help: {
       label: '助手說明',
-      title: 'WeKnora 助手能做什麼',
+      title: '企業知識助手能做什麼',
       identity: '助手以你的身份工作。它能看到和修改的範圍，與你在這個空間裡的角色一致，不會超出你的權限。',
       page: '打開後會附帶目前頁面，可以據此梳理內容、設定智慧代理和自動化，或代為填寫表單。它不會替你點擊按鈕或儲存。',
       access: '輸入框下方可以切換權限：唯讀、修改前確認、自動執行。刪除始終需要你確認。管理員限制的最高等級無法突破。'
@@ -488,9 +488,9 @@ export default {
   automation: {
     conversationNotice: '此對話由自動化任務執行，無法手動傳送訊息。請在上方處理待審批事項。',
     title: '自動化',
-    description: '讓 WeKnora 助手按排程以你的身分執行任務，結果與待審批事項會通知你。',
+    description: '讓 企業知識助手按排程以你的身分執行任務，結果與待審批事項會通知你。',
     add: '新增自動化',
-    addHint: '也可以直接請 WeKnora 助手幫你建立',
+    addHint: '也可以直接請 企業知識助手幫你建立',
     paused: '已暫停',
     scheduleEnded: '已結束',
     scheduleEndedHint: '一次性排程已結束。可立即執行，或修改執行時間後恢復。',
@@ -542,7 +542,7 @@ export default {
       sections: {
         basic: {
           title: '基本資訊',
-          desc: '任務由 WeKnora 助手執行。需要其他智慧代理時，請在任務中寫明委派對象與工作。'
+          desc: '任務由 企業知識助手執行。需要其他智慧代理時，請在任務中寫明委派對象與工作。'
         },
         schedule: {
           title: '執行時間',
