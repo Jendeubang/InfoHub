@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -139,6 +140,23 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 
 	// --- Parse structured output ---
 	p.parseOutput(chatManage, response.Content)
+
+	// 校正被误判成 follow_up / image_only 的独立问题（ADR-006 注册式扩展）。
+	// 不注册时保持上游行为。
+	if fixer := intentfix.GetCorrector(); fixer != nil {
+		corrected := fixer.Correct(
+			chatManage.Intent, chatManage.Query, chatManage.RewriteQuery,
+			chatManage.ImageDescription != "",
+		)
+		if corrected != chatManage.Intent {
+			pipelineInfo(ctx, "QueryUnderstand", "intent_corrected", map[string]interface{}{
+				"session_id": chatManage.SessionID,
+				"from":       string(chatManage.Intent),
+				"to":         string(corrected),
+			})
+			chatManage.Intent = corrected
+		}
+	}
 
 	// Persist image description asynchronously — this DB write does not affect
 	// the current pipeline result, so it can run in the background.
