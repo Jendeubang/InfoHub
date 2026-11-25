@@ -48,6 +48,7 @@ export default {
     sessionInProgress: '会話中',
     sessionUnread: '新しい回答',
     knowledgeBase: 'ナレッジベース',
+    docGovernance: 'ドキュメント管理',
     agents: 'エージェント',
     automations: 'オートメーション',
     artifacts: '成果物',

@@ -23,6 +23,7 @@ import (
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/config"
 	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
+	"github.com/Tencent/WeKnora/internal/extension/imagegov"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
@@ -3508,6 +3509,21 @@ func (s *Service) processDownloadedFileToKnowledgeBase(ctx context.Context, chan
 		return
 	}
 
+	// 图片内容级去重：企微每次下载会重新压缩图片，文件哈希不同但视觉内容相同。
+	// 这里按解码后的像素哈希查重，命中则不再入库，避免同一张表产生多个 OCR 版本。
+	imageHash := ""
+	if docparser.IsImageFormat("." + ext) {
+		imageHash = imagegov.ContentHash(file.content)
+		if existing, e := imagegov.FindByContentHash(s.db, kbID, imageHash); e == nil && existing != "" {
+			logger.Infof(ctx, "[IM] duplicate image by visual content: kb=%s knowledge=%s file=%s", kbID, existing, fileName)
+			return
+		}
+		// 使用受控文件名，让引用渲染自动显示“编号 版本，生效日”。
+		if imageHash != "" && len(imageHash) >= 8 {
+			fileName = imagegov.ControlledFileName(imageHash, ext)
+		}
+	}
+
 	// Create a multipart.FileHeader compatible wrapper
 	fh := newInMemoryFileHeader(fileName, file.content)
 
@@ -3525,6 +3541,12 @@ func (s *Service) processDownloadedFileToKnowledgeBase(ctx context.Context, chan
 	}
 
 	logger.Infof(ctx, "[IM] File saved to knowledge base: kb=%s knowledge=%s file=%s", kbID, knowledge.ID, fileName)
+
+	if imageHash != "" {
+		if e := imagegov.Register(s.db, knowledge.ID, kbID, tenantID, imageHash); e != nil {
+			logger.Warnf(ctx, "[IM] register image governance failed: knowledge=%s err=%v", knowledge.ID, e)
+		}
+	}
 }
 
 // fileExtension extracts the lowercase file extension from a filename.

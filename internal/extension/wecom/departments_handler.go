@@ -28,6 +28,25 @@ func (h *DepartmentsHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
 }
 
+// Users 处理 GET /api/v1/ext/wecom/users —— 白名单编辑器用的成员只读列表。
+// 只返回 active 且未删除的通讯录成员，避免给白名单添加离职人员。
+func (h *DepartmentsHandler) Users(c *gin.Context) {
+	var rows []struct {
+		UserID string `json:"userid" gorm:"column:userid"`
+		Name   string `json:"name" gorm:"column:name"`
+		Status string `json:"status" gorm:"column:status"`
+	}
+	if err := h.db.WithContext(c.Request.Context()).Table("wecom_user").
+		Where("status = ? AND deleted_at IS NULL", "active").
+		Order("name, userid").
+		Select("userid, name, status").
+		Scan(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
+}
+
 // KnowledgeBases 处理 GET /api/v1/ext/wecom/kb-list —— 轻量列表，
 // 供授权 UI 选择知识库，无需引入上游 handler。
 func (h *DepartmentsHandler) KnowledgeBases(c *gin.Context) {

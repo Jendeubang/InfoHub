@@ -638,6 +638,7 @@ export default {
     sessionInProgress: 'Диалог выполняется',
     sessionUnread: 'Новый ответ',
     knowledgeBase: 'База знаний',
+    docGovernance: 'Управление документами',
     agents: 'Агенты',
     automations: 'Автоматизации',
     artifacts: 'Артефакты',
