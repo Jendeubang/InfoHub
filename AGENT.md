@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-24 17:52。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-25 09:15。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -44,7 +44,7 @@
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
 | 最新 commit | 代码侧 `c1eeb96`（生命周期过滤请求级状态化，修复并发 map 写）；文档侧 `a860b35`；提交数见 `git rev-list --count HEAD`，工作区干净 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
-| 迁移版本 | **146**（000138~146 全部二次开发迁移，up/down 成对）；新增迁移从 **000147** 起 |
+| 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
@@ -86,7 +86,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 
 | 项      | 文档说法         | 实际情况                                                                                                                      | 处理                              |
 | ------ | ------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| 迁移最高编号 | 000118       | 当时实际到 `000137_im_session_mode_indexes`，**现二次开发已加到 000146**                                                          | 新增迁移从 **000147** 起；写 000119 会冲突 |
+| 迁移最高编号 | 000118       | 当时实际到 `000137_im_session_mode_indexes`，**现二次开发已加到 000147**                                                          | 新增迁移从 **000148** 起；写 000119 会冲突 |
 | 企微接入   | 默认 websocket | `internal/im/wecom/factory.go:20` 为 `ResolveMode(channel, "websocket")`；凭据 `bot_id`/`bot_secret`/`ws_endpoint`/`bot_name` | 配置为主，暂不改代码                      |
 | 模型端点配置 | `.env` 注入    | `.env.example` 第 394~404 行有 `LLM_BASE_URL` / `LLM_PROVIDER=openai` / `EMBEDDING_BASE_URL`（注释态）                            | 走 OpenAI 兼容通道，私网地址              |
 | 企微源码能力 | 复用重连         | `internal/im/wecom/` 下有 `reconnect_test.go`、`longconn.go`、`ws_adapter.go`、`webhook_adapter.go`                            | 直接复用，勿重写                        |
@@ -156,13 +156,14 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `internal/extension/{imreply,glossary,fallback,admission}/` | 引用渲染 / 术语改写 / 兜底守卫 / 上传准入             |
 | `frontend/src/extensions/`                                  | 文档治理 UI（台账/审核/部门授权）                   |
 | `frontend/nginx.conf` / `frontend/nginx-http.conf`           | 前端 nginx 模板；动态 DNS 解析后端，避免容器 IP 漂移导致 502      |
-| `migrations/versioned/`                                     | 版本化迁移，当前最高 **000146**；新增从 000147 起     |
+| `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
 | `.workbuddy/testdata/项目快照-2026-11-24.md`                  | **当前最全状态快照**（验收表/命令/限制/待办）           |
 | `.workbuddy/testdata/eval-set-robustness.md`                | 鲁棒性评测集（18 场景，18/18）                     |
 | `.workbuddy/testdata/eval-robustness-20261124-174225.md`    | 鲁棒性最终报告                                |
 | `.workbuddy/testdata/run_eval_robustness.py`                | 鲁棒性评测脚本（预热/硬截止/重试/同义关键词）             |
 | `.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`         | 腾讯会议纪要/转写导入方案评估（三档路径 + T-39 建议）        |
+| `.workbuddy/testdata/meeting-minutes/`                      | 虚构会议纪要上传/审核发布/召回验证报告与脚本              |
 | `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                       |
 
 
@@ -183,4 +184,5 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - SSE 流式帧解析边 read 边切 `\n\n` 会丢分片 → 先 read 完整流再按行解析。
 - 单例规则/服务持有请求级可变 map → 查询扩展并发触发 `fatal error: concurrent map writes`；blocked 集合必须由 `Filter` 返回、guard 局部持有（commit `c1eeb96`）。
 - 前端 nginx 启动时静态解析 `app` 并缓存 IP → app 容器重建后 IP 漂移，网页所有 `/api` 返回 502，看起来像“知识库没了”；模板已改为 `resolver 127.0.0.11` + 变量代理，运行时可先 `docker exec WeKnora-frontend nginx -s reload` 应急。
+- 企微 `MarkStale` 会禁用所有“本次同步未出现”的 active 成员；本地手工管理员必须标记 `wecom_user.managed_by_sync=false`（迁移 000147），否则每小时被误禁用，Web/API 问答全量拒答。
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
