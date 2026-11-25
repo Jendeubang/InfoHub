@@ -130,6 +130,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 2. ~~whitelist 成员表~~ ✅ 已完成（commit `362d1a8`，user/dept 主体，dept 复用 T-13 祖先链）。
 3. 前端菜单 i18n（当前"文档治理"中文硬编码，切语言不翻译）。
 4. T-28 语音提问、T-35 共享盘/PDM driver（二期，依赖 CL-04/06）。
+5. T-39 腾讯会议纪要导入：评估已完成，见 `.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`；建议先手动导出 txt/docx，全自动 connector 待 CL-02 签字后启动。
 
 ```text
 已完成关键路径：T-08 → T-10 → T-12 → T-15 → T-03 → T-04 → T-07 →
@@ -161,6 +162,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `.workbuddy/testdata/eval-set-robustness.md`                | 鲁棒性评测集（18 场景，18/18）                     |
 | `.workbuddy/testdata/eval-robustness-20261124-174225.md`    | 鲁棒性最终报告                                |
 | `.workbuddy/testdata/run_eval_robustness.py`                | 鲁棒性评测脚本（预热/硬截止/重试/同义关键词）             |
+| `.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`         | 腾讯会议纪要/转写导入方案评估（三档路径 + T-39 建议）        |
 | `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                       |
 
 
