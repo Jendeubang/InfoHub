@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-25 14:00。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-25 14:15。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -134,7 +134,8 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 2. ~~whitelist 成员表~~ ✅ 已完成（commit `362d1a8`，user/dept 主体，dept 复用 T-13 祖先链）；前端编辑器也已补齐（成员/部门增删保存）。
 3. ~~前端菜单 i18n~~ ✅ 已完成（6 个 locale 增加 `menu.docGovernance`）。
 4. ~~T-28 语音提问~~ ✅ 单聊语音已可用（企微自带 STT）；群聊语音受平台限制需会话存档（方案见 `群聊内容进知识库-方案对比.md`）。T-35 共享盘/PDM driver 仍为二期（依赖 CL-04/06）。
-5. T-39 腾讯会议纪要导入：评估已完成，见 `.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`；建议先手动导出 txt/docx，全自动 connector 待 CL-02 签字后启动。
+5. ~~T-39 腾讯会议纪要导入~~ 评估已完成（`.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`）；建议先手动导出 txt/docx，全自动 connector 待 CL-02 签字后启动。
+6. ~~前端 DocGovernance i18n / 菜单图标与激活态~~ ✅ 已完成（6 locale 独立域文件，菜单 file 图标复用知识库图标，激活态按 route name 匹配）。
 
 ```text
 已完成关键路径：T-08 → T-10 → T-12 → T-15 → T-03 → T-04 → T-07 →

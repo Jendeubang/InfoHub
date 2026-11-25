@@ -7,6 +7,7 @@ import datasource from './zh-CN/datasource.ts'
 import model from './zh-CN/model.ts'
 import settings from './zh-CN/settings.ts'
 import system from './zh-CN/system.ts'
+import docGovernance from './zh-CN/docGovernance.ts'
 
 export default {
   ...common,
@@ -18,4 +19,5 @@ export default {
   ...model,
   ...settings,
   ...system,
+  ...docGovernance,
 }
