@@ -85,6 +85,30 @@
           <div class="dept-hint">部门授权数据由企微通讯录同步产生，勾选后将用于检索过滤（当前后端 API 已支持）。</div>
           <t-tree :data="deptTree" checkable :value="checkedDepts" @change="onDeptChange" />
         </div>
+        <div v-if="visibility === 'whitelist'" class="whitelist-wrap">
+          <div class="dept-hint">白名单主体来自企微通讯录；user 用 userid，dept 用部门 ID。保存将替换该知识库的全部白名单。</div>
+          <div class="toolbar">
+            <t-select v-model="wlSubjectType" placeholder="主体类型" style="width: 120px">
+              <t-option value="user" label="成员" />
+              <t-option value="dept" label="部门" />
+            </t-select>
+            <t-select v-model="wlSubjectId" placeholder="选择主体" filterable style="width: 280px">
+              <t-option
+                v-for="o in whitelistOptions"
+                :key="`${o.subject_type}:${o.subject_id}`"
+                :value="o.subject_id"
+                :label="o.label"
+              />
+            </t-select>
+            <t-button size="small" :disabled="!wlSubjectId || !authKb" @click="addWhitelistEntry">添加</t-button>
+            <t-button size="small" theme="primary" :disabled="!authKb" @click="saveVisibility">保存白名单</t-button>
+          </div>
+          <t-table row-key="key" :data="whitelistRows" :columns="whitelistColumns" size="small" hover stripe>
+            <template #op="{ row }">
+              <t-button size="small" variant="text" theme="danger" @click="removeWhitelistEntry(row.key)">移除</t-button>
+            </template>
+          </t-table>
+        </div>
       </t-tab-panel>
     </t-tabs>
   </div>
@@ -94,8 +118,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
-  listLedger, transition, listDepartments, listKBs, getVisibility, setVisibility,
-  listGrants, setGrants, type LifecycleRow,
+  listLedger, transition, listDepartments, listUsers, listKBs, getVisibility, setVisibility,
+  listGrants, setGrants, listWhitelist, setWhitelist, type LifecycleRow,
 } from '@/extensions/api/doc-governance'
 
 const activeTab = ref('ledger')
@@ -195,7 +219,30 @@ const kbs = ref<Array<{ id: string; name: string }>>([])
 const authKb = ref('')
 const visibility = ref<'public' | 'dept' | 'whitelist'>('dept')
 const depts = ref<Array<{ id: number; name: string; parentid: number; order: number }>>([])
+const users = ref<Array<{ userid: string; name: string; status: string }>>([])
 const checkedDepts = ref<number[]>([])
+
+// whitelist 编辑器
+interface WhitelistRow {
+  key: string
+  subject_type: 'user' | 'dept'
+  subject_id: string
+  label: string
+}
+const wlSubjectType = ref<'user' | 'dept'>('user')
+const wlSubjectId = ref('')
+const whitelistRows = ref<WhitelistRow[]>([])
+const whitelistColumns = [
+  { colKey: 'subject_type', title: '主体类型', width: 100 },
+  { colKey: 'label', title: '主体' },
+  { colKey: 'subject_id', title: 'ID', width: 220 },
+  { colKey: 'op', title: '操作', width: 80 },
+]
+
+const whitelistOptions = computed(() => [
+  ...users.value.map(u => ({ subject_type: 'user' as const, subject_id: u.userid, label: `${u.name}（${u.userid}）` })),
+  ...depts.value.map(d => ({ subject_type: 'dept' as const, subject_id: String(d.id), label: `${d.name}（部门 ${d.id}）` })),
+])
 
 const deptTree = computed(() => buildTree(depts.value))
 
@@ -216,12 +263,39 @@ function onDeptChange(val: any) {
   checkedDepts.value = Array.isArray(val) ? val.map(Number) : []
 }
 
+function whitelistLabel(type: 'user' | 'dept', id: string) {
+  const hit = whitelistOptions.value.find(o => o.subject_type === type && o.subject_id === id)
+  return hit?.label || id
+}
+
+function addWhitelistEntry() {
+  if (!wlSubjectId.value) return
+  const type = wlSubjectType.value
+  const id = wlSubjectId.value
+  const key = `${type}:${id}`
+  if (whitelistRows.value.some(r => r.key === key)) return
+  whitelistRows.value.push({ key, subject_type: type, subject_id: id, label: whitelistLabel(type, id) })
+  wlSubjectId.value = ''
+}
+
+function removeWhitelistEntry(key: string) {
+  whitelistRows.value = whitelistRows.value.filter(r => r.key !== key)
+}
+
 async function loadVisibility() {
   if (!authKb.value) return
   try {
-    const [v, g] = await Promise.all([getVisibility(authKb.value), listGrants(authKb.value)])
+    const [v, g, w] = await Promise.all([
+      getVisibility(authKb.value), listGrants(authKb.value), listWhitelist(authKb.value),
+    ])
     visibility.value = v.data?.level || 'dept'
     checkedDepts.value = (g.data || []).map(r => r.dept_id)
+    whitelistRows.value = (w.data || []).map(e => ({
+      key: `${e.subject_type}:${e.subject_id}`,
+      subject_type: e.subject_type,
+      subject_id: e.subject_id,
+      label: whitelistLabel(e.subject_type, e.subject_id),
+    }))
   } catch { visibility.value = 'dept' }
 }
 
@@ -232,6 +306,12 @@ async function saveVisibility() {
     if (visibility.value === 'dept') {
       await setGrants(authKb.value, checkedDepts.value)
     }
+    if (visibility.value === 'whitelist') {
+      await setWhitelist(
+        authKb.value,
+        whitelistRows.value.map(r => ({ subject_type: r.subject_type, subject_id: r.subject_id })),
+      )
+    }
     MessagePlugin.success('可见性与部门授权已保存')
   } catch (e: any) {
     MessagePlugin.error(e?.message || '保存失败')
@@ -241,8 +321,9 @@ async function saveVisibility() {
 onMounted(async () => {
   await loadLedger()
   try {
-    const [d, k] = await Promise.all([listDepartments(), listKBs()])
+    const [d, u, k] = await Promise.all([listDepartments(), listUsers(), listKBs()])
     depts.value = d.data || []
+    users.value = u.data || []
     kbs.value = k.data || []
   } catch { /* 部门数据未同步时静默 */ }
 })
@@ -259,4 +340,5 @@ onMounted(async () => {
 .review-doc { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; }
 .dept-tree-wrap { margin-top: 16px; padding: 16px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-md); }
 .dept-hint { margin-bottom: 12px; color: var(--td-text-color-secondary); font-size: 12px; }
+.whitelist-wrap { margin-top: 16px; padding: 16px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-md); }
 </style>

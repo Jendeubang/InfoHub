@@ -48,6 +48,12 @@ export async function listDepartments() {
   )
 }
 
+export async function listUsers() {
+  return get<Array<{ userid: string; name: string; status: string }>>(
+    '/api/v1/ext/wecom/users'
+  )
+}
+
 export async function listGrants(kbId: string) {
   return get<Array<{ dept_id: number; include_children: boolean }>>(
     `/api/v1/ext/wecom/grants?kb_id=${encodeURIComponent(kbId)}`

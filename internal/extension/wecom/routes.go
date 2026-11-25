@@ -35,6 +35,7 @@ func RegisterRoutes(
 		// 供授权 UI 读取的只读数据（Viewer+）。
 		if dh != nil {
 			ext.GET("/departments", g.Viewer(), dh.List)
+			ext.GET("/users", g.Viewer(), dh.Users)
 			ext.GET("/kb-list", g.Viewer(), dh.KnowledgeBases)
 		}
 		// 会修改数据的接口保持 Admin 权限。
