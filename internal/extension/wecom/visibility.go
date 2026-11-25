@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -41,7 +42,7 @@ func (r *VisibilityRepository) Get(ctx context.Context, kbID string) (string, er
 		return "", fmt.Errorf("get visibility %s: %w", kbID, err)
 	}
 	if level == "" {
-		return "dept", nil // conservative default
+		return string(types.DefaultVisibility), nil // conservative default
 	}
 	return level, nil
 }

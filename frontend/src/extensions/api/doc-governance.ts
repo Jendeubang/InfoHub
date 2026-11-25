@@ -34,10 +34,6 @@ export async function listLedger(params: { status?: string; expiring_days?: numb
   return get<LifecycleRow[]>(`/api/v1/ext/doc/ledger${query ? `?${query}` : ''}`)
 }
 
-export async function getLifecycle(knowledgeId: string) {
-  return get<LifecycleRow>(`/api/v1/ext/doc/${encodeURIComponent(knowledgeId)}`)
-}
-
 export async function transition(knowledgeId: string, payload: TransitionPayload) {
   return post<LifecycleRow>(`/api/v1/ext/doc/${encodeURIComponent(knowledgeId)}/transition`, payload)
 }

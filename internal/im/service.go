@@ -181,6 +181,26 @@ func imQAFailureReply(err error) string {
 	return imErrorFallback
 }
 
+// resolveIMFallback 是 IM 兜底文案的唯一决策点，优先级从高到低：
+//  1. 有错误且有检索结果 → ERR-09 完整文件搜索模式（最多 5 条原文）
+//  2. 有错误但无检索结果 → 旧版原文片段降级
+//  3. 有错误且无引用 → 按错误类型映射的通用提示
+//  4. 无错误但无可见内容 → 无答案提示
+//
+// 集中在此处是为了避免过去 4 层赋值链隐含的优先级漂移。
+func resolveIMFallback(err error, refs types.References) string {
+	if err != nil {
+		if degraded, ok := imfallback.DegradeFileSearch(err, refs, 5); ok {
+			return degraded
+		}
+		if degraded, ok := imfallback.Degrade(err, refs); ok {
+			return degraded
+		}
+		return imQAFailureReply(err)
+	}
+	return imNoAnswerFallback
+}
+
 // cleanIMContent applies all IM-specific content transformations:
 //  1. Collapse <image> XML blocks back to plain markdown
 //  2. Strip <kb/> and <web/> citation tags
@@ -2952,17 +2972,8 @@ loop:
 	outCtx := imOutboundContext(ctx)
 	finalDisplay := cleanIMContent(outCtx, FormatIMFinalFromParts(parts), fileResolver)
 	if noVisibleContent || finalDisplay == "" {
-		fallback := imNoAnswerFallback
-		if finalErr != nil {
-			fallback = imQAFailureReply(finalErr)
-			// T-22/ERR-08/09: when the model failed but retrieval succeeded,
-			// degrade to full file-search snippets instead of a generic error.
-			if degraded, ok := imfallback.DegradeFileSearch(finalErr, assistantMsg.KnowledgeReferences, 5); ok {
-				fallback = degraded
-			} else if degraded, ok := imfallback.Degrade(finalErr, assistantMsg.KnowledgeReferences); ok {
-				fallback = degraded
-			}
-		}
+		// 兜底优先级集中在一处，避免多层覆盖隐含在代码顺序里。
+		fallback := resolveIMFallback(finalErr, assistantMsg.KnowledgeReferences)
 		finalDisplay = fallback
 		if answer == "" {
 			answer = fallback
@@ -3543,12 +3554,7 @@ func (s *Service) processDownloadedFileToKnowledgeBase(ctx context.Context, chan
 	}
 
 	logger.Infof(ctx, "[IM] File saved to knowledge base: kb=%s knowledge=%s file=%s", kbID, knowledge.ID, fileName)
-
-	if imageHash != "" {
-		if e := imagegov.Register(s.db, knowledge.ID, kbID, tenantID, imageHash); e != nil {
-			logger.Warnf(ctx, "[IM] register image governance failed: knowledge=%s err=%v", knowledge.ID, e)
-		}
-	}
+	// 图片生命周期登记统一由 uploadguard 装饰器处理（Web/IM 一致）。
 }
 
 // fileExtension extracts the lowercase file extension from a filename.
