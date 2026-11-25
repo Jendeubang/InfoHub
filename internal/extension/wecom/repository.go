@@ -105,12 +105,15 @@ func (r *Repository) UpsertUsers(ctx context.Context, users []User, at time.Time
 	return disabled, err
 }
 
-// MarkStale 将本次同步中未出现的成员置为失效（离职员工）。
+// MarkStale 将本次同步中未出现的托管成员置为失效（离职员工）。
 // AC-04：离职用户在下次增量同步后 1 小时内失去访问权。
+// 本地手工创建的影子账号（managed_by_sync=false）不参与此逻辑，
+// 否则会被误判为离职，导致 Web/API 全量拒答。
 func (r *Repository) MarkStale(ctx context.Context, seenUserIDs []string, at time.Time) (int64, error) {
 	q := r.db.WithContext(ctx).Table("wecom_user").
 		Where("status = ?", "active").
-		Where("deleted_at IS NULL")
+		Where("deleted_at IS NULL").
+		Where("managed_by_sync = ?", true)
 	if len(seenUserIDs) > 0 {
 		q = q.Where("userid NOT IN ?", seenUserIDs)
 	}
