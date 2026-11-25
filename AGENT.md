@@ -203,4 +203,6 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
 - 兜底守卫把问候/闲聊/通用问题也替换成“知识库没有可引用内容” → `imintent` 把 pipeline 判定的意图按 sessionID 传给 IM 守卫（短 TTL 并发安全 map）；非 KB 意图（`greeting`/`chitchat`/`follow_up` 等）豁免零引用兜底。**注意**：Web API `/knowledge-chat` 不走 IM 守卫，测这个问题必须用群聊/长连接入口，否则会得到假阳性。
 - `qwen-image-2.1-pro` 是文生图模型，不能做 OCR；百炼视觉理解用 `qwen3-vl-plus`（已实测整表转录准确）。
+- 上传文档必须写 `owner_dept_id`，否则审核流 `submit_review` 直接被守卫拒绝。`uploadguard` 按「文档归口部门 → 上传者部门 → 最小非根部门」三级 fallback 解析；审批人部门由服务端从登录用户解析（`local_user_id`/企微 userid/wecom_user.id 三种身份都支持），前端不传部门。
+- Windows Docker 数据盘在 E 盘时，E 盘必须留足空间，否则 WSL 挂载失败报 `no such device or address`，Docker Desktop 崩溃；检查 `E:\Docker\wsl\DockerDesktopWSL\disk\docker_data.vhdx` 与 `Get-PSDrive E` 剩余空间。
 - IM 图片每次下载字节不同（企微重压缩），按 `file_hash` 去重无效；`imagegov` 按解码后像素 SHA-256 去重，并用受控文件名 `IMG-YYYYMMDD-<hash8>_A0_YYYYMMDD.jpg` 让引用显示编号/版本/生效日。历史图片用 `.workbuddy/testdata/backfill_imagegov.py`（ffmpeg raw RGBA + DB 更新）回填。
