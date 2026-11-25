@@ -24,6 +24,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/imagegov"
+	"github.com/Tencent/WeKnora/internal/extension/imintent"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
@@ -2959,8 +2960,8 @@ loop:
 	// DB persistence so IM users and the stored message stay consistent.
 	if guard := GetAnswerGuard(); guard != nil && !noVisibleContent {
 		// 图片问答的证据是图片本身（VLM 已生成描述），天然没有 <kb/> 引用；
-		// 传给守卫避免被误判为“无证据幻觉”而整体替换。
-		hasImageEvidence := len(imageURLs) > 0
+		// 问候/闲聊等非检索意图同理，不应被当作“无证据幻觉”整体替换。
+		hasImageEvidence := len(imageURLs) > 0 || imintent.NonKBAttempt(session.ID)
 		if replaced, ok := guard.Replace(answer, len(assistantMsg.KnowledgeReferences), false, hasImageEvidence); ok {
 			answer = replaced
 			parts.Answer = replaced

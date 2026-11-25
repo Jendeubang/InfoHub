@@ -9,6 +9,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/extension/intentfix"
+	"github.com/Tencent/WeKnora/internal/extension/imintent"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -157,6 +158,10 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 			chatManage.Intent = corrected
 		}
 	}
+
+	// 把最终意图传给 IM 兜底边界（ADR-006 注册式扩展）：
+	// 问候/闲聊等非检索意图天然没有 <kb/> 引用，不能被当作无证据幻觉替换。
+	imintent.Record(chatManage.SessionID, chatManage.Intent)
 
 	// Persist image description asynchronously — this DB write does not affect
 	// the current pipeline result, so it can run in the background.
