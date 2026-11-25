@@ -2956,8 +2956,10 @@ loop:
 		if finalErr != nil {
 			fallback = imQAFailureReply(finalErr)
 			// T-22/ERR-08/09: when the model failed but retrieval succeeded,
-			// degrade to raw retrieved snippets instead of a generic error.
-			if degraded, ok := imfallback.Degrade(finalErr, assistantMsg.KnowledgeReferences); ok {
+			// degrade to full file-search snippets instead of a generic error.
+			if degraded, ok := imfallback.DegradeFileSearch(finalErr, assistantMsg.KnowledgeReferences, 5); ok {
+				fallback = degraded
+			} else if degraded, ok := imfallback.Degrade(finalErr, assistantMsg.KnowledgeReferences); ok {
 				fallback = degraded
 			}
 		}
