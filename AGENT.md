@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-25 14:15。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-25 14:25。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -195,6 +195,6 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 模型容易把会话中的独立新问题误判成 `follow_up`（跳过 KB 检索）。注册 `intentfix` 校正器：自包含问题（有实体/数值、无指代）强制回 `kb_search`；真正的追问（上面/它/第二点）保持不动。
 - 同一张图片重复上传会产生多个 OCR 版本，答案会出现“版本差异”自我矛盾；群图 FileKey 每次不同，不能只靠文件名去重。发现后软删除旧记录并把 chunks/embeddings `is_enabled=false`。
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
-- 兜底守卫把问候/闲聊/通用问题也替换成“知识库没有可引用内容” → 现由意图 prompt override + 图片豁免处理；`greeting`/`chitchat` 正常聊天，`kb_search` 零引用才兜底，防止编造文档。
+- 兜底守卫把问候/闲聊/通用问题也替换成“知识库没有可引用内容” → `imintent` 把 pipeline 判定的意图按 sessionID 传给 IM 守卫（短 TTL 并发安全 map）；非 KB 意图（`greeting`/`chitchat`/`follow_up` 等）豁免零引用兜底。**注意**：Web API `/knowledge-chat` 不走 IM 守卫，测这个问题必须用群聊/长连接入口，否则会得到假阳性。
 - `qwen-image-2.1-pro` 是文生图模型，不能做 OCR；百炼视觉理解用 `qwen3-vl-plus`（已实测整表转录准确）。
 - IM 图片每次下载字节不同（企微重压缩），按 `file_hash` 去重无效；`imagegov` 按解码后像素 SHA-256 去重，并用受控文件名 `IMG-YYYYMMDD-<hash8>_A0_YYYYMMDD.jpg` 让引用显示编号/版本/生效日。历史图片用 `.workbuddy/testdata/backfill_imagegov.py`（ffmpeg raw RGBA + DB 更新）回填。
