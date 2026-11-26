@@ -4,7 +4,7 @@
 The Go service runs inside Docker and cannot reach the host's wecom-cli/Python
 environment directly. This bridge runs on the host and exposes one endpoint:
 
-  POST /summarize  {"chat_id": "...", "sender": "...", "hours": 24}
+  POST /summarize  {"chat_id": "...", "group_name": "...", "sender": "...", "hours": 24}
 
 It executes scripts/chat_digest.py and returns the generated Markdown summary.
 """
@@ -26,7 +26,8 @@ app = FastAPI(title="WeCom Chat Digest Bridge")
 
 
 class SummarizeRequest(BaseModel):
-    chat_id: str
+    chat_id: str = ""
+    group_name: str = ""
     sender: str = ""
     hours: int = 24
 
@@ -39,11 +40,23 @@ def health():
 @app.post("/summarize")
 def summarize(req: SummarizeRequest):
     hours = max(1, min(int(req.hours or 24), 168))
+    print(
+        f"[digest] sender={req.sender!r} hours={hours} "
+        f"chat_id_len={len(req.chat_id)} group_name={req.group_name!r}",
+        flush=True,
+    )
+    if not req.chat_id and not req.group_name:
+        return {"ok": False, "error": "missing_target"}
+    target_args = []
+    if req.chat_id:
+        target_args = ["--chat-id", req.chat_id]
+    else:
+        target_args = ["--group-name", req.group_name]
     with tempfile.TemporaryDirectory(prefix="chat-digest-") as tmp:
         report = Path(tmp) / "summary.md"
         cmd = [
             str(PYTHON), str(SCRIPT), str(CONFIG),
-            "--chat-id", req.chat_id,
+            *target_args,
             "--sender", req.sender,
             "--hours", str(hours),
             "--no-send",
@@ -55,8 +68,11 @@ def summarize(req: SummarizeRequest):
         stdout = proc.stdout.strip()
         if "SENDER_NOT_ALLOWED" in stdout:
             return {"ok": False, "error": "sender_not_allowed"}
+        if "GROUP_NOT_ALLOWED" in stdout:
+            return {"ok": False, "error": "group_not_allowed"}
         if "NO_TARGET_GROUPS" in stdout:
-            return {"ok": False, "error": "chat_not_visible"}
+            error = "group_not_found" if req.group_name else "chat_not_visible"
+            return {"ok": False, "error": error}
         if "NO_ALLOWED_MESSAGES" in stdout:
             return {"ok": False, "error": "no_allowed_messages"}
         if proc.returncode != 0 or not report.exists():

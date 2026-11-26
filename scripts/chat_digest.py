@@ -285,6 +285,7 @@ def main():
     parser = argparse.ArgumentParser(description="WeCom group chat digest")
     parser.add_argument("config", nargs="?", default=str(DEFAULT_CONFIG), help="config JSON path")
     parser.add_argument("--chat-id", default="", help="only summarize this chat id")
+    parser.add_argument("--group-name", default="", help="only summarize this configured group name")
     parser.add_argument("--sender", default="", help="sender display name for department check")
     parser.add_argument("--hours", type=int, default=0, help="override lookback hours")
     parser.add_argument("--no-send", action="store_true", help="do not send via wecom-cli")
@@ -331,10 +332,15 @@ def main():
         ])
         if args.chat_id:
             targets = [g for g in groups.get("chats", []) if g.get("chat_id") == args.chat_id]
+        elif args.group_name:
+            if args.group_name not in config["groups"]:
+                print("GROUP_NOT_ALLOWED", args.group_name)
+                return
+            targets = [g for g in groups.get("chats", []) if g.get("chat_name") == args.group_name]
         else:
             targets = [g for g in groups.get("chats", []) if g.get("chat_name") in config["groups"]]
         if not targets:
-            print("NO_TARGET_GROUPS", args.chat_id or config["groups"])
+            print("NO_TARGET_GROUPS", args.chat_id or args.group_name or config["groups"])
             return
 
         ocr_cfg = model_config(config["image_ocr_model"])

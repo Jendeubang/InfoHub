@@ -8,7 +8,13 @@ import (
 	"strings"
 )
 
-var summaryHoursPattern = regexp.MustCompile(`最近\s*(\d+)\s*天`)
+var (
+	summaryHoursPattern = regexp.MustCompile(`最近\s*(\d+)\s*天`)
+	summaryTimeTokens   = []*regexp.Regexp{
+		regexp.MustCompile(`最近\s*\d+\s*天`),
+		regexp.MustCompile(`今天|昨日|本周|一周`),
+	}
+)
 
 // SummaryCommand implements the natural-language command "总结群聊".
 //
@@ -22,7 +28,7 @@ func newSummaryCommand() *SummaryCommand { return &SummaryCommand{} }
 func (c *SummaryCommand) Name() string { return "summary" }
 
 func (c *SummaryCommand) Description() string {
-	return "总结当前群聊最近消息，例如：@小邦 总结群聊、@小邦 总结群聊 最近3天"
+	return "总结群聊消息；群里直接用，单聊需指定群名，例如：@小邦 总结群聊 邦邦技术有限公司 最近3天"
 }
 
 // NaturalNames lets WeCom users type Chinese instead of a slash command.
@@ -31,16 +37,27 @@ func (c *SummaryCommand) NaturalNames() []string {
 }
 
 func (c *SummaryCommand) Execute(ctx context.Context, cmdCtx *CommandContext, args []string) (*CommandResult, error) {
-	if cmdCtx.Incoming.ChatType != ChatTypeGroup || cmdCtx.Incoming.ChatID == "" {
-		return &CommandResult{Content: "群聊总结只能在群聊中使用。"}, nil
-	}
 	summarizer := GetGroupSummarizer()
 	if summarizer == nil {
 		return &CommandResult{Content: "群聊总结能力未配置，请联系管理员。"}, nil
 	}
 
-	query := strings.Join(args, " ")
-	hours := parseSummaryHours(query)
+	groupName, hours := parseSummaryArgs(args)
+	chatID := cmdCtx.Incoming.ChatID
+	if cmdCtx.Incoming.ChatType == ChatTypeGroup {
+		if chatID == "" {
+			return &CommandResult{Content: "当前群聊缺少会话标识，无法总结。"}, nil
+		}
+		// In-group commands always summarize the current group; extra words
+		// are not interpreted as another group name.
+		groupName = ""
+	} else {
+		if groupName == "" {
+			return &CommandResult{Content: "单聊总结需要指定群名，例如：@小邦 总结群聊 邦邦技术有限公司"}, nil
+		}
+		chatID = ""
+	}
+
 	// WeCom long-connection events carry the userid in both UserID and
 	// UserName. The digest bridge resolves departments by userid (display
 	// names may collide), so prefer the stable identifier here.
@@ -48,7 +65,7 @@ func (c *SummaryCommand) Execute(ctx context.Context, cmdCtx *CommandContext, ar
 	if sender == "" {
 		sender = cmdCtx.Incoming.UserName
 	}
-	summary, err := summarizer.Summarize(ctx, cmdCtx.Incoming.ChatID, sender, hours)
+	summary, err := summarizer.Summarize(ctx, chatID, groupName, sender, hours)
 	if err != nil {
 		return nil, fmt.Errorf("summarize group chat: %w", err)
 	}
@@ -57,6 +74,17 @@ func (c *SummaryCommand) Execute(ctx context.Context, cmdCtx *CommandContext, ar
 		return &CommandResult{Content: "最近没有可总结的消息。"}, nil
 	}
 	return &CommandResult{Content: summary}, nil
+}
+
+// parseSummaryArgs splits "群名 最近3天" into the target group name and the
+// lookback hours. Time expressions are removed before the group name is read.
+func parseSummaryArgs(args []string) (string, int) {
+	query := strings.Join(args, " ")
+	hours := parseSummaryHours(query)
+	for _, pattern := range summaryTimeTokens {
+		query = pattern.ReplaceAllString(query, " ")
+	}
+	return strings.Join(strings.Fields(query), " "), hours
 }
 
 func parseSummaryHours(query string) int {

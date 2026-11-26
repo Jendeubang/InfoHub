@@ -37,9 +37,10 @@ func New() *Summarizer {
 }
 
 type summarizeRequest struct {
-	ChatID string `json:"chat_id"`
-	Sender string `json:"sender"`
-	Hours  int    `json:"hours"`
+	ChatID    string `json:"chat_id"`
+	GroupName string `json:"group_name"`
+	Sender    string `json:"sender"`
+	Hours     int    `json:"hours"`
 }
 
 type summarizeResponse struct {
@@ -50,14 +51,19 @@ type summarizeResponse struct {
 }
 
 // Summarize implements im.GroupSummarizer.
-func (s *Summarizer) Summarize(ctx context.Context, chatID, sender string, hours int) (string, error) {
-	if strings.TrimSpace(chatID) == "" {
-		return "", fmt.Errorf("empty chat id")
+func (s *Summarizer) Summarize(ctx context.Context, chatID, groupName, sender string, hours int) (string, error) {
+	if strings.TrimSpace(chatID) == "" && strings.TrimSpace(groupName) == "" {
+		return "", fmt.Errorf("empty chat id and group name")
 	}
 	if hours <= 0 || hours > 168 {
 		hours = 24
 	}
-	body, err := json.Marshal(summarizeRequest{ChatID: chatID, Sender: sender, Hours: hours})
+	body, err := json.Marshal(summarizeRequest{
+		ChatID:    chatID,
+		GroupName: groupName,
+		Sender:    sender,
+		Hours:     hours,
+	})
 	if err != nil {
 		return "", fmt.Errorf("marshal request: %w", err)
 	}
@@ -90,6 +96,10 @@ func (s *Summarizer) Summarize(ctx context.Context, chatID, sender string, hours
 			return "你没有权限总结该群聊。", nil
 		case "chat_not_visible":
 			return "当前群聊不在摘要服务可见范围内。", nil
+		case "group_not_allowed":
+			return "该群不在允许总结的群列表中。", nil
+		case "group_not_found":
+			return "未找到该群，或机器人不在该群的可见范围内。", nil
 		case "no_allowed_messages":
 			return "最近没有符合部门权限的消息可总结。", nil
 		default:

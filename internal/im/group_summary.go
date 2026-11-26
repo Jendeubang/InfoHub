@@ -8,7 +8,9 @@ import "context"
 // a global hook because commands are constructed once at service startup and
 // have no direct access to the container.
 type GroupSummarizer interface {
-	Summarize(ctx context.Context, chatID, sender string, hours int) (string, error)
+	// chatID is set for group-chat commands; groupName is set for direct-chat
+	// commands that explicitly name the target group.
+	Summarize(ctx context.Context, chatID, groupName, sender string, hours int) (string, error)
 }
 
 var currentGroupSummarizer GroupSummarizer
