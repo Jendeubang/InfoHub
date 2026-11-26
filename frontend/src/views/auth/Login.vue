@@ -96,9 +96,10 @@
     </div>
 
     <!-- Logo - Top Left -->
-    <a href="https://github.com/Tencent/WeKnora" target="_blank" class="header-logo" :title="$t('common.github')">
-      <img src="@/assets/img/weknora.png" alt="WeKnora" class="logo-image" />
-    </a>
+    <div class="header-logo" title="企业知识助手">
+      <img src="@/assets/img/weknora.png" alt="企业知识助手" class="logo-image" />
+      <span class="header-logo-text">企业知识助手</span>
+    </div>
 
     <!-- Header Links - Top Right -->
     <div class="header-links">
@@ -1198,14 +1199,25 @@ onMounted(async () => {
 
 .header-logo {
   position: fixed;
-  top: 32px;
+  top: 24px;
   left: 50px;
   z-index: 100;
-  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 
   .logo-image {
-    width: 120px;
-    height: auto;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+
+  .header-logo-text {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--td-text-color-primary, #1a1a1a);
+    white-space: nowrap;
   }
 }
 
@@ -1840,7 +1852,7 @@ html[theme-mode="dark"] {
   }
 
   .header-logo .logo-image {
-    filter: invert(1) hue-rotate(180deg) brightness(1.1);
+    filter: none;
   }
 
   .header-link {
