@@ -50,7 +50,7 @@
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
 | 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线）；GATE-0 出口 AC-13 待生产环境验证 |
-| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen4-max`，Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`（**CL-02 签字后必须切私有 vLLM**） |
+| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen3.8-max-0902`（2026-11-26 起，qwen4-max 免费额度耗尽），Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
 企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）。
@@ -126,7 +126,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 2. CL-08：质量部对首期 200 份文件标密级（public/dept/whitelist），确认敏感占比。
 3. CL-03 + T-05：GPU 资源到位后部署 vLLM + Qwen/BGE-M3/Rerank，私网端点写进 `.env`。
 4. T-33 + T-21：VPC 安全组白名单；断公网 + 抓包回归 AC-13。
-5. ~~T-11 完整评测集~~ ✅ 已完成：124 题（含 30 反例），8 维度，首轮 118/124、修正关键词/问题表述后 **124/124**；报告 `.workbuddy/testdata/eval-set-full-124.md`。**注意**：当前用公有 qwen4-max/gte-rerank-v2，不能作为 AC-13 证据，私有模型后必须重跑基线。
+5. ~~T-11 完整评测集~~ ✅ 已完成：124 题（含 30 反例），8 维度，首轮 118/124、修正关键词/问题表述后 **124/124**；报告 `.workbuddy/testdata/eval-set-full-124.md`。**注意**：首轮用公有 qwen4-max（后额度耗尽，已切 qwen3.8-max-0902）/gte-rerank-v2，不能作为 AC-13 证据，私有模型后必须重跑基线。
 
 **代码侧剩余（生产准备 / 低优先级）**
 
