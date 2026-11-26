@@ -67,8 +67,13 @@ templates:
 
       ## Task 3: Image Analysis (only when images are attached)
       If the user's message includes images, you MUST provide a non-empty description in `image_description`. It must NOT be empty when images are present.
-      Include objects, scene, layout, relationships, and any visible key details. If the image contains text, include complete OCR text in `image_description` as fully as possible (do not only output a short summary).
-      If both visual description and OCR exist, include both in `image_description`.
+
+      CRITICAL — classify the image type FIRST and follow the matching rule:
+      - If the image is a TABLE, SPREADSHEET, SPEC SHEET, or any document with rows/columns: transcribe it VERBATIM into `image_description`. Start with the header row, then every data row in order, preserving column alignment with spaces or pipes. Never summarize a table as "an object" or "a small electronic component". Never invent values that are not visibly printed. Read each cell carefully — distinguish similar glyphs (5 vs S, 0 vs O, 1 vs l) and copy the exact number/word shown.
+      - If the image is a photo of a physical object: describe the object, then transcribe any visible labels/text verbatim. Do NOT claim text (e.g. "DC 12V") unless it is actually legible in the image.
+      - If both a product photo and a table are present (common in spec sheets): the table is the primary evidence — transcribe the FULL table including header and all rows; mention the product only briefly.
+
+      The user's question often asks about a specific value in the image (model number, voltage, dimension). Accurate verbatim transcription is more important than a general description. If you cannot read a character, write "?" rather than guessing.
       Only when there are no images at all, set `image_description` to an empty string.
 
       ## Output Format
