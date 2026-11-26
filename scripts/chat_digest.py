@@ -9,6 +9,7 @@
   - Docker 中的 WeKnora-postgres（读取百炼模型配置）
   - 本地 ASR 服务（可选，语音消息用；未启动时标记待转写）
 """
+import argparse
 import base64
 import datetime as dt
 import json
@@ -271,16 +272,27 @@ def local_summary(payload):
 
 
 def main():
-    config_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_CONFIG
+    parser = argparse.ArgumentParser(description="WeCom group chat digest")
+    parser.add_argument("config", nargs="?", default=str(DEFAULT_CONFIG), help="config JSON path")
+    parser.add_argument("--chat-id", default="", help="only summarize this chat id")
+    parser.add_argument("--sender", default="", help="sender display name for department check")
+    parser.add_argument("--hours", type=int, default=0, help="override lookback hours")
+    parser.add_argument("--no-send", action="store_true", help="do not send via wecom-cli")
+    parser.add_argument("--report", default="", help="override report output path")
+    parser.add_argument("--reuse", action="store_true", help="reuse collected.json")
+    args = parser.parse_args()
+
+    config_path = Path(args.config)
     config = json.loads(config_path.read_text(encoding="utf-8"))
     workdir = Path(config["output_dir"])
     workdir.mkdir(parents=True, exist_ok=True)
 
+    lookback_hours = int(args.hours or config["lookback_hours"])
     now = dt.datetime.now()
-    begin = now - dt.timedelta(hours=int(config["lookback_hours"]))
+    begin = now - dt.timedelta(hours=lookback_hours)
     begin_s = begin.strftime("%Y-%m-%d %H:%M:%S")
     end_s = now.strftime("%Y-%m-%d %H:%M:%S")
-    reuse = len(sys.argv) > 2 and sys.argv[2] == "--reuse"
+    reuse = args.reuse
     collected_path = workdir / "collected.json"
 
     identity = whoami()
@@ -288,6 +300,12 @@ def main():
     if not allowed_departments(recipient_depts, config["allowed_departments"]):
         print("RECIPIENT_NOT_ALLOWED", identity["user_name"])
         return
+
+    if args.sender:
+        sender_depts = department_map([args.sender]).get(args.sender, [])
+        if not allowed_departments(sender_depts, config["allowed_departments"]):
+            print("SENDER_NOT_ALLOWED", args.sender)
+            return
 
     summary_cfg = model_config(config["summary_model"])
 
@@ -301,9 +319,12 @@ def main():
             "chat", "groups", "list",
             "--begin-time", begin_s, "--end-time", end_s, "--page-count", "20",
         ])
-        targets = [g for g in groups.get("chats", []) if g.get("chat_name") in config["groups"]]
+        if args.chat_id:
+            targets = [g for g in groups.get("chats", []) if g.get("chat_id") == args.chat_id]
+        else:
+            targets = [g for g in groups.get("chats", []) if g.get("chat_name") in config["groups"]]
         if not targets:
-            print("NO_TARGET_GROUPS", config["groups"])
+            print("NO_TARGET_GROUPS", args.chat_id or config["groups"])
             return
 
         ocr_cfg = model_config(config["image_ocr_model"])
@@ -404,21 +425,23 @@ def main():
         f"> 部门范围：{', '.join(config['allowed_departments'])}（未知部门消息默认排除）\n\n"
         f"{summary}\n"
     )
-    report_path = workdir / "latest-summary.md"
+    report_path = Path(args.report) if args.report else workdir / "latest-summary.md"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(report, encoding="utf-8")
 
-    content = report.replace(f"# {config['company']} 群聊摘要\n\n", "")
-    if len(content.encode("utf-8")) > 20000:
-        content = content[:6000]
-    send_payload = {
-        "chat_id": identity["user_id"],
-        "msg_type": "markdown",
-        "markdown": {"content": content},
-    }
-    result = run_cli(["message", "aibot", "send", "--json", json.dumps(send_payload, ensure_ascii=False)])
-    if not result.get("success", False):
-        raise RuntimeError("send failed")
-    print("SUMMARY_SENT_TO", identity["user_name"])
+    if not args.no_send:
+        content = report.replace(f"# {config['company']} 群聊摘要\n\n", "")
+        if len(content.encode("utf-8")) > 20000:
+            content = content[:6000]
+        send_payload = {
+            "chat_id": identity["user_id"],
+            "msg_type": "markdown",
+            "markdown": {"content": content},
+        }
+        result = run_cli(["message", "aibot", "send", "--json", json.dumps(send_payload, ensure_ascii=False)])
+        if not result.get("success", False):
+            raise RuntimeError("send failed")
+        print("SUMMARY_SENT_TO", identity["user_name"])
     print("SUMMARY_SOURCE", summary_source)
     print("REPORT", str(report_path))
     print("MESSAGES", len(collected), "MEDIA", media_count)

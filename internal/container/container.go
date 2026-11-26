@@ -78,11 +78,12 @@ import (
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
 	"github.com/Tencent/WeKnora/internal/event"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
+	"github.com/Tencent/WeKnora/internal/extension/chatdigest"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/glossary"
-	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
+	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
@@ -2131,6 +2132,8 @@ func registerIMService(
 	imPkg.SetReplyRenderer(imreply.DefaultRenderer{})
 	// T-22 (SPEC-MD-06): replace no-evidence answers at the final boundary.
 	imPkg.SetAnswerGuard(fallback.NewGuard())
+	// Group summary command: host-side bridge owns wecom-cli/Python.
+	imPkg.SetGroupSummarizer(chatdigest.New())
 
 	imService.RegisterAdapterFactory("wecom", wecom.NewFactory())
 	imService.RegisterAdapterFactory("feishu", feishu.NewFactory(feishu.RegionFeishu))

@@ -1,6 +1,9 @@
 package im
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // CommandRegistry maps slash-command names to their handlers.
 type CommandRegistry struct {
@@ -48,6 +51,49 @@ func (r *CommandRegistry) Parse(content string) (Command, []string, bool) {
 		return nil, nil, false
 	}
 	return cmd, parts[1:], true
+}
+
+// NaturalCommand is a Command that can also be invoked by a Chinese phrase
+// without the leading slash (e.g. "总结群聊" after WeCom strips "@小邦").
+type NaturalCommand interface {
+	Command
+	NaturalNames() []string
+}
+
+// ParseNatural matches natural-language command aliases. Longer aliases win so
+// "总结群聊历史" can never be shadowed by "总结群聊".
+func (r *CommandRegistry) ParseNatural(content string) (Command, []string, bool) {
+	content = strings.TrimSpace(content)
+	type candidate struct {
+		cmd   Command
+		name  string
+		score int
+	}
+	candidates := make([]candidate, 0)
+	for _, cmd := range r.commands {
+		nc, ok := cmd.(NaturalCommand)
+		if !ok {
+			continue
+		}
+		for _, raw := range nc.NaturalNames() {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			candidates = append(candidates, candidate{cmd: cmd, name: name, score: len([]rune(name))})
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].score > candidates[j].score })
+	for _, c := range candidates {
+		if content == c.name {
+			return c.cmd, nil, true
+		}
+		if strings.HasPrefix(content, c.name+" ") || strings.HasPrefix(content, c.name+"\t") {
+			args := strings.Fields(strings.TrimSpace(content[len(c.name):]))
+			return c.cmd, args, true
+		}
+	}
+	return nil, nil, false
 }
 
 // IsRegistered returns true when content starts with a registered command name.
