@@ -53,7 +53,7 @@
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen3.8-max-0902`（2026-11-26 起，qwen4-max 免费额度耗尽），Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`，入库 OCR/VLM 走百炼 `qwen3-vl-plus`（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
-企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）、图片表格入库 OCR 与纯文字问答回归（重解析后 1101 字整表召回，型号→电压 24V 正确）。
+企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）、图片表格入库 OCR 与纯文字问答回归（重解析后 1101 字整表召回，型号→电压 24V 正确）、企微 `@小邦 总结群聊` 命令（命令式绕过 QA 流水线，经主机桥接调用 wecom-cli 摘要）。
 
 **红线仍在**：CL-02 签字前禁止上传任何真实受控文件（当前全是假文档）。
 
@@ -177,6 +177,9 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `.workbuddy/testdata/meeting-minutes/`                      | 虚构会议纪要上传/审核发布/召回验证报告与脚本              |
 | `.workbuddy/testdata/backfill_imagegov.py`                 | 历史图片治理回填脚本（像素哈希/受控编号/生命周期）          |
 | `scripts/chat_digest.py` + `scripts/chat_digest_config.json` | 企微群聊摘要原型（多群/部门白名单/媒体解析/定时回发）        |
+| `scripts/chat_digest_bridge.py`                            | 主机侧 HTTP 桥接：让容器内 Go 服务调用主机 wecom-cli/Python   |
+| `internal/im/cmd_summary.go` + `internal/im/group_summary.go` | IM 自然语言命令「总结群聊」与摘要器 hook                |
+| `internal/extension/chatdigest/summarizer.go`               | 群聊摘要扩展：调用主机桥接并映射权限错误                    |
 | `企业知识助手演示/企业知识助手项目演示.pptx`                  | 领导汇报演示稿（12 页，浅色卡片/图形版，业务价值口径，2026-11-26 重生成） |
 | `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                       |
 
@@ -210,3 +213,4 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - Windows Docker 数据盘在 E 盘时，E 盘必须留足空间，否则 WSL 挂载失败报 `no such device or address`，Docker Desktop 崩溃；检查 `E:\Docker\wsl\DockerDesktopWSL\disk\docker_data.vhdx` 与 `Get-PSDrive E` 剩余空间。
 - IM 图片每次下载字节不同（企微重压缩），按 `file_hash` 去重无效；`imagegov` 按解码后像素 SHA-256 去重，并用受控文件名 `IMG-YYYYMMDD-<hash8>_A0_YYYYMMDD.jpg` 让引用显示编号/版本/生效日。历史图片用 `.workbuddy/testdata/backfill_imagegov.py`（ffmpeg raw RGBA + DB 更新）回填。
 - 本机跑 Go 单测必须显式配工具链：Go 1.27.4 在 `C:\Program Files\Go\bin`，MinGW-W64 必须放在**无空格路径** `C:\mingw64\bin`（放 `C:\Program Files\...` 会让 Go 外部链接的 `g++` 因路径空格失败）；`CGO_ENABLED=1`、`CC=gcc`、`GOPROXY=https://goproxy.cn,direct`，并设 `CGO_CFLAGS=-IE:/Jendeubang/WeKnora-main/.workbuddy/testdata/cgo-include`（该目录的 `sqlite3.h` 是 go-sqlite3 的 `sqlite3-binding.h` 副本，供 `sqlite-vec-go-bindings/cgo` 编译）。OCR 相关测试命令：`go -C "E:/Jendeubang/WeKnora-main" test ./internal/application/service -run 'TestBuildVLMOCRPrompt|TestValidateOCRText|Test.*OCR' -count=1`。OCR prompt 必须保留 `OCR assistant` 字样，否则多个 fake VLM 测试无法识别 OCR 调用（已踩）。`C:\mingw64\bin`、`GOPROXY`、`CGO_ENABLED=1` 已写入用户环境变量（新终端生效）；`CGO_CFLAGS` 含项目路径，仍按命令设置。
+- Go 服务在 Docker 容器内，无法直接执行主机上的 `wecom-cli` / Python 环境；企微「总结群聊」命令必须通过 `scripts/chat_digest_bridge.py`（主机 127.0.0.1:8765）桥接，容器内用 `host.docker.internal:8765` 访问。桥接服务未启动时命令会返回基础设施错误。

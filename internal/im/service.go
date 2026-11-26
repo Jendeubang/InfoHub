@@ -22,11 +22,11 @@ import (
 
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/config"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/event"
 	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/imagegov"
 	"github.com/Tencent/WeKnora/internal/extension/imintent"
-	apperrors "github.com/Tencent/WeKnora/internal/errors"
-	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
 	mcppkg "github.com/Tencent/WeKnora/internal/mcp"
@@ -921,6 +921,7 @@ func NewService(
 	registry.Register(newSearchCommand(sessionService, kbService))
 	registry.Register(newStopCommand())
 	registry.Register(newClearCommand())
+	registry.Register(newSummaryCommand())
 
 	instanceID := uuid.New().String()
 	s := &Service{
@@ -1857,8 +1858,13 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		}
 	}
 
-	// ── Slash-command dispatch ──
-	// Commands are handled before the QA pipeline so they respond instantly.
+	// ── Command dispatch ──
+	// Natural-language commands (e.g. "总结群聊" after @mention stripping) and
+	// slash commands are both handled before the QA pipeline so they respond
+	// instantly and never enter knowledge-base retrieval.
+	if cmd, args, ok := s.cmdRegistry.ParseNatural(msg.Content); ok {
+		return s.handleCommand(sessionCtx, cmd, args, msg, adapter, channel, channelSession, customAgent)
+	}
 	if cmd, args, ok := s.cmdRegistry.Parse(msg.Content); ok {
 		return s.handleCommand(sessionCtx, cmd, args, msg, adapter, channel, channelSession, customAgent)
 	}
