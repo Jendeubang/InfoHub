@@ -9,6 +9,6 @@
   "image_ocr_model": "qwen3-vl-plus",
   "asr_url": "http://127.0.0.1:9000/v1/audio/transcriptions",
   "asr_language": "zh",
-  "max_media_items": 12,
+  "max_media_items": 3,
   "output_dir": "E:\\Jendeubang\\WeKnora-main\\.workbuddy\\testdata\\wecom-chat-demo"
 }

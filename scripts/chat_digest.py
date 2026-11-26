@@ -82,13 +82,13 @@ def chat_completion(cfg, messages, max_tokens=2000, temperature=0.2):
     last = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
+            with urllib.request.urlopen(req, timeout=60) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"]
         except Exception as exc:  # noqa: BLE001 - transient proxy/TLS failures
             last = exc
-            if attempt < 2:
-                time.sleep(2)
+            if attempt < 1:
+                time.sleep(1)
     raise last
 
 
