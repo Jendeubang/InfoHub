@@ -1,0 +1,14 @@
+{
+  "company": "邦邦技术有限公司",
+  "groups": ["邦邦技术有限公司"],
+  "lookback_hours": 24,
+  "allowed_departments": ["邦邦技术有限公司"],
+  "include_unknown_senders": false,
+  "recipient": "authorized_user",
+  "summary_model": "qwen3.8-flash",
+  "image_ocr_model": "qwen3-vl-plus",
+  "asr_url": "http://127.0.0.1:9000/v1/audio/transcriptions",
+  "asr_language": "zh",
+  "max_media_items": 12,
+  "output_dir": "E:\\Jendeubang\\WeKnora-main\\.workbuddy\\testdata\\wecom-chat-demo"
+}

@@ -176,6 +176,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`         | 腾讯会议纪要/转写导入方案评估（三档路径 + T-39 建议）        |
 | `.workbuddy/testdata/meeting-minutes/`                      | 虚构会议纪要上传/审核发布/召回验证报告与脚本              |
 | `.workbuddy/testdata/backfill_imagegov.py`                 | 历史图片治理回填脚本（像素哈希/受控编号/生命周期）          |
+| `scripts/chat_digest.py` + `scripts/chat_digest_config.json` | 企微群聊摘要原型（多群/部门白名单/媒体解析/定时回发）        |
 | `企业知识助手演示/企业知识助手项目演示.pptx`                  | 领导汇报演示稿（12 页，浅色卡片/图形版，业务价值口径，2026-11-26 重生成） |
 | `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                       |
 
