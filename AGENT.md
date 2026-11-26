@@ -38,22 +38,22 @@
 
 ---
 
-## 3. 仓库当前状态（2026-11-25）
+## 3. 仓库当前状态（2026-11-26）
 
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | 代码侧 `c1eeb96`（生命周期过滤请求级状态化，修复并发 map 写）；文档侧 `a860b35`；提交数见 `git rev-list --count HEAD`，工作区干净 |
+| 最新 commit | 代码侧 `57edf18`（OCR prompt 前缀；同日另有表格逐字转录、VLM 优先级、按 ID 读文件守卫）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
-| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线）；GATE-0 出口 AC-13 待生产环境验证 |
-| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen3.8-max-0902`（2026-11-26 起，qwen4-max 免费额度耗尽），Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`（**CL-02 签字后必须切私有 vLLM**） |
+| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线 + 图片表格纯文字检索回归）；GATE-0 出口 AC-13 待生产环境验证 |
+| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen3.8-max-0902`（2026-11-26 起，qwen4-max 免费额度耗尽），Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`，入库 OCR/VLM 走百炼 `qwen3-vl-plus`（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
-企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）。
+企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）、图片表格入库 OCR 与纯文字问答回归（重解析后 1101 字整表召回，型号→电压 24V 正确）。
 
 **红线仍在**：CL-02 签字前禁止上传任何真实受控文件（当前全是假文档）。
 
@@ -203,7 +203,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 同一张图片重复上传会产生多个 OCR 版本，答案会出现“版本差异”自我矛盾；群图 FileKey 每次不同，不能只靠文件名去重。发现后软删除旧记录并把 chunks/embeddings `is_enabled=false`。
 - 评测关键词写死字面量 → `C级` / `未规定` 会漏掉 `C 级` / `未提及` 这类正确回答；关键词需支持 `a|b` 同义变体。
 - 兜底守卫把问候/闲聊/通用问题也替换成“知识库没有可引用内容” → `imintent` 把 pipeline 判定的意图按 sessionID 传给 IM 守卫（短 TTL 并发安全 map）；非 KB 意图（`greeting`/`chitchat`/`follow_up` 等）豁免零引用兜底。**注意**：Web API `/knowledge-chat` 不走 IM 守卫，测这个问题必须用群聊/长连接入口，否则会得到假阳性。
-- `qwen-image-2.1-pro` 是文生图模型，不能做 OCR；百炼视觉理解用 `qwen3-vl-plus`（已实测整表转录准确）。
+- `qwen-image-2.1-pro` 是文生图模型，不能做 OCR；百炼视觉理解与入库 OCR **必须用 `qwen3-vl-plus`**（已实测整表转录准确）。`qwen-vl-ocr-2025-11-20` 只能作专用 OCR 端点：用当前提示词对参数表只输出 117 字概述，配成知识库 `vlm_config` 后会出现「带图问答正确、纯文字问图内数据答不出」；误配后对已入库图片调用 `/knowledge/:id/reparse` 重建 `image_ocr` 即可恢复（实测 1101 字完整表格、纯文字问 `EC2232S12121` 返回 24V + 引用）。
 - 上传文档必须写 `owner_dept_id`，否则审核流 `submit_review` 直接被守卫拒绝。`uploadguard` 按「文档归口部门 → 上传者部门 → 最小非根部门」三级 fallback 解析；审批人部门由服务端从登录用户解析（`local_user_id`/企微 userid/wecom_user.id 三种身份都支持），前端不传部门。
 - Windows Docker 数据盘在 E 盘时，E 盘必须留足空间，否则 WSL 挂载失败报 `no such device or address`，Docker Desktop 崩溃；检查 `E:\Docker\wsl\DockerDesktopWSL\disk\docker_data.vhdx` 与 `Get-PSDrive E` 剩余空间。
 - IM 图片每次下载字节不同（企微重压缩），按 `file_hash` 去重无效；`imagegov` 按解码后像素 SHA-256 去重，并用受控文件名 `IMG-YYYYMMDD-<hash8>_A0_YYYYMMDD.jpg` 让引用显示编号/版本/生效日。历史图片用 `.workbuddy/testdata/backfill_imagegov.py`（ffmpeg raw RGBA + DB 更新）回填。
