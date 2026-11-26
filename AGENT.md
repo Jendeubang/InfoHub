@@ -166,7 +166,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `frontend/nginx.conf` / `frontend/nginx-http.conf`           | 前端 nginx 模板；动态 DNS 解析后端，避免容器 IP 漂移导致 502      |
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
-| `.workbuddy/testdata/项目快照-2026-11-24.md`                  | **当前最全状态快照**（验收表/命令/限制/待办）           |
+| `.workbuddy/testdata/项目快照-2026-11-26.md`                  | **当前最全状态快照**（验收表/命令/限制/待办）           |
 | `.workbuddy/testdata/eval-set-full-124.md`                  | **完整评测集**（124 题含 30 反例，124/124）          |
 | `.workbuddy/testdata/generate_eval_full.py`                | 完整评测集题库生成器                              |
 | `.workbuddy/testdata/run_eval_full.py`                     | 完整评测集 runner（`--only` / `--ids` 可筛选）      |
@@ -176,6 +176,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`         | 腾讯会议纪要/转写导入方案评估（三档路径 + T-39 建议）        |
 | `.workbuddy/testdata/meeting-minutes/`                      | 虚构会议纪要上传/审核发布/召回验证报告与脚本              |
 | `.workbuddy/testdata/backfill_imagegov.py`                 | 历史图片治理回填脚本（像素哈希/受控编号/生命周期）          |
+| `企业知识助手演示/企业知识助手项目演示.pptx`                  | 领导汇报演示稿（12 页，业务价值口径，2026-11-26 改版）      |
 | `.workbuddy/memory/YYYY-MM-DD.md`                           | 本地工作日志（不进版本库）                       |
 
 
