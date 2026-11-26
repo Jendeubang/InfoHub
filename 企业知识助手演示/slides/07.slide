@@ -1,0 +1,33 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Text style={{ fontSize: 36, fontWeight: 'bold', color: '#FFFFFF', marginBottom: 12 }}>受控文件，从草稿到发布全程可管</Text>
+  <Box style={{ width: 140, height: 2, background: '#63A7D4', marginBottom: 40 }} />
+  <Box style={{ flexDirection: 'row', alignItems: 'center', height: 130 }}>
+    {[
+      { t: 'draft', d: '上传建台账' },
+      { t: 'in_review', d: '提交审核' },
+      { t: 'published', d: '批准发布' },
+      { t: 'superseded', d: '新版替代' },
+      { t: 'archived', d: '归档' },
+    ].map((s, i) => (
+      <Box key={i} style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+        <Box style={{ flex: 1, background: i === 2 ? '#63A7D4' : '#232C37', borderRadius: 8, padding: 18, height: 118, flexDirection: 'column', justifyContent: 'center' }}>
+          <Text style={{ fontSize: 22, fontWeight: 'bold', color: i === 2 ? '#0B1521' : '#2DD4BF' }}>{s.t}</Text>
+          <Text style={{ fontSize: 16, color: i === 2 ? '#0B1521' : '#A9CFE7', marginTop: 10 }}>{s.d}</Text>
+        </Box>
+        {i < 4 ? <Text style={{ fontSize: 24, color: '#63A7D4', marginLeft: 6 }}>›</Text> : null}
+      </Box>
+    ))}
+  </Box>
+  <Box style={{ marginTop: 48, flexDirection: 'row', gap: 32 }}>
+    <Box style={{ flex: 1, background: '#232C37', borderRadius: 8, padding: 28, height: 210 }}>
+      <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#2DD4BF' }}>自动登记</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 16, lineHeight: 1.6 }}>上传受控命名的文档，自动生成 draft 台账，解析编号、版本、归口部门。图片直接生成受控编号并发布。</Text>
+    </Box>
+    <Box style={{ flex: 1, background: '#232C37', borderRadius: 8, padding: 28, height: 210 }}>
+      <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#2DD4BF' }}>零容忍过滤</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 16, lineHeight: 1.6 }}>只有 published 且生效日期 ≤ 今天 ≤ 失效日期的文档才能被问答召回；草稿、过期、被替代的一律拦住。</Text>
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 20, color: '#A9CFE7', marginTop: 40 }}>批准新版本时，同编号旧版自动置为 superseded——不会新旧并存。</Text>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>07 / 12</Text>
+</Slide>

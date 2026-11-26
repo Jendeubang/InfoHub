@@ -1,0 +1,29 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Text style={{ fontSize: 36, fontWeight: 'bold', color: '#FFFFFF', marginBottom: 12 }}>每个答案都能点开原文</Text>
+  <Box style={{ width: 140, height: 2, background: '#63A7D4', marginBottom: 40 }} />
+  <Box style={{ flexDirection: 'row', height: 420, gap: 40 }}>
+    <Box style={{ width: 660, background: '#232C37', borderRadius: 8, padding: 32, flexDirection: 'column' }}>
+      <Text style={{ fontSize: 18, color: '#A9CFE7', letterSpacing: 2 }}>ANSWER</Text>
+      <Text style={{ fontSize: 22, color: '#FFFFFF', marginTop: 20, lineHeight: 1.6 }}>A 级面飞边高度超过 0.05mm 判不良，B 级面超过 0.10mm 判不良。</Text>
+      <Box style={{ background: '#0B1521', borderRadius: 6, padding: 16, marginTop: 28 }}>
+        <Text style={{ fontSize: 18, color: '#63A7D4' }}>来源：WI-QA-012 A/1，2026-01-01  [点击打开]</Text>
+      </Box>
+      <Text style={{ fontSize: 18, color: '#A9CFE7', marginTop: 28, lineHeight: 1.6 }}>点击 → 原文抽屉 → 自动定位并高亮到该条款所在段落</Text>
+    </Box>
+    <Box style={{ width: 420, flexDirection: 'column', gap: 28 }}>
+      <Box>
+        <Text style={{ fontSize: 26, fontWeight: 'bold', color: '#2DD4BF' }}>答案必带出处</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 12, lineHeight: 1.6 }}>每条回答标注文件编号、版本、生效日期，不是无源之水。</Text>
+      </Box>
+      <Box>
+        <Text style={{ fontSize: 26, fontWeight: 'bold', color: '#2DD4BF' }}>原文可定位</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 12, lineHeight: 1.6 }}>Web 端点引用打开原文预览，按_chunk_locators_跳到对应位置。</Text>
+      </Box>
+      <Box>
+        <Text style={{ fontSize: 26, fontWeight: 'bold', color: '#2DD4BF' }}>没把握就不编</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 12, lineHeight: 1.6 }}>零引用兜底：检索不到时回退原文片段，明确标注未经 AI 汇总。</Text>
+      </Box>
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>06 / 12</Text>
+</Slide>

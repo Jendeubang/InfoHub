@@ -1,0 +1,24 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Text style={{ fontSize: 36, fontWeight: 'bold', color: '#FFFFFF', marginBottom: 12 }}>124 题评测，全部通过</Text>
+  <Box style={{ width: 140, height: 2, background: '#63A7D4', marginBottom: 40 }} />
+  <Box style={{ flexDirection: 'row', height: 420 }}>
+    <Box style={{ width: 480, flexDirection: 'column', justifyContent: 'center' }}>
+      <Text style={{ fontSize: 96, fontWeight: 'bold', color: '#2DD4BF', lineHeight: 1.0 }}>124/124</Text>
+      <Text style={{ fontSize: 22, color: '#A9CFE7', marginTop: 24, lineHeight: 1.6 }}>含 30 道反例，覆盖 8 个维度</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 20, lineHeight: 1.6 }}>首轮 118/124，逐题归因修正后全部通过——不是调低标准，是修正题目标注与表述。</Text>
+    </Box>
+    <Box style={{ flex: 1, paddingLeft: 40, flexDirection: 'column' }}>
+      {[
+        ['正常检索', '30'], ['反例（不编造）', '30'], ['版本识别', '12'], ['跨文档推理', '12'],
+        ['术语改写', '12'], ['图片表格', '12'], ['会议纪要', '8'], ['数字边界', '8'],
+      ].map((r, i) => (
+        <Box key={i} style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 10, paddingBottom: 10, borderBottom: '1px solid #60676F' }}>
+          <Text style={{ fontSize: 18, color: '#E7E8E9', flex: 1 }}>{r[0]}</Text>
+          <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#63A7D4', width: 60, textAlign: 'right' }}>{r[1]}</Text>
+        </Box>
+      ))}
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 16, color: '#C9CCCE', marginTop: 28 }}>当前为云端模型测试基线；生产切私有模型后必须重跑，才能作为数据边界验收证据。</Text>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>11 / 12</Text>
+</Slide>

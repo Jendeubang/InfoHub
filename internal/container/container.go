@@ -286,6 +286,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// KB service with a guarded wrapper; all IM/Web/Agent callers share it.
 	// docreview.LifecycleRule is injected here, replacing the T-15 no-op.
 	must(container.Decorate(retrieval.DecorateKBService))
+	// 按 ID 读取（详情/预览/下载/分块详情）也走同一套 scope + lifecycle 规则，
+	// 避免检索时被拦住的 draft/过期/无授权文档通过猜 ID 直接读到原文。
+	must(container.Invoke(func(db *gorm.DB) {
+		lookups := retrieval.NewDBLookups(db)
+		handler.SetDocumentGuard(retrieval.NewDocumentAccessGuard(
+			retrieval.NewScopeGuard(lookups, lookups), docreview.NewLifecycleRule(db)))
+	}))
 	must(container.Provide(service.NewGraphSearchService))
 	must(container.Provide(service.NewOrganizationService))
 	must(

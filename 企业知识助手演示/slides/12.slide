@@ -1,0 +1,13 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521', position: 'relative' }}>
+  <Box style={{ position: 'absolute', bottom: 0, left: 0, width: 1280, height: 4, background: '#2DD4BF' }} />
+  <Box style={{ height: 540, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
+    <Text style={{ fontSize: 46, fontWeight: 'bold', color: '#FFFFFF', textAlign: 'center', lineHeight: 1.4 }}>让每一份知识都有出处<br />让每一次回答都可追溯</Text>
+    <Box style={{ width: 120, height: 2, background: '#63A7D4', marginTop: 40 }} />
+    <Text style={{ fontSize: 20, color: '#A9CFE7', textAlign: 'center', marginTop: 40, lineHeight: 1.6 }}>当前：测试阶段，云端模型 + 虚构文档<br />目标：私有 vLLM + 合规签字 + 200 份真实文件</Text>
+  </Box>
+  <Box style={{ position: 'absolute', bottom: 56, left: 60 }}>
+    <Image src='企业知识助手演示/assets/logo.png' style={{ width: 56, height: 56, borderRadius: 28 }} />
+  </Box>
+  <Text style={{ fontSize: 16, color: '#A9CFE7', position: 'absolute', bottom: 76, left: 132 }}>企业知识助手</Text>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>12 / 12</Text>
+</Slide>

@@ -1,0 +1,28 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Box style={{ flexDirection: 'row', height: 540, gap: 0 }}>
+    <Box style={{ width: 360, background: '#63A7D4', borderRadius: 8, padding: 32, flexDirection: 'column', justifyContent: 'space-between' }}>
+      <Box>
+        <Text style={{ fontSize: 18, color: '#0B1521', letterSpacing: 3 }}>SOLUTION</Text>
+        <Text style={{ fontSize: 44, fontWeight: 'bold', color: '#0B1521', marginTop: 20, lineHeight: 1.2 }}>一个入口<br />三种确定性</Text>
+      </Box>
+      <Text style={{ fontSize: 20, color: '#0B1521', lineHeight: 1.6 }}>企微里 30 秒拿到答案，不是又一个要登录的系统，而是企微里的一个同事。</Text>
+    </Box>
+    <Box style={{ width: 740, paddingLeft: 48, flexDirection: 'column', gap: 36 }}>
+      <Box>
+        <Text style={{ fontSize: 28, fontWeight: 'bold', color: '#2DD4BF' }}>有出处</Text>
+        <Text style={{ fontSize: 20, color: '#E7E8E9', marginTop: 12, lineHeight: 1.6 }}>答案带文件编号、版本、生效日期；点引用打开原文抽屉，自动高亮到对应段落。</Text>
+      </Box>
+      <Box style={{ height: 1, background: '#60676F' }} />
+      <Box>
+        <Text style={{ fontSize: 28, fontWeight: 'bold', color: '#2DD4BF' }}>有版本</Text>
+        <Text style={{ fontSize: 20, color: '#E7E8E9', marginTop: 12, lineHeight: 1.6 }}>A/0 作废、A/1 现行；批准新版自动把旧版置为已被替代，旧版永不被召回。</Text>
+      </Box>
+      <Box style={{ height: 1, background: '#60676F' }} />
+      <Box>
+        <Text style={{ fontSize: 28, fontWeight: 'bold', color: '#2DD4BF' }}>有权限</Text>
+        <Text style={{ fontSize: 20, color: '#E7E8E9', marginTop: 12, lineHeight: 1.6 }}>public / dept / whitelist 三级可见性，部门树递归授权；只有 published 且在有效期内的文档可被问答。</Text>
+      </Box>
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>04 / 12</Text>
+</Slide>

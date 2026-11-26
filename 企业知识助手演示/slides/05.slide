@@ -1,0 +1,34 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Text style={{ fontSize: 36, fontWeight: 'bold', color: '#FFFFFF', marginBottom: 12 }}>在企微里问，30 秒拿到答案</Text>
+  <Box style={{ width: 140, height: 2, background: '#63A7D4', marginBottom: 40 }} />
+  <Box style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 160 }}>
+    {[
+      { no: '01', t: '用户提问', d: '文字 / 图片 / 单聊语音' },
+      { no: '02', t: '意图识别', d: '9 类意图判断' },
+      { no: '03', t: '检索判断', d: '该不该查知识库' },
+      { no: '04', t: '生成答案', d: '带引用与出处' },
+      { no: '05', t: '企微回复', d: '行内来源标签' },
+    ].map((s, i) => (
+      <Box key={i} style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+        <Box style={{ flex: 1, background: '#232C37', borderRadius: 8, padding: 16, height: 150, flexDirection: 'column' }}>
+          <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#2DD4BF' }}>{s.no}</Text>
+          <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#FFFFFF', marginTop: 12 }}>{s.t}</Text>
+          <Text style={{ fontSize: 16, color: '#A9CFE7', marginTop: 8, lineHeight: 1.4 }}>{s.d}</Text>
+        </Box>
+        {i < 4 ? <Text style={{ fontSize: 24, color: '#63A7D4', marginLeft: 6 }}>›</Text> : null}
+      </Box>
+    ))}
+  </Box>
+  <Box style={{ marginTop: 56, flexDirection: 'row', gap: 40 }}>
+    <Box style={{ flex: 1 }}>
+      <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#63A7D4' }}>问候闲聊</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 12, lineHeight: 1.6 }}>不查知识库，直接自然对话，零引用不被误判。</Text>
+    </Box>
+    <Box style={{ flex: 1 }}>
+      <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#63A7D4' }}>知识问题</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 12, lineHeight: 1.6 }}>混合检索 + 重排 + 生成，答案带文件编号与版本。</Text>
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 20, color: '#2DD4BF', marginTop: 44 }}>主入口是企微长连接；Web 管理台用于配置与文档治理。</Text>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>05 / 12</Text>
+</Slide>

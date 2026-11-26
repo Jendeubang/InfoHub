@@ -1,0 +1,19 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Box style={{ flexDirection: 'row', height: 540 }}>
+    <Box style={{ width: 340, background: '#232C37', borderRadius: 8, padding: 32, marginRight: 40, flexDirection: 'column', justifyContent: 'space-between' }}>
+      <Text style={{ fontSize: 42, fontWeight: 'bold', color: '#FFFFFF', lineHeight: 1.25 }}>图片表格<br />和会议纪要<br />也能进知识库</Text>
+      <Text style={{ fontSize: 18, color: '#A9CFE7', lineHeight: 1.6 }}>不是只有 Word / PDF——看得见的表格，说得出的会议，都能成为可问答的知识。</Text>
+    </Box>
+    <Box style={{ flex: 1, flexDirection: 'column', gap: 28 }}>
+      <Box style={{ background: '#232C37', borderRadius: 8, padding: 28, height: 240 }}>
+        <Text style={{ fontSize: 26, fontWeight: 'bold', color: '#2DD4BF' }}>图片表格：OCR + 受控编号</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 16, lineHeight: 1.6 }}>19 行材料参数表完整转录（密度 / 烘料温度 / 时间）。按像素内容哈希去重，同一张图反复上传不会生成多个版本。图片自动分配 IMG-日期-哈希 编号，引用显示受控标识。</Text>
+      </Box>
+      <Box style={{ background: '#232C37', borderRadius: 8, padding: 28, height: 240 }}>
+        <Text style={{ fontSize: 26, fontWeight: 'bold', color: '#2DD4BF' }}>会议纪要：手动导入全链路</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 16, lineHeight: 1.6 }}>腾讯会议智能纪要导出 → 上传 → 自动建台账 → 审核发布 → 问答召回，已用虚构纪要实测通过：飞边目标、点检时间、培训截止均准确回答并带引用。</Text>
+      </Box>
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>09 / 12</Text>
+</Slide>

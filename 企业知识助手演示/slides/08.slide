@@ -1,0 +1,35 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Text style={{ fontSize: 36, fontWeight: 'bold', color: '#FFFFFF', marginBottom: 12 }}>三级权限 + 版本零容忍</Text>
+  <Box style={{ width: 140, height: 2, background: '#63A7D4', marginBottom: 40 }} />
+  <Box style={{ flexDirection: 'row', height: 440 }}>
+    <Box style={{ width: 550, paddingRight: 36, flexDirection: 'column' }}>
+      <Text style={{ fontSize: 28, fontWeight: 'bold', color: '#2DD4BF', marginBottom: 24 }}>可见性：谁能看到</Text>
+      <Box style={{ flexDirection: 'row', alignItems: 'center', paddingBottom: 18, borderBottom: '1px solid #60676F' }}>
+        <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#FFFFFF', width: 150 }}>public</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', flex: 1 }}>全员可见，不收窄</Text>
+      </Box>
+      <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18, paddingBottom: 18, borderBottom: '1px solid #60676F' }}>
+        <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#FFFFFF', width: 150 }}>dept</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', flex: 1 }}>按企微部门授权，子部门递归继承</Text>
+      </Box>
+      <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18 }}>
+        <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#FFFFFF', width: 150 }}>whitelist</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', flex: 1 }}>指定成员 / 部门，精确授权</Text>
+      </Box>
+      <Text style={{ fontSize: 16, color: '#A9CFE7', marginTop: 28, lineHeight: 1.6 }}>未配置授权时保守放行并记录审计；一旦配置即 fail-closed。</Text>
+    </Box>
+    <Box style={{ width: 2, background: '#60676F', marginRight: 36 }} />
+    <Box style={{ flex: 1, flexDirection: 'column' }}>
+      <Text style={{ fontSize: 28, fontWeight: 'bold', color: '#2DD4BF', marginBottom: 24 }}>版本：用哪一版</Text>
+      <Box style={{ background: '#232C37', borderRadius: 8, padding: 24, marginBottom: 20 }}>
+        <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#C9CCCE' }}>A/0 · 已作废</Text>
+        <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 12, lineHeight: 1.5 }}>飞边统一按 0.10mm 判定，不分面等级。禁止作为判定依据。</Text>
+      </Box>
+      <Box style={{ background: '#63A7D4', borderRadius: 8, padding: 24 }}>
+        <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#0B1521' }}>A/1 · 现行（2026-01-01 生效）</Text>
+        <Text style={{ fontSize: 18, color: '#0B1521', marginTop: 12, lineHeight: 1.5 }}>A 级面 &gt; 0.05mm、B 级面 &gt; 0.10mm 判不良；缩水也分面等级。</Text>
+      </Box>
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>08 / 12</Text>
+</Slide>

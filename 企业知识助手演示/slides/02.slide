@@ -1,0 +1,20 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Text style={{ fontSize: 48, fontWeight: 'bold', color: '#FFFFFF', marginBottom: 8 }}>目录</Text>
+  <Text style={{ fontSize: 16, color: '#63A7D4', letterSpacing: 4, marginBottom: 40 }}>CONTENTS</Text>
+  <Box style={{ flexDirection: 'column', gap: 0 }}>
+    {[
+      { no: '01', name: '项目背景与目标', page: '03–04' },
+      { no: '02', name: '核心能力', page: '05–09' },
+      { no: '03', name: '技术与验证', page: '10–11' },
+      { no: '04', name: '部署与下一步', page: '12' },
+    ].map((item, idx) => (
+      <Box key={idx} style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 22, paddingBottom: 22, borderBottom: '1px solid #60676F' }}>
+        <Text style={{ fontSize: 40, fontWeight: 'bold', color: '#2DD4BF', width: 100 }}>{item.no}</Text>
+        <Text style={{ fontSize: 28, color: '#FFFFFF', flex: 1 }}>{item.name}</Text>
+        <Text style={{ fontSize: 18, color: '#A9CFE7' }}>{item.page}</Text>
+      </Box>
+    ))}
+  </Box>
+  <Text style={{ fontSize: 14, color: '#60676F', marginTop: 36 }}>企业知识助手</Text>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>02 / 12</Text>
+</Slide>

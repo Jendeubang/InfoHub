@@ -1,0 +1,24 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Text style={{ fontSize: 36, fontWeight: 'bold', color: '#FFFFFF', marginBottom: 12 }}>只加不改的插件化架构</Text>
+  <Box style={{ width: 140, height: 2, background: '#63A7D4', marginBottom: 40 }} />
+  <Box style={{ flexDirection: 'column', gap: 16, height: 420 }}>
+    <Box style={{ background: '#63A7D4', borderRadius: 6, padding: 18, height: 84, flexDirection: 'row', alignItems: 'center' }}>
+      <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#0B1521', width: 160 }}>接入层</Text>
+      <Text style={{ fontSize: 18, color: '#0B1521' }}>企微长连接 · Web 管理台 · 开放 API</Text>
+    </Box>
+    <Box style={{ background: '#232C37', borderRadius: 6, padding: 18, height: 84, flexDirection: 'row', alignItems: 'center' }}>
+      <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#2DD4BF', width: 160 }}>业务层</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9' }}>RAG 问答 · 文档生命周期 · 权限治理 · 引用渲染</Text>
+    </Box>
+    <Box style={{ background: '#232C37', borderRadius: 6, padding: 18, height: 84, flexDirection: 'row', alignItems: 'center' }}>
+      <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#2DD4BF', width: 160 }}>扩展层</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9' }}>2 个装饰器 · 5 个全局 hook · 3 个路由注册 · 前端 extensionRoutes</Text>
+    </Box>
+    <Box style={{ background: '#232C37', borderRadius: 6, padding: 18, height: 84, flexDirection: 'row', alignItems: 'center' }}>
+      <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#8FBCE4', width: 160 }}>基础设施</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9' }}>PostgreSQL/pgvector · Redis · bge-m3 · 百炼模型服务</Text>
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 20, color: '#A9CFE7', marginTop: 32, lineHeight: 1.6 }}>二次开发代码全部在 extension 目录，上游只在容器与路由层约 10 处做最小接线——季度同步上游版本冲突面小。</Text>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>10 / 12</Text>
+</Slide>
