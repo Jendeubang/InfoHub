@@ -32,7 +32,7 @@ const (
 	// 前置 "OCR:" 指令：专用 OCR 模型（如 qwen-vl-ocr）在 OpenAI 兼容端点上
 	// 只有收到该前缀才输出可读文字，否则会退化为坐标框或仅返回概述。
 	// 通用 VLM 也接受该前缀，行为不变。
-	vlmOCRPrompt = "OCR: Transcribe every piece of text visibly present in the image, " +
+	vlmOCRPrompt = "OCR: You are an OCR assistant. Transcribe every piece of text visibly present in the image, " +
 		"preserving its original language.\n" +
 		"The image may be a screenshot, photograph, diagram, or document. For scattered labels, " +
 		"buttons, scores, and other UI text, output plain text in reading order, one item per line. " +
