@@ -41,7 +41,14 @@ func (c *SummaryCommand) Execute(ctx context.Context, cmdCtx *CommandContext, ar
 
 	query := strings.Join(args, " ")
 	hours := parseSummaryHours(query)
-	summary, err := summarizer.Summarize(ctx, cmdCtx.Incoming.ChatID, cmdCtx.Incoming.UserName, hours)
+	// WeCom long-connection events carry the userid in both UserID and
+	// UserName. The digest bridge resolves departments by userid (display
+	// names may collide), so prefer the stable identifier here.
+	sender := cmdCtx.Incoming.UserID
+	if sender == "" {
+		sender = cmdCtx.Incoming.UserName
+	}
+	summary, err := summarizer.Summarize(ctx, cmdCtx.Incoming.ChatID, sender, hours)
 	if err != nil {
 		return nil, fmt.Errorf("summarize group chat: %w", err)
 	}

@@ -198,8 +198,18 @@ def department_map(names):
     data = run_cli(["contact", "users", "search", "--keywords"] + names + ["--search-mode", "list"])
     result = {}
     for user in data.get("users", []):
-        if user.get("name"):
-            result[user["name"]] = user.get("departments") or []
+        departments = user.get("departments") or []
+        # WeCom events carry userid as UserName; map every readable identifier
+        # so department checks work for both display names and userids.
+        for key in ("name", "userid", "alias"):
+            value = user.get(key)
+            if value:
+                result[value] = departments
+        # WeCom long-connection events use the account name (e.g. YeZhenBang)
+        # which the CLI returns in matched_keywords after a search.
+        for keyword in user.get("matched_keywords") or []:
+            if keyword:
+                result[keyword] = departments
     return result
 
 
