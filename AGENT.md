@@ -43,7 +43,7 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | 代码侧 `57edf18`（OCR prompt 前缀；同日另有表格逐字转录、VLM 优先级、按 ID 读文件守卫）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净 |
+| 最新 commit | 代码侧 `3e9faed`（OCR prompt 保留 `OCR assistant` 测试标识；同日另有 OCR 前缀、表格逐字转录、VLM 优先级、按 ID 读文件守卫）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` |
@@ -207,3 +207,4 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 上传文档必须写 `owner_dept_id`，否则审核流 `submit_review` 直接被守卫拒绝。`uploadguard` 按「文档归口部门 → 上传者部门 → 最小非根部门」三级 fallback 解析；审批人部门由服务端从登录用户解析（`local_user_id`/企微 userid/wecom_user.id 三种身份都支持），前端不传部门。
 - Windows Docker 数据盘在 E 盘时，E 盘必须留足空间，否则 WSL 挂载失败报 `no such device or address`，Docker Desktop 崩溃；检查 `E:\Docker\wsl\DockerDesktopWSL\disk\docker_data.vhdx` 与 `Get-PSDrive E` 剩余空间。
 - IM 图片每次下载字节不同（企微重压缩），按 `file_hash` 去重无效；`imagegov` 按解码后像素 SHA-256 去重，并用受控文件名 `IMG-YYYYMMDD-<hash8>_A0_YYYYMMDD.jpg` 让引用显示编号/版本/生效日。历史图片用 `.workbuddy/testdata/backfill_imagegov.py`（ffmpeg raw RGBA + DB 更新）回填。
+- 本机跑 Go 单测必须显式配工具链：Go 1.27.4 在 `C:\Program Files\Go\bin`，MinGW-W64 必须放在**无空格路径** `C:\mingw64\bin`（放 `C:\Program Files\...` 会让 Go 外部链接的 `g++` 因路径空格失败）；`CGO_ENABLED=1`、`CC=gcc`、`GOPROXY=https://goproxy.cn,direct`，并设 `CGO_CFLAGS=-IE:/Jendeubang/WeKnora-main/.workbuddy/testdata/cgo-include`（该目录的 `sqlite3.h` 是 go-sqlite3 的 `sqlite3-binding.h` 副本，供 `sqlite-vec-go-bindings/cgo` 编译）。OCR 相关测试命令：`go -C "E:/Jendeubang/WeKnora-main" test ./internal/application/service -run 'TestBuildVLMOCRPrompt|TestValidateOCRText|Test.*OCR' -count=1`。OCR prompt 必须保留 `OCR assistant` 字样，否则多个 fake VLM 测试无法识别 OCR 调用（已踩）。
