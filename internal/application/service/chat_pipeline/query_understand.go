@@ -256,19 +256,10 @@ func (p *PluginQueryUnderstand) loadHistory(ctx context.Context, chatManage *typ
 // it prefers a vision-capable model. Returns (model, useImages).
 func (p *PluginQueryUnderstand) selectModel(ctx context.Context, chatManage *types.ChatManage, hasImages bool) (chat.Chat, bool) {
 	if hasImages {
-		// 对话模型做意图分类 + 图片描述（它具备视觉与推理能力）。
-		// 专用 OCR 模型（qwen-vl-ocr）只做文字转录，不会意图分类，
-		// 因此这里不能优先选它；它在入库侧 image:multimodal 流程中使用。
-		if chatManage.ChatModelSupportsVision {
-			m, err := p.modelService.GetChatModel(chatManage.ChatModelContext(ctx), chatManage.ChatModelID)
-			if err == nil {
-				return m, true
-			}
-			pipelineWarn(ctx, "QueryUnderstand", "vision_model_fallback", map[string]interface{}{
-				"session_id": chatManage.SessionID,
-				"error":      err.Error(),
-			})
-		}
+		// 有图时优先用专门配置的 VLM（如 qwen3-vl-plus）：它同时具备
+		// 意图分类与密集表格逐行转录能力。对话模型即使标记 supports_vision，
+		// 面对复杂图文混排也可能返回空 image_description 或把表格认成单个物体
+		// （2026-11-26 电机参数表答错 12V vs 24V 的根因）。
 		if chatManage.VLMModelID != "" {
 			m, err := p.modelService.GetChatModel(ctx, chatManage.VLMModelID)
 			if err == nil {
@@ -278,6 +269,16 @@ func (p *PluginQueryUnderstand) selectModel(ctx context.Context, chatManage *typ
 				"session_id":   chatManage.SessionID,
 				"vlm_model_id": chatManage.VLMModelID,
 				"error":        err.Error(),
+			})
+		}
+		if chatManage.ChatModelSupportsVision {
+			m, err := p.modelService.GetChatModel(chatManage.ChatModelContext(ctx), chatManage.ChatModelID)
+			if err == nil {
+				return m, true
+			}
+			pipelineWarn(ctx, "QueryUnderstand", "vision_model_fallback", map[string]interface{}{
+				"session_id": chatManage.SessionID,
+				"error":      err.Error(),
 			})
 		}
 		pipelineWarn(ctx, "QueryUnderstand", "no_vision_model", map[string]interface{}{
