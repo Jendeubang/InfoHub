@@ -256,6 +256,9 @@ func (p *PluginQueryUnderstand) loadHistory(ctx context.Context, chatManage *typ
 // it prefers a vision-capable model. Returns (model, useImages).
 func (p *PluginQueryUnderstand) selectModel(ctx context.Context, chatManage *types.ChatManage, hasImages bool) (chat.Chat, bool) {
 	if hasImages {
+		// 对话模型做意图分类 + 图片描述（它具备视觉与推理能力）。
+		// 专用 OCR 模型（qwen-vl-ocr）只做文字转录，不会意图分类，
+		// 因此这里不能优先选它；它在入库侧 image:multimodal 流程中使用。
 		if chatManage.ChatModelSupportsVision {
 			m, err := p.modelService.GetChatModel(chatManage.ChatModelContext(ctx), chatManage.ChatModelID)
 			if err == nil {
