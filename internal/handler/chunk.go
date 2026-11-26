@@ -78,6 +78,15 @@ func (h *ChunkHandler) GetChunkByIDOnly(c *gin.Context) {
 		return
 	}
 
+	// 分块详情属于"按 ID 读原文"，同样受部门可见性与生命周期约束。
+	if guard := GetDocumentGuard(); guard != nil && chunk != nil && chunk.KnowledgeID != "" {
+		if err := guard.Check(ctx, chunk.KnowledgeBaseID, chunk.KnowledgeID); err != nil {
+			logger.Warnf(ctx, "[DocumentGuard] chunk read denied: id=%s err=%v", chunkID, err)
+			c.Error(errors.NewForbiddenError("Permission denied to access this chunk"))
+			return
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    chunk,

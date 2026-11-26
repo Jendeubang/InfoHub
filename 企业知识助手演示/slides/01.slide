@@ -1,0 +1,25 @@
+<Slide style={{ width: 1280, height: 720, padding: 0, background: '#0B1521', position: 'relative' }}>
+  <Box style={{ position: 'absolute', top: 0, left: 0, width: 1280, height: 720 }}>
+    <svg width={1280} height={720} viewBox='0 0 1280 720'>
+      <path d='M0 620 L320 400 L640 520 L960 280 L1280 380' fill='none' stroke='#24428F' strokeWidth='1' opacity='0.55' />
+      <path d='M0 480 L280 340 L600 440 L920 200 L1280 300' fill='none' stroke='#3A5CBC' strokeWidth='1' opacity='0.45' />
+      <path d='M0 700 L400 540 L720 640 L1040 420 L1280 500' fill='none' stroke='#24428F' strokeWidth='1' opacity='0.4' />
+      <circle cx='320' cy='400' r='4' fill='#63A7D4' opacity='0.8' />
+      <circle cx='640' cy='520' r='5' fill='#2DD4BF' opacity='0.9' />
+      <circle cx='960' cy='280' r='4' fill='#63A7D4' opacity='0.8' />
+      <circle cx='920' cy='200' r='3' fill='#8FBCE4' opacity='0.7' />
+      <circle cx='400' cy='540' r='3' fill='#8FBCE4' opacity='0.7' />
+      <rect x='0' y='0' width='1280' height='720' fill='#0B1521' opacity='0.35' />
+    </svg>
+  </Box>
+  <Box style={{ position: 'relative', zIndex: 1, padding: 96, height: 720, flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 20, color: '#63A7D4', letterSpacing: 3, marginBottom: 28 }}>制造业企业知识库</Text>
+    <Text style={{ fontSize: 92, fontWeight: 'bold', color: '#FFFFFF', lineHeight: 1.1 }}>企业知识助手</Text>
+    <Text style={{ fontSize: 28, color: '#A9CFE7', marginTop: 32, lineHeight: 1.5 }}>让每一份知识都有出处，让每一次回答都可追溯</Text>
+    <Box style={{ width: 160, height: 2, background: '#2DD4BF', marginTop: 48 }} />
+    <Text style={{ fontSize: 18, color: '#C9CCCE', marginTop: 28 }}>基于 Tencent/WeKnora v0.9.0 二次开发</Text>
+  </Box>
+  <Box style={{ position: 'absolute', right: 96, bottom: 80, zIndex: 2 }}>
+    <Image src='企业知识助手演示/assets/logo.png' style={{ width: 96, height: 96, borderRadius: 48 }} />
+  </Box>
+</Slide>

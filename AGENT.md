@@ -197,6 +197,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 单例规则/服务持有请求级可变 map → 查询扩展并发触发 `fatal error: concurrent map writes`；blocked 集合必须由 `Filter` 返回、guard 局部持有（commit `c1eeb96`）。
 - 前端 nginx 启动时静态解析 `app` 并缓存 IP → app 容器重建后 IP 漂移，网页所有 `/api` 返回 502，看起来像“知识库没了”；模板已改为 `resolver 127.0.0.11` + 变量代理，运行时可先 `docker exec WeKnora-frontend nginx -s reload` 应急。
 - 企微 `MarkStale` 会禁用所有“本次同步未出现”的 active 成员；本地手工管理员必须标记 `wecom_user.managed_by_sync=false`（迁移 000147），否则每小时被误禁用，Web/API 问答全量拒答。
+- 按 ID 读取（详情/预览/下载/分块详情）原来只校验 KB 级 Viewer，不查 lifecycle/部门 scope，猜到 ID 就能读到 draft/过期/越权文档。`retrieval.DocumentAccessGuard` 通过 `handler.SetDocumentGuard` 接线，复用同一套 scope + lifecycle 规则，四个 handler 各一处调用（见 `document_access.go`）。新增按 ID 读取接口时必须同样接守卫。
 - 图片问答走 `image_only`，证据是图片本身（VLM 描述），天然没有 `<kb/>` 引用；兜底守卫必须传入 `hasImageEvidence=true` 豁免，否则 AI 已生成的答案会被整段替换成“知识库没有可引用内容”。
 - 模型容易把会话中的独立新问题误判成 `follow_up`（跳过 KB 检索）。注册 `intentfix` 校正器：自包含问题（有实体/数值、无指代）强制回 `kb_search`；真正的追问（上面/它/第二点）保持不动。
 - 同一张图片重复上传会产生多个 OCR 版本，答案会出现“版本差异”自我矛盾；群图 FileKey 每次不同，不能只靠文件名去重。发现后软删除旧记录并把 chunks/embeddings `is_enabled=false`。

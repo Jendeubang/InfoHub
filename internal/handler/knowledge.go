@@ -221,6 +221,16 @@ func (h *KnowledgeHandler) resolveKnowledgeAndValidateKBAccess(
 	return knowledge, grant.Context(ctx), nil
 }
 
+// checkDocumentAccess 在按 ID 读取原文/元数据的 handler 边界复用检索漏斗的
+// 部门可见性与生命周期规则；未注册守卫时保持上游行为。
+func checkDocumentAccess(c *gin.Context, knowledge *types.Knowledge) error {
+	guard := GetDocumentGuard()
+	if guard == nil || knowledge == nil {
+		return nil
+	}
+	return guard.Check(c.Request.Context(), knowledge.KnowledgeBaseID, knowledge.ID)
+}
+
 // handleDuplicateKnowledgeError handles cases where duplicate knowledge is detected
 // Returns true if the error was a duplicate error and was handled, false otherwise
 func (h *KnowledgeHandler) handleDuplicateKnowledgeError(c *gin.Context,
@@ -664,6 +674,13 @@ func (h *KnowledgeHandler) GetKnowledge(c *gin.Context) {
 	if knowledge, err = h.kgService.GetKnowledgeByID(effCtx, id); err != nil {
 		logger.ErrorWithFields(ctx, err, nil)
 		c.Error(errors.NewNotFoundError("Knowledge not found"))
+		return
+	}
+
+	// 按 ID 读取也受部门可见性与生命周期约束（草稿/过期/无授权部门不可读）。
+	if err := checkDocumentAccess(c, knowledge); err != nil {
+		logger.Warnf(ctx, "[DocumentGuard] knowledge read denied: id=%s err=%v", secutils.SanitizeForLog(id), err)
+		c.Error(errors.NewForbiddenError("Permission denied to access this knowledge"))
 		return
 	}
 
@@ -2067,9 +2084,14 @@ func (h *KnowledgeHandler) DownloadKnowledgeFile(c *gin.Context) {
 	// Keep a handler-level Editor check in addition to the route guard. The
 	// original file is more sensitive than parsed-content reads and must not
 	// be downloadable through a read-only organization share.
-	_, effCtx, err := h.resolveKnowledgeAndValidateKBAccess(c, id, types.OrgRoleEditor)
+	knowledge, effCtx, err := h.resolveKnowledgeAndValidateKBAccess(c, id, types.OrgRoleEditor)
 	if err != nil {
 		c.Error(err)
+		return
+	}
+	if err := checkDocumentAccess(c, knowledge); err != nil {
+		logger.Warnf(ctx, "[DocumentGuard] download denied: id=%s err=%v", secutils.SanitizeForLog(id), err)
+		c.Error(errors.NewForbiddenError("Permission denied to download this knowledge"))
 		return
 	}
 	logger.Infof(ctx, "Retrieving knowledge file, ID: %s", secutils.SanitizeForLog(id))
@@ -2111,9 +2133,14 @@ func (h *KnowledgeHandler) PreviewKnowledgeFile(c *gin.Context) {
 		return
 	}
 
-	_, effCtx, err := h.resolveKnowledgeAndValidateKBAccess(c, id, types.OrgRoleViewer)
+	knowledge, effCtx, err := h.resolveKnowledgeAndValidateKBAccess(c, id, types.OrgRoleViewer)
 	if err != nil {
 		c.Error(err)
+		return
+	}
+	if err := checkDocumentAccess(c, knowledge); err != nil {
+		logger.Warnf(ctx, "[DocumentGuard] preview denied: id=%s err=%v", secutils.SanitizeForLog(id), err)
+		c.Error(errors.NewForbiddenError("Permission denied to preview this knowledge"))
 		return
 	}
 

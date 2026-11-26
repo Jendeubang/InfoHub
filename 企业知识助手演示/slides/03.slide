@@ -1,0 +1,20 @@
+<Slide style={{ width: 1280, height: 720, padding: 60, background: '#0B1521' }}>
+  <Text style={{ fontSize: 36, fontWeight: 'bold', color: '#FFFFFF', marginBottom: 12 }}>制造业知识管理的三个现实</Text>
+  <Box style={{ width: 140, height: 2, background: '#63A7D4', marginBottom: 40 }} />
+  <Box style={{ flexDirection: 'row', gap: 32, height: 400 }}>
+    <Box style={{ width: 520, background: '#232C37', borderRadius: 8, padding: 32, flexDirection: 'column' }}>
+      <Text style={{ fontSize: 72, fontWeight: 'bold', color: '#2DD4BF', lineHeight: 1.1 }}>查不到</Text>
+      <Text style={{ fontSize: 20, color: '#E7E8E9', marginTop: 28, lineHeight: 1.6 }}>知识散落在文件柜、群聊和个人电脑里。一线员工遇到问题，靠翻聊天记录、问老同事，答案来得慢且不一致。</Text>
+    </Box>
+    <Box style={{ width: 300, background: '#232C37', borderRadius: 8, padding: 28, flexDirection: 'column' }}>
+      <Text style={{ fontSize: 44, fontWeight: 'bold', color: '#63A7D4', lineHeight: 1.2 }}>不敢用</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 24, lineHeight: 1.6 }}>答案没有出处。新人不知道该不该照做，出了问题也追不到依据。</Text>
+    </Box>
+    <Box style={{ width: 248, background: '#232C37', borderRadius: 8, padding: 28, flexDirection: 'column' }}>
+      <Text style={{ fontSize: 44, fontWeight: 'bold', color: '#8FBCE4', lineHeight: 1.2 }}>管不住</Text>
+      <Text style={{ fontSize: 18, color: '#E7E8E9', marginTop: 24, lineHeight: 1.6 }}>旧版作废了还在传，谁看过哪一版说不清。</Text>
+    </Box>
+  </Box>
+  <Text style={{ fontSize: 20, color: '#A9CFE7', marginTop: 36 }}>这不是搜索技术问题，是知识可信问题。</Text>
+  <Text style={{ fontSize: 14, color: '#60676F', position: 'absolute', right: 60, bottom: 50 }}>03 / 12</Text>
+</Slide>
