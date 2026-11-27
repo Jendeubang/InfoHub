@@ -222,15 +222,23 @@ def allowed_departments(departments, allowed):
 
 
 def whoami():
-    data = run_cli(["identity", "whoami"])
-    ctx = data.get("extra_identity_context", "")
-    bot = re.search(r"机器人身份：\s*\n名字：(.*?)\s*\nID：", ctx)
-    user = re.search(r"授权真人用户身份：\s*\n名字：(.*?)\s*\nID：(\S+)", ctx)
-    return {
-        "bot_name": bot.group(1).strip() if bot else "机器人",
-        "user_name": user.group(1).strip() if user else "",
-        "user_id": user.group(2) if user else "",
-    }
+    last = None
+    for attempt in range(3):
+        try:
+            data = run_cli(["identity", "whoami"])
+            ctx = data.get("extra_identity_context", "")
+            bot = re.search(r"机器人身份：\s*\n名字：(.*?)\s*\nID：", ctx)
+            user = re.search(r"授权真人用户身份：\s*\n名字：(.*?)\s*\nID：(\S+)", ctx)
+            return {
+                "bot_name": bot.group(1).strip() if bot else "机器人",
+                "user_name": user.group(1).strip() if user else "",
+                "user_id": user.group(2) if user else "",
+            }
+        except Exception as exc:  # noqa: BLE001 - transient CLI/auth failure
+            last = exc
+            if attempt < 2:
+                time.sleep(1)
+    raise last
 
 
 def local_summary(payload):
@@ -306,11 +314,16 @@ def main():
     reuse = args.reuse
     collected_path = workdir / "collected.json"
 
-    identity = whoami()
-    recipient_depts = department_map([identity["user_name"]]).get(identity["user_name"], [])
-    if not allowed_departments(recipient_depts, config["allowed_departments"]):
-        print("RECIPIENT_NOT_ALLOWED", identity["user_name"])
-        return
+    # Bridge mode (--no-send) replies through the IM adapter, so the authorized
+    # human recipient is irrelevant. Skipping whoami removes a transient CLI
+    # dependency from the command path.
+    identity = None
+    if not args.no_send:
+        identity = whoami()
+        recipient_depts = department_map([identity["user_name"]]).get(identity["user_name"], [])
+        if not allowed_departments(recipient_depts, config["allowed_departments"]):
+            print("RECIPIENT_NOT_ALLOWED", identity["user_name"])
+            return
 
     if args.sender:
         sender_depts = department_map([args.sender]).get(args.sender, [])
