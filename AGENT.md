@@ -43,7 +43,7 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | `d41174f`（桥接服务登录自启 + 端口去重；同日另有单聊指定群名总结、群聊摘要命令、SSRF 白名单、发送人字段修复、性能优化）；提交数见 `git rev-list --count HEAD`，工作区干净，master 已同步远端 |
+| 最新 commit | 代码侧 `2e2e18f`（桥接服务登录自启 + 端口去重；同日另有单聊指定群名总结、群聊摘要命令、SSRF 白名单、发送人字段修复、性能优化）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净，master 已同步远端 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` `chatdigest/` |
