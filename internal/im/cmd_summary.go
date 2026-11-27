@@ -9,10 +9,20 @@ import (
 )
 
 var (
-	summaryHoursPattern = regexp.MustCompile(`最近\s*(\d+)\s*天`)
-	summaryTimeTokens   = []*regexp.Regexp{
-		regexp.MustCompile(`最近\s*\d+\s*天`),
-		regexp.MustCompile(`今天|昨日|本周|一周`),
+	summaryHoursPattern   = regexp.MustCompile(`最近\s*(\d+)\s*天`)
+	summaryWeeksPattern   = regexp.MustCompile(`最近\s*(\d+)\s*(?:周|星期)`)
+	summaryChineseDays    = regexp.MustCompile(`最近\s*([一二两三四五六七八九十]+)\s*天`)
+	summaryChineseNumbers = map[string]int{
+		"一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+		"五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
+	}
+	summaryTimeTokens = []*regexp.Regexp{
+		// Remove the whole phrase first, e.g. "最近3天", "最近一周", "最近 2 周".
+		regexp.MustCompile(`最近\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:天|周|星期)`),
+		regexp.MustCompile(`最近\s*(?:一天|一周|一星期|半个月|一个月)`),
+		regexp.MustCompile(`今天|昨日|昨天|本周|这周|一周|一星期`),
+		// Stray "最近" left after a partial match must not pollute the group name.
+		regexp.MustCompile(`最近`),
 	}
 )
 
@@ -88,14 +98,25 @@ func parseSummaryArgs(args []string) (string, int) {
 }
 
 func parseSummaryHours(query string) int {
-	if strings.Contains(query, "今天") || strings.Contains(query, "昨日") {
+	if strings.Contains(query, "今天") || strings.Contains(query, "昨日") || strings.Contains(query, "昨天") {
 		return 24
 	}
-	if strings.Contains(query, "本周") || strings.Contains(query, "一周") {
+	if strings.Contains(query, "本周") || strings.Contains(query, "这周") ||
+		strings.Contains(query, "一周") || strings.Contains(query, "一星期") {
 		return 168
 	}
 	if m := summaryHoursPattern.FindStringSubmatch(query); len(m) == 2 {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			return minSummaryHours(n * 24)
+		}
+	}
+	if m := summaryWeeksPattern.FindStringSubmatch(query); len(m) == 2 {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			return minSummaryHours(n * 7 * 24)
+		}
+	}
+	if m := summaryChineseDays.FindStringSubmatch(query); len(m) == 2 {
+		if n := summaryChineseNumbers[m[1]]; n > 0 {
 			return minSummaryHours(n * 24)
 		}
 	}

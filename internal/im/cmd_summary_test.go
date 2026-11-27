@@ -32,6 +32,8 @@ func TestParseSummaryArgs(t *testing.T) {
 		{[]string{"邦邦技术有限公司"}, "邦邦技术有限公司", 24},
 		{[]string{"邦邦技术有限公司", "最近3天"}, "邦邦技术有限公司", 72},
 		{[]string{"邦邦技术有限公司", "本周"}, "邦邦技术有限公司", 168},
+		{[]string{"邦邦技术有限公司", "最近一周"}, "邦邦技术有限公司", 168},
+		{[]string{"邦邦技术有限公司", "最近三天"}, "邦邦技术有限公司", 72},
 	}
 	for _, tc := range tests {
 		groupName, hours := parseSummaryArgs(tc.args)
@@ -49,6 +51,10 @@ func TestParseSummaryHours(t *testing.T) {
 		"总结群聊 最近3天":    72,
 		"总结群聊 最近 12 天": 168,
 		"总结群聊 本周":      168,
+		"总结群聊 最近一周":    168,
+		"总结群聊 最近2周":    168,
+		"总结群聊 最近三天":    72,
+		"总结群聊 昨天":      24,
 	}
 	for query, want := range tests {
 		if got := parseSummaryHours(query); got != want {
