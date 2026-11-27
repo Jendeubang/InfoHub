@@ -166,7 +166,8 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `frontend/nginx.conf` / `frontend/nginx-http.conf`           | 前端 nginx 模板；动态 DNS 解析后端，避免容器 IP 漂移导致 502      |
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
-| `.workbuddy/testdata/项目快照-2026-11-26.md`                  | **当前最全状态快照**（验收表/命令/限制/待办）           |
+| `.workbuddy/testdata/项目快照-2026-11-27.md`                  | **当前状态快照**（验收表/命令/限制/待办）             |
+| `.workbuddy/testdata/测试阶段全API模型方案-2026-11-27.md`     | 测试阶段全模型 API 化方案（选型/配置/成本/验收）       |
 | `.workbuddy/testdata/eval-set-full-124.md`                  | **完整评测集**（124 题含 30 反例，124/124）          |
 | `.workbuddy/testdata/generate_eval_full.py`                | 完整评测集题库生成器                              |
 | `.workbuddy/testdata/run_eval_full.py`                     | 完整评测集 runner（`--only` / `--ids` 可筛选）      |
