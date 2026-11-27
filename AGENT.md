@@ -38,22 +38,22 @@
 
 ---
 
-## 3. 仓库当前状态（2026-11-26）
+## 3. 仓库当前状态（2026-11-27）
 
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | 代码侧 `3e9faed`（OCR prompt 保留 `OCR assistant` 测试标识；同日另有 OCR 前缀、表格逐字转录、VLM 优先级、按 ID 读文件守卫）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净 |
+| 最新 commit | `d41174f`（桥接服务登录自启 + 端口去重；同日另有单聊指定群名总结、群聊摘要命令、SSRF 白名单、发送人字段修复、性能优化）；提交数见 `git rev-list --count HEAD`，工作区干净，master 已同步远端 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
-| `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` |
+| `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` `chatdigest/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
-| `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-24.md` |
-| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线 + 图片表格纯文字检索回归）；GATE-0 出口 AC-13 待生产环境验证 |
+| `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-26.md` |
+| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线 + 图片表格纯文字检索回归 + 企微群聊摘要命令）；GATE-0 出口 AC-13 待生产环境验证 |
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen3.8-max-0902`（2026-11-26 起，qwen4-max 免费额度耗尽），Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`，入库 OCR/VLM 走百炼 `qwen3-vl-plus`（**CL-02 签字后必须切私有 vLLM**） |
 
-**已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-24.md`）：
-企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）、图片表格入库 OCR 与纯文字问答回归（重解析后 1101 字整表召回，型号→电压 24V 正确）、企微 `@小邦 总结群聊` 命令（命令式绕过 QA 流水线，经主机桥接调用 wecom-cli 摘要）。
+**已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-26.md`）：
+企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）、图片表格入库 OCR 与纯文字问答回归（重解析后 1101 字整表召回，型号→电压 24V 正确）、企微 `@小邦 总结群聊` 命令（命令式绕过 QA 流水线，经主机桥接调用 wecom-cli 摘要；群内总结当前群，单聊可指定群名）。
 
 **红线仍在**：CL-02 签字前禁止上传任何真实受控文件（当前全是假文档）。
 
@@ -178,6 +178,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `.workbuddy/testdata/backfill_imagegov.py`                 | 历史图片治理回填脚本（像素哈希/受控编号/生命周期）          |
 | `scripts/chat_digest.py` + `scripts/chat_digest_config.json` | 企微群聊摘要原型（多群/部门白名单/媒体解析/定时回发）        |
 | `scripts/chat_digest_bridge.py`                            | 主机侧 HTTP 桥接：让容器内 Go 服务调用主机 wecom-cli/Python   |
+| `scripts/start_chat_digest_bridge.bat`                     | 手动启动桥接脚本；登录自启任务 `WeKnora Chat Digest Bridge` |
 | `internal/im/cmd_summary.go` + `internal/im/group_summary.go` | IM 自然语言命令「总结群聊」与摘要器 hook                |
 | `internal/extension/chatdigest/summarizer.go`               | 群聊摘要扩展：调用主机桥接并映射权限错误                    |
 | `企业知识助手演示/企业知识助手项目演示.pptx`                  | 领导汇报演示稿（12 页，浅色卡片/图形版，业务价值口径，2026-11-26 重生成） |
