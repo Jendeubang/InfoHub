@@ -50,7 +50,7 @@
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-26.md` |
 | 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线 + 图片表格纯文字检索回归 + 企微群聊摘要命令）；GATE-0 出口 AC-13 待生产环境验证 |
-| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；对话模型走阿里云百炼 `qwen3.8-max-0902`（2026-11-26 起，qwen4-max 免费额度耗尽），Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`，入库 OCR/VLM 走百炼 `qwen3-vl-plus`（**CL-02 签字后必须切私有 vLLM**） |
+| 当前环境 | 本地 Windows Docker（测试阶段），5 容器；2026-11-27 起对话主模型切到免费档 `deepseek-v4.1-flash-1017`（1M 免费额度，剩 51 天），`qwen3.8-max-0902` 保留作高保真备用（仅剩 4 天）；Rerank 走百炼 `gte-rerank-v2`，Embedding 走本地 Ollama `bge-m3`，入库 OCR/VLM 走百炼 `qwen3-vl-plus`（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-26.md`）：
 企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）、图片表格入库 OCR 与纯文字问答回归（重解析后 1101 字整表召回，型号→电压 24V 正确）、企微 `@小邦 总结群聊` 命令（命令式绕过 QA 流水线，经主机桥接调用 wecom-cli 摘要；群内总结当前群，单聊可指定群名）。
