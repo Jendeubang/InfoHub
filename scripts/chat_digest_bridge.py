@@ -9,9 +9,9 @@ environment directly. This bridge runs on the host and exposes one endpoint:
 It executes scripts/chat_digest.py and returns the generated Markdown summary.
 """
 import json
+import socket
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -86,5 +86,14 @@ def summarize(req: SummarizeRequest):
 
 if __name__ == "__main__":
     import uvicorn
+
+    # Logon autostart and manual start may race. Keep only one bridge per port.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.settimeout(0.3)
+    in_use = probe.connect_ex(("127.0.0.1", 8765)) == 0
+    probe.close()
+    if in_use:
+        print("[digest] bridge already listening on 127.0.0.1:8765, exit", flush=True)
+        raise SystemExit(0)
 
     uvicorn.run(app, host="127.0.0.1", port=8765, log_level="info")
