@@ -1,0 +1,27 @@
+[
+  {
+    "name": "baseline",
+    "_comment": "不声明任何参数：使用服务端当前配置，作为对照基线"
+  },
+  {
+    "name": "low_threshold",
+    "vector_threshold": 0.2,
+    "keyword_threshold": 0.2,
+    "rerank_threshold": 0.1,
+    "top_k": 10,
+    "_comment": "放宽阈值：预期召回更多、引用数上升、命中率可能上升"
+  },
+  {
+    "name": "strict_threshold",
+    "vector_threshold": 0.6,
+    "keyword_threshold": 0.5,
+    "rerank_threshold": 0.5,
+    "top_k": 5,
+    "_comment": "收紧阈值：预期引用更精准，但可能漏召回"
+  },
+  {
+    "name": "chunking_512",
+    "chunking": {"chunk_size": 512, "chunk_overlap": 64},
+    "_comment": "TODO: chunking 属于知识库/智能体配置，当前脚本只记录不应用"
+  }
+]
