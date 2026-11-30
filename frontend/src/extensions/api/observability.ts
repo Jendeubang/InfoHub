@@ -1,4 +1,4 @@
-// 运行看板 API（阶段 4，additive-only）
+// 系统监控 API（阶段 4，additive-only）
 import { get } from '@/utils/request'
 
 export interface ModelStat {
