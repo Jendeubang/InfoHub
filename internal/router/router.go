@@ -17,6 +17,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
+	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
@@ -43,6 +44,7 @@ type RouterParams struct {
 	WecomGrantHandler            *wecomdir.GrantHandler
 	WecomWhitelistHandler        *wecomdir.WhitelistHandler
 	DocReviewHandler             *docreview.Handler
+	BatchImportHandler           *batchimport.Handler
 	AdmissionHandler             *uploadadm.Handler
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
@@ -352,6 +354,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
 		docreview.RegisterRoutes(v1, params.DocReviewHandler, rbacGuards)
+		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
 		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
