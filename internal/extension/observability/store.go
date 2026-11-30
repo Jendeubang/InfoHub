@@ -1,0 +1,354 @@
+// Package observability 提供请求级链路追踪与 token 成本统计。
+// 当前实现为进程内环形缓冲，重启后清空；生产可替换为持久化实现。
+package observability
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+const (
+	defaultMaxTraces = 500
+	defaultMaxEvents = 200
+)
+
+// Event 是一条流水线事件。
+type Event struct {
+	Time   time.Time              `json:"time"`
+	Stage  string                 `json:"stage"`
+	Action string                 `json:"action"`
+	Fields map[string]interface{} `json:"fields,omitempty"`
+}
+
+// Trace 是一次问答请求的追踪记录。
+type Trace struct {
+	ID          string    `json:"id"`
+	TenantID    uint64    `json:"tenant_id"`
+	UserID      string    `json:"user_id"`
+	SessionID   string    `json:"session_id"`
+	StartedAt   time.Time `json:"started_at"`
+	EndedAt     time.Time `json:"ended_at,omitempty"`
+	DurationMS  int64     `json:"duration_ms,omitempty"`
+	Events      []Event   `json:"events"`
+	Models      []string  `json:"models,omitempty"`
+	KBIDs       []string  `json:"kb_ids,omitempty"`
+	PromptTok   int       `json:"prompt_tokens"`
+	CompleteTok int       `json:"completion_tokens"`
+	CostCNY     float64   `json:"cost_cny"`
+	ErrorCount  int       `json:"error_count"`
+	Status      string    `json:"status"`
+}
+
+// Price 是每 1000 token 的单价。
+type Price struct {
+	InputCNY  float64 `json:"input_cny_per_1k"`
+	OutputCNY float64 `json:"output_cny_per_1k"`
+}
+
+// Summary 是成本与调用量汇总。
+type Summary struct {
+	Traces           int                  `json:"traces"`
+	PromptTokens     int                  `json:"prompt_tokens"`
+	CompletionTokens int                  `json:"completion_tokens"`
+	EstimatedCostCNY float64              `json:"estimated_cost_cny"`
+	ByModel          map[string]ModelStat `json:"by_model"`
+	ByKB             map[string]ModelStat `json:"by_kb"`
+}
+
+// ModelStat 是按模型或知识库聚合的统计。
+type ModelStat struct {
+	Traces      int     `json:"traces"`
+	PromptTok   int     `json:"prompt_tokens"`
+	CompleteTok int     `json:"completion_tokens"`
+	CostCNY     float64 `json:"cost_cny"`
+}
+
+// Store 保存最近的 traces。
+type Store struct {
+	mu        sync.Mutex
+	traces    map[string]*Trace
+	order     []string
+	maxTraces int
+	maxEvents int
+	prices    map[string]Price
+}
+
+func NewStore() *Store {
+	return &Store{
+		traces:    make(map[string]*Trace),
+		maxTraces: defaultMaxTraces,
+		maxEvents: defaultMaxEvents,
+		prices:    defaultPrices(),
+	}
+}
+
+func defaultPrices() map[string]Price {
+	// Unknown models stay at zero cost; operators can override via SetPrice.
+	return map[string]Price{}
+}
+
+// SetPrice 设置模型单价（每 1000 token）。
+func (s *Store) SetPrice(model string, price Price) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prices[model] = price
+}
+
+func traceID(ctx context.Context, fields map[string]interface{}) string {
+	if fields != nil {
+		if sid, ok := fields["session_id"].(string); ok && sid != "" {
+			return "session-" + sid
+		}
+	}
+	if sid, ok := types.SessionIDFromContext(ctx); ok && sid != "" {
+		return "session-" + sid
+	}
+	if id, ok := types.RequestIDFromContext(ctx); ok && id != "" {
+		return "request-" + id
+	}
+	return ""
+}
+
+func (s *Store) getOrCreate(ctx context.Context, fields map[string]interface{}) *Trace {
+	id := traceID(ctx, fields)
+	if id == "" {
+		return nil
+	}
+	now := time.Now()
+	if trace, ok := s.traces[id]; ok {
+		return trace
+	}
+	trace := &Trace{ID: id, StartedAt: now, Status: "running", Events: make([]Event, 0, 16)}
+	if tenantID, ok := types.TenantIDFromContext(ctx); ok {
+		trace.TenantID = tenantID
+	}
+	if userID, ok := types.UserIDFromContext(ctx); ok {
+		trace.UserID = userID
+	}
+	if sessionID, ok := types.SessionIDFromContext(ctx); ok {
+		trace.SessionID = sessionID
+	}
+	s.traces[id] = trace
+	s.order = append(s.order, id)
+	if len(s.order) > s.maxTraces {
+		oldest := s.order[0]
+		s.order = s.order[1:]
+		delete(s.traces, oldest)
+	}
+	return trace
+}
+
+var safeFields = map[string]bool{
+	"session_id": true, "user_id": true, "tenant_id": true,
+	"query_preview": true, "rewrite_query": true, "intent": true,
+	"search_targets": true, "combined_kb_count": true, "kb_ids": true,
+	"hit_count": true, "candidate_cnt": true, "top_model_score": true,
+	"merge_cnt": true, "rerank_cnt": true, "search_cnt": true,
+	"top_k": true, "message_count": true, "chat_model": true,
+	"rerank_model": true, "duration_ms": true, "error": true,
+	"prompt_tokens": true, "completion_tokens": true, "total_tokens": true,
+	"model": true, "citation_count": true, "has_image_evidence": true,
+}
+
+func filterFields(fields map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{})
+	for key, value := range fields {
+		if !safeFields[key] {
+			continue
+		}
+		if text, ok := value.(string); ok && len(text) > 500 {
+			out[key] = text[:500] + "…"
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// Record 追加一条事件。
+func (s *Store) Record(ctx context.Context, stage, action string, fields map[string]interface{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	trace := s.getOrCreate(ctx, fields)
+	if trace == nil {
+		return
+	}
+	trace.Events = append(trace.Events, Event{
+		Time: time.Now(), Stage: stage, Action: action, Fields: filterFields(fields),
+	})
+	if len(trace.Events) > s.maxEvents {
+		trace.Events = trace.Events[len(trace.Events)-s.maxEvents:]
+	}
+	s.applyFields(trace, fields)
+}
+
+func (s *Store) applyFields(trace *Trace, fields map[string]interface{}) {
+	if fields == nil {
+		return
+	}
+	if model, ok := fields["chat_model"].(string); ok && model != "" {
+		trace.Models = appendUnique(trace.Models, model)
+	}
+	if model, ok := fields["rerank_model"].(string); ok && model != "" {
+		trace.Models = appendUnique(trace.Models, model)
+	}
+	if ids, ok := fields["kb_ids"].([]string); ok {
+		for _, id := range ids {
+			trace.KBIDs = appendUnique(trace.KBIDs, id)
+		}
+	}
+	if v, ok := fields["prompt_tokens"].(int); ok {
+		trace.PromptTok = v
+	}
+	if v, ok := fields["completion_tokens"].(int); ok {
+		trace.CompleteTok = v
+	}
+	if errText, ok := fields["error"].(string); ok && errText != "" {
+		trace.ErrorCount++
+		trace.Status = "failed"
+	}
+}
+
+// RecordUsage 记录一次模型调用的 token 用量并重算成本。
+func (s *Store) RecordUsage(ctx context.Context, model, modelID string, usage types.TokenUsage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	trace := s.getOrCreate(ctx, nil)
+	if trace == nil {
+		return
+	}
+	trace.PromptTok += usage.PromptTokens
+	trace.CompleteTok += usage.CompletionTokens
+	name := model
+	if name == "" {
+		name = modelID
+	}
+	if name != "" {
+		trace.Models = appendUnique(trace.Models, name)
+	}
+	price := s.prices[name]
+	if price.InputCNY == 0 && price.OutputCNY == 0 {
+		price = s.prices[modelID]
+	}
+	trace.CostCNY = float64(trace.PromptTok)/1000*price.InputCNY +
+		float64(trace.CompleteTok)/1000*price.OutputCNY
+}
+
+// Finish 标记已有 trace 结束；没有事件时不要凭空造一条 trace。
+func (s *Store) Finish(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := traceID(ctx, nil)
+	if id == "" {
+		return
+	}
+	trace, ok := s.traces[id]
+	if !ok || trace == nil || !trace.EndedAt.IsZero() {
+		return
+	}
+	trace.EndedAt = time.Now()
+	trace.DurationMS = trace.EndedAt.Sub(trace.StartedAt).Milliseconds()
+	if trace.Status == "running" {
+		trace.Status = "completed"
+	}
+}
+
+// Snapshots 返回最近的 traces（时间倒序）。
+func (s *Store) Snapshots(limit int) []Trace {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > len(s.order) {
+		limit = len(s.order)
+	}
+	out := make([]Trace, 0, limit)
+	for i := len(s.order) - 1; i >= 0 && len(out) < limit; i-- {
+		trace := s.traces[s.order[i]]
+		if trace != nil {
+			out = append(out, *trace)
+		}
+	}
+	return out
+}
+
+// Summary 返回汇总统计。
+func (s *Store) Summary() Summary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	summary := Summary{ByModel: map[string]ModelStat{}, ByKB: map[string]ModelStat{}}
+	for _, trace := range s.traces {
+		summary.Traces++
+		summary.PromptTokens += trace.PromptTok
+		summary.CompletionTokens += trace.CompleteTok
+		summary.EstimatedCostCNY += trace.CostCNY
+		for _, model := range trace.Models {
+			stat := summary.ByModel[model]
+			stat.Traces++
+			stat.PromptTok += trace.PromptTok
+			stat.CompleteTok += trace.CompleteTok
+			stat.CostCNY += trace.CostCNY
+			summary.ByModel[model] = stat
+		}
+		for _, kb := range trace.KBIDs {
+			stat := summary.ByKB[kb]
+			stat.Traces++
+			stat.PromptTok += trace.PromptTok
+			stat.CompleteTok += trace.CompleteTok
+			stat.CostCNY += trace.CostCNY
+			summary.ByKB[kb] = stat
+		}
+	}
+	return summary
+}
+
+func appendUnique(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+// ParsePrices 从 "model=in:out,model2=in:out" 解析单价。
+func ParsePrices(raw string) map[string]Price {
+	out := map[string]Price{}
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		parts := strings.SplitN(item, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		rates := strings.SplitN(parts[1], ":", 2)
+		if len(rates) != 2 {
+			continue
+		}
+		var in, outRate float64
+		if _, err := fmt.Sscanf(rates[0], "%f", &in); err != nil {
+			continue
+		}
+		if _, err := fmt.Sscanf(rates[1], "%f", &outRate); err != nil {
+			continue
+		}
+		out[strings.TrimSpace(parts[0])] = Price{InputCNY: in, OutputCNY: outRate}
+	}
+	return out
+}
+
+// SortModels 返回稳定排序的模型名列表。
+func SortModels(stats map[string]ModelStat) []string {
+	names := make([]string, 0, len(stats))
+	for name := range stats {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}

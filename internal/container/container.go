@@ -85,6 +85,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/intentfix"
+	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
@@ -284,6 +285,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// T-27 (SPEC-DG-05): upload admission + dead-letter queue.
 	must(container.Provide(uploadadm.NewDLQRepository))
 	must(container.Provide(uploadadm.NewHandler))
+	// 阶段 4：请求链路与 token 成本统计。
+	must(container.Provide(observability.NewStore))
+	must(container.Provide(observability.NewHandler))
+	must(container.Invoke(func(store *observability.Store) {
+		for model, price := range observability.ParsePrices(os.Getenv("OBS_MODEL_PRICES")) {
+			store.SetPrice(model, price)
+		}
+		observability.SetDefault(store)
+	}))
 	// T-15 (ADR-004/005): single retrieval guard funnel. Decorate replaces the
 	// KB service with a guarded wrapper; all IM/Web/Agent callers share it.
 	// docreview.LifecycleRule is injected here, replacing the T-15 no-op.

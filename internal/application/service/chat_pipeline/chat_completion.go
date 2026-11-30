@@ -3,6 +3,8 @@ package chatpipeline
 import (
 	"context"
 
+	"github.com/Tencent/WeKnora/internal/extension/observability"
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -40,6 +42,16 @@ func (p *PluginChatCompletion) OnEvent(
 		"chat_model":     chatManage.ChatModelID,
 	})
 
+	// Same hard guarantee as the streaming path: no authorized evidence means
+	// the answer is about permission, not about missing knowledge.
+	if retrieval.PermissionDenied(ctx) && !hasHighConfidenceEvidence(chatManage) {
+		chatManage.ChatResponse = &types.ChatResponse{Content: retrieval.PermissionDeniedReply}
+		pipelineInfo(ctx, "Completion", "permission_denied_reply", map[string]interface{}{
+			"session_id": chatManage.SessionID,
+		})
+		return next()
+	}
+
 	// Prepare chat model and options
 	chatModel, opt, err := prepareChatModel(ctx, p.modelService, chatManage)
 	if err != nil {
@@ -67,6 +79,7 @@ func (p *PluginChatCompletion) OnEvent(
 		})
 		return ErrModelCall.WithError(err)
 	}
+	observability.RecordModelUsage(ctx, chatModel.GetModelName(), chatModel.GetModelID(), chatResponse.Usage)
 	modelContext.DecodeResponse(chatResponse)
 	if orphans := modelContext.OrphanResourceHandles(chatResponse.Content); len(orphans) > 0 {
 		pipelineWarn(ctx, "Completion", "orphan_resource_handles", map[string]interface{}{

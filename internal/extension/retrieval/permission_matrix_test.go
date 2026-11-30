@@ -507,7 +507,7 @@ func TestPermissionMatrixPermissionState(t *testing.T) {
 		if !PermissionDenied(ctx) {
 			t.Fatal("denial not recorded")
 		}
-		state, ok := ctx.Value(permissionStateKey{}).(*PermissionState)
+		state, ok := ctx.Value(types.PermissionStateContextKey).(*PermissionState)
 		if !ok || state == nil {
 			t.Fatal("permission state missing from context")
 		}
@@ -522,7 +522,7 @@ func TestPermissionMatrixPermissionState(t *testing.T) {
 		if !PermissionDenied(ctx) {
 			t.Fatal("denial not recorded")
 		}
-		state := ctx.Value(permissionStateKey{}).(*PermissionState)
+		state := ctx.Value(types.PermissionStateContextKey).(*PermissionState)
 		if len(state.kbIDs) != 0 {
 			t.Fatalf("kbIDs = %v, want empty", state.kbIDs)
 		}

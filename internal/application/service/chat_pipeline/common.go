@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/Tencent/WeKnora/internal/common"
+	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -20,6 +21,7 @@ var regThinkTags = regexp.MustCompile(`(?s)<think>.*?</think>`)
 // pipelineInfo logs pipeline info level entries.
 func pipelineInfo(ctx context.Context, stage, action string, fields map[string]interface{}) {
 	common.PipelineInfo(ctx, stage, action, fields)
+	observability.RecordPipelineEvent(ctx, stage, action, fields)
 }
 
 // pipelineWarn logs pipeline warning level entries.

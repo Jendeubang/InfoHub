@@ -37,7 +37,7 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// How the principal was authenticated. Background work that creates a
 	// session (SSE clone) must stamp the same source the request had.
 	PrincipalAuthSourceContextKey: true,
-	BoundLocalUserIDContextKey:     true,
+	BoundLocalUserIDContextKey:    true,
 	SystemAdminContextKey:         true,
 	// TenantRoleContextKey: the caller's resolved role in the active tenant
 	// (PR 2 #1303). Must survive for the same reason as TenantIDContextKey —
@@ -110,6 +110,11 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// Where the run's grants live. Dropping it only asks again.
 	GrantScopeContextKey:         true,
 	StandingGrantScopeContextKey: true,
+	// The retrieval permission state belongs to one chat turn, but the chat
+	// pipeline rebuilds its context with CloneContext before generation. Drop
+	// it and the generator cannot know a KB was denied, so it answers "no
+	// evidence" instead of the explicit no-permission wording.
+	PermissionStateContextKey: true,
 
 	// ---- Deliberately does not survive a detach ----
 	//

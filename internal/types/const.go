@@ -127,6 +127,10 @@ const (
 	// ChatParserEngineContextKey carries the resolved parser engine
 	// from the agent's ChatParserEngineRules for chat attachment processing.
 	ChatParserEngineContextKey ContextKey = "ChatParserEngine"
+	// PermissionStateContextKey carries the request-local retrieval permission
+	// state. Declared here so logger.CloneContext can preserve it across the
+	// chat pipeline's async context rebuilds.
+	PermissionStateContextKey ContextKey = "PermissionState"
 )
 
 // String returns the string representation of the context key
