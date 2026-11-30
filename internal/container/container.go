@@ -78,6 +78,7 @@ import (
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
 	"github.com/Tencent/WeKnora/internal/event"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
+	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/chatdigest"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/fallback"
@@ -304,6 +305,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 上传准入 + 生命周期登记：装饰 KnowledgeService，
 	// Web / IM / 数据源三条上传入口自动覆盖（ADR-006）。
 	must(container.Decorate(uploadguard.DecorateKnowledgeService))
+	// ZIP 批量导入（ADR-006）：扩展包内自带 in-memory 任务表，
+	// 直接复用被 uploadguard 装饰后的 KnowledgeService，单文件行为不变。
+	must(container.Provide(batchimport.NewStore))
+	must(container.Provide(batchimport.NewService))
+	must(container.Provide(batchimport.NewHandler))
 	must(container.Provide(service.NewSpanTracker))
 	must(container.Provide(service.NewChunkService))
 	must(container.Provide(service.NewKnowledgeTagService))
