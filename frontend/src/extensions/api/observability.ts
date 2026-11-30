@@ -42,10 +42,21 @@ export interface ObservabilityTrace {
   status: string
 }
 
-export async function getObservabilitySummary() {
-  return get<ObservabilitySummary>('/api/v1/ext/observability/summary')
+type Envelope<T> = {
+  success: boolean
+  data: T
 }
 
-export async function listObservabilityTraces(limit = 50) {
-  return get<ObservabilityTrace[]>(`/api/v1/ext/observability/traces?limit=${limit}`)
+export async function getObservabilitySummary(): Promise<ObservabilitySummary> {
+  const response = await get<Envelope<ObservabilitySummary>>(
+    '/api/v1/ext/observability/summary'
+  )
+  return response.data
+}
+
+export async function listObservabilityTraces(limit = 50): Promise<ObservabilityTrace[]> {
+  const response = await get<Envelope<ObservabilityTrace[]>>(
+    `/api/v1/ext/observability/traces?limit=${limit}`
+  )
+  return response.data || []
 }

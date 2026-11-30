@@ -185,7 +185,7 @@ const load = async () => {
       listObservabilityTraces(limit.value),
     ])
     summary.value = s
-    traces.value = list || []
+    traces.value = Array.isArray(list) ? list : []
   } catch (error: any) {
     MessagePlugin.error(error?.message || '加载系统监控失败')
   } finally {
