@@ -27,6 +27,7 @@ import (
 	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/imagegov"
 	"github.com/Tencent/WeKnora/internal/extension/imintent"
+	retrievalext "github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
 	mcppkg "github.com/Tencent/WeKnora/internal/mcp"
@@ -1733,6 +1734,10 @@ func (s *Service) isDuplicate(ctx context.Context, messageID string) bool {
 
 // HandleMessage processes an incoming IM message end-to-end using channel config.
 func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, channelID string) error {
+	// Request-local permission state: retrieval guard marks visibility denials
+	// here so the final answer can use the "no permission" wording.
+	ctx = retrievalext.WithPermissionState(ctx)
+
 	// Dedup: skip if this message was already processed (IM platforms may retry)
 	if msg.MessageID != "" {
 		if s.isDuplicate(ctx, msg.MessageID) {
@@ -2961,10 +2966,16 @@ loop:
 	noVisibleContent := !streamedAny && strings.TrimSpace(resolvedAnswer) == ""
 	authServices := append([]imMCPAuthService(nil), mcpAuthServices...)
 
-	// T-22 (SPEC-MD-06/ERR-07): guard against answers with no cited evidence.
-	// Optional hook; nil keeps upstream behavior. Applied before display and
-	// DB persistence so IM users and the stored message stay consistent.
-	if guard := GetAnswerGuard(); guard != nil && !noVisibleContent {
+	// 可见性拒绝优先于普通无证据兜底：权限不足必须明确告知用户，
+	// 不能表述成“知识库中没有相关内容”。
+	if retrievalext.PermissionDenied(ctx) && len(assistantMsg.KnowledgeReferences) == 0 {
+		answer = retrievalext.PermissionDeniedReply
+		parts.Answer = answer
+		logger.Warnf(ctx, "[IM] answer replaced with permission-denied fallback")
+	} else if guard := GetAnswerGuard(); guard != nil && !noVisibleContent {
+		// T-22 (SPEC-MD-06/ERR-07): guard against answers with no cited evidence.
+		// Optional hook; nil keeps upstream behavior. Applied before display and
+		// DB persistence so IM users and the stored message stay consistent.
 		// 图片问答的证据是图片本身（VLM 已生成描述），天然没有 <kb/> 引用；
 		// 问候/闲聊等非检索意图同理，不应被当作“无证据幻觉”整体替换。
 		hasImageEvidence := len(imageURLs) > 0 || imintent.NonKBAttempt(session.ID)
