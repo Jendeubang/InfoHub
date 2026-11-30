@@ -8,4 +8,10 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/DocGovernance.vue'),
     meta: { requiresInit: true, requiresAuth: true },
   },
+  {
+    path: 'observability',
+    name: 'observability',
+    component: () => import('./views/ObservabilityDashboard.vue'),
+    meta: { requiresInit: true, requiresAuth: true },
+  },
 ]

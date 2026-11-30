@@ -172,7 +172,9 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `scripts/permission_matrix.md`                               | 权限回归矩阵说明                                      |
 | `scripts/rag_experiment.py`                                  | RAG 参数实验框架                                      |
 | `internal/extension/batchimport/`                            | ZIP 批量导入任务 API                                  |
-| `internal/extension/observability/`                          | trace + token 成本看板                                |
+| `internal/extension/observability/`                          | trace + token 成本看板后端                            |
+| `frontend/src/extensions/views/ObservabilityDashboard.vue`    | 运行看板前端页面                                      |
+| `frontend/src/extensions/api/observability.ts`                | 运行看板 API 封装                                     |
 | `scripts/multiformat_regression.py`                          | 多格式导入自动回归脚本                                |
 | `scripts/rag_stage5_*.json/.md`                              | 阶段 5 RAG 参数实验题集、配置与报告                  |
 | `.workbuddy/testdata/测试阶段全API模型方案-2026-11-27.md`     | 测试阶段全模型 API 化方案（选型/配置/成本/验收）       |

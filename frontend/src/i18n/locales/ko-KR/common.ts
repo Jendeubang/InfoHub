@@ -639,6 +639,7 @@ export default {
     sessionUnread: '새 답변',
     knowledgeBase: '지식베이스',
     docGovernance: '문서 거버넌스',
+    observability: '운영 대시보드',
     agents: '에이전트',
     automations: '자동화',
     artifacts: '산출물',
