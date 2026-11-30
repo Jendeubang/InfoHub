@@ -43,7 +43,7 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | 代码侧 `2e2e18f`（桥接服务登录自启 + 端口去重；同日另有单聊指定群名总结、群聊摘要命令、SSRF 白名单、发送人字段修复、性能优化）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净，master 已同步远端 |
+| 最新 commit | 代码侧 `5409268`（相对时间词解析修复；同日另有桥接 whoami 修复、免费模型配置、全 API 模型方案）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净；远端推送受 TLS/代理影响时以 `git status -sb` 为准 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` `chatdigest/` |
@@ -52,8 +52,8 @@
 | 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线 + 图片表格纯文字检索回归 + 企微群聊摘要命令）；GATE-0 出口 AC-13 待生产环境验证 |
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；2026-11-27 起对话主模型切到免费档 `deepseek-v4.1-flash-1017`（1M 免费额度，剩 51 天），`qwen3.8-max-0902` 保留作高保真备用（仅剩 4 天）；Rerank 走百炼 `gte-rerank-v2`，Embedding 切到百炼免费额度 `qwen3.7-text-embedding`（1024 维），入库 OCR/VLM 走百炼 `qwen3-vl-plus`（**CL-02 签字后必须切私有 vLLM**） |
 
-**已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-26.md`）：
-企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）、图片表格入库 OCR 与纯文字问答回归（重解析后 1101 字整表召回，型号→电压 24V 正确）、企微 `@小邦 总结群聊` 命令（命令式绕过 QA 流水线，经主机桥接调用 wecom-cli 摘要；群内总结当前群，单聊可指定群名）。
+**已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-30.md`）：
+企微长连接问答、通讯录同步、账号自动绑定、OAuth 免登录端点、三级可见性、唯一 guard 权限下推、文档生命周期状态机、版本零容忍过滤、上传准入+DLQ、术语 Query 改写、零引用兜底、长连接健康告警、引用行内渲染、文档治理管理台 UI、鲁棒性评测 18/18（含并发崩溃修复）、前端代理动态 DNS（app 容器重建后网页不再 502）、虚构会议纪要上传→审核发布→召回闭环、图片 OCR 走百炼 qwen3-vl-plus 自动生成 `image_ocr`/`image_caption` 子 chunk、意图误判校正（`intentfix`）、问候/闲聊通用问答不受兜底误伤、单聊语音提问（群聊语音受企微平台限制需 @）、图片表格入库 OCR 与纯文字问答回归（重解析后 1101 字整表召回，型号→电压 24V 正确）、企微 `@小邦 总结群聊` 命令（命令式绕过 QA 流水线，经主机桥接调用 wecom-cli 摘要；群内总结当前群，单聊可指定群名）、总裁办/生产部 24 份虚构部门文件批量导入与发布验证。
 
 **红线仍在**：CL-02 签字前禁止上传任何真实受控文件（当前全是假文档）。
 
@@ -166,7 +166,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `frontend/nginx.conf` / `frontend/nginx-http.conf`           | 前端 nginx 模板；动态 DNS 解析后端，避免容器 IP 漂移导致 502      |
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
-| `.workbuddy/testdata/项目快照-2026-11-27.md`                  | **当前状态快照**（验收表/命令/限制/待办）             |
+| `.workbuddy/testdata/项目快照-2026-11-30.md`                  | **当前状态快照**（验收表/命令/限制/待办）             |
 | `.workbuddy/testdata/测试阶段全API模型方案-2026-11-27.md`     | 测试阶段全模型 API 化方案（选型/配置/成本/验收）       |
 | `.workbuddy/testdata/eval-set-full-124.md`                  | **完整评测集**（124 题含 30 反例，124/124）          |
 | `.workbuddy/testdata/generate_eval_full.py`                | 完整评测集题库生成器                              |
