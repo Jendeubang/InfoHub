@@ -1,5 +1,5 @@
 // Package retrieval 实现唯一的检索 guard 漏斗（ADR-004/005）。
-// 
+//
 // 它装饰 interfaces.KnowledgeBaseService，对 HybridSearch /
 // HybridSearchWithRerank 施加权限收窄——这是 Web、IM、Agent、FAQ 与
 // HTTP API 的唯一汇聚点（已核实 12 处调用）。
@@ -22,9 +22,9 @@ import (
 // 这里只重写两个检索方法。
 type GuardService struct {
 	interfaces.KnowledgeBaseService // embedded: all other methods forward
-	scope                          *ScopeGuard
-	lifecycle                      LifecycleRule
-	audit                          interfaces.AuditLogService
+	scope                           *ScopeGuard
+	lifecycle                       LifecycleRule
+	audit                           interfaces.AuditLogService
 }
 
 // NewGuardService 构造带守卫的服务。
@@ -72,6 +72,82 @@ func (g *GuardService) apply(ctx context.Context, kbID string, params *types.Sea
 	return blocked, nil
 }
 
+// uniqueStrings 保持顺序去重，用于合并/规范化检索范围。
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+// scopedSearch 对一次检索涉及的所有 KB 逐一施加 guard。
+//
+// 上游 search pipeline 会把多个共享同一 embedding 模型的 KB 合并成一次
+// HybridSearch：primaryKB 只是参数，params.KnowledgeBaseIDs 才是实际检索范围。
+// 如果只校验 primaryKB，用户有第一个 KB 的权限就能越过第二个 KB 的部门限制。
+// 这里必须校验每一个实际检索目标，并把无权限的 KB 从范围里剔除。
+func (g *GuardService) scopedSearch(
+	ctx context.Context, primaryKB string, params *types.SearchParams,
+) (map[string]bool, string, *types.SearchParams, bool) {
+	if params == nil {
+		return nil, primaryKB, nil, false
+	}
+
+	scoped := *params
+	requested := uniqueStrings(scoped.KnowledgeBaseIDs)
+	if len(requested) == 0 {
+		requested = []string{primaryKB}
+	}
+
+	// primaryKB 决定 embedding/KB 类型配置，即使它不在实际检索范围里也必须校验。
+	toCheck := uniqueStrings(append([]string{primaryKB}, requested...))
+
+	blocked := make(map[string]bool)
+	denied := make(map[string]bool)
+	for _, kbID := range toCheck {
+		kbBlocked, err := g.apply(ctx, kbID, &scoped)
+		if err != nil {
+			denied[kbID] = true
+			continue
+		}
+		for id := range kbBlocked {
+			blocked[id] = true
+		}
+	}
+
+	allowed := make([]string, 0, len(requested))
+	for _, kbID := range requested {
+		if !denied[kbID] {
+			allowed = append(allowed, kbID)
+		}
+	}
+	if len(allowed) == 0 {
+		return blocked, "", nil, false
+	}
+
+	effectivePrimary := primaryKB
+	if denied[effectivePrimary] || !containsString(allowed, effectivePrimary) {
+		effectivePrimary = allowed[0]
+	}
+	scoped.KnowledgeBaseIDs = allowed
+	return blocked, effectivePrimary, &scoped, true
+}
+
 // postFilter 应用可选的结果级生命周期过滤（T-23/T-24）。
 // 调用方未指定 KnowledgeIDs 时，仅靠前置过滤无法排除不可召回文档——
 // 上游 SearchParams 没有排除字段。blocked 来自 apply 的请求级返回值。
@@ -89,11 +165,11 @@ func (g *GuardService) postFilter(blocked map[string]bool, results []*types.Sear
 func (g *GuardService) HybridSearch(
 	ctx context.Context, id string, params types.SearchParams,
 ) ([]*types.SearchResult, error) {
-	blocked, err := g.apply(ctx, id, &params)
-	if err != nil {
-		return nil, err
+	blocked, primary, scoped, ok := g.scopedSearch(ctx, id, &params)
+	if !ok || scoped == nil {
+		return []*types.SearchResult{}, nil
 	}
-	results, err := g.KnowledgeBaseService.HybridSearch(ctx, id, params)
+	results, err := g.KnowledgeBaseService.HybridSearch(ctx, primary, *scoped)
 	if err != nil {
 		return nil, err
 	}
@@ -105,11 +181,11 @@ func (g *GuardService) HybridSearch(
 func (g *GuardService) HybridSearchWithRerank(
 	ctx context.Context, id string, params types.SearchParams,
 ) (*types.RetrievalResult, error) {
-	blocked, err := g.apply(ctx, id, &params)
-	if err != nil {
-		return nil, err
+	blocked, primary, scoped, ok := g.scopedSearch(ctx, id, &params)
+	if !ok || scoped == nil {
+		return &types.RetrievalResult{Results: []*types.SearchResult{}}, nil
 	}
-	result, err := g.KnowledgeBaseService.HybridSearchWithRerank(ctx, id, params)
+	result, err := g.KnowledgeBaseService.HybridSearchWithRerank(ctx, primary, *scoped)
 	if err != nil {
 		return nil, err
 	}
