@@ -127,6 +127,13 @@ const selectedTrace = ref<ObservabilityTrace | null>(null)
 
 const formatNumber = (value?: number) => (value ?? 0).toLocaleString('zh-CN')
 const formatCost = (value?: number) => (value ?? 0).toFixed(4)
+const formatDateTime = (value?: string) => {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
 
 const modelRows = computed(() =>
   Object.entries(summary.value?.by_model || {}).map(([name, stat]) => ({ name, ...stat }))
@@ -156,11 +163,12 @@ const traceColumns = [
   { colKey: 'prompt_tokens', title: '输入', width: 80 },
   { colKey: 'completion_tokens', title: '输出', width: 80 },
   { colKey: 'error_count', title: '错误', width: 70 },
-  { colKey: 'started_at', title: '开始时间', width: 190, ellipsis: true },
+  { colKey: 'started_at', title: '开始时间', width: 190, ellipsis: true, cell: (_h: any, { row }: any) => formatDateTime(row.started_at) },
   { colKey: 'op', title: '操作', width: 100 },
 ]
 const eventColumns = [
   { colKey: 'index', title: '#', width: 60 },
+  { colKey: 'time', title: '时间', width: 180, ellipsis: true },
   { colKey: 'stage', title: '阶段', width: 140 },
   { colKey: 'action', title: '动作', width: 160 },
   { colKey: 'fields', title: '字段', ellipsis: true },
@@ -169,6 +177,7 @@ const eventColumns = [
 const eventRows = computed(() =>
   (selectedTrace.value?.events || []).map((event: TraceEvent, index: number) => ({
     index: index + 1,
+    time: formatDateTime(event.time),
     stage: event.stage,
     action: event.action,
     fields: Object.entries(event.fields || {})
