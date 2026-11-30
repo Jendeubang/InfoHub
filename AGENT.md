@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-30 16:30。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-30 17:25。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -43,7 +43,7 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | `33757be`（fix: 可观测菜单文案改为「系统监控」）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，master 已同步远端 |
+| 最新 commit | `1cbb16f`（fix: 系统监控接口返回值解包）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，master 已同步远端 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` `chatdigest/` |
@@ -138,6 +138,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 5. ~~T-39 腾讯会议纪要导入~~ 评估已完成（`.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`）；建议先手动导出 txt/docx，全自动 connector 待 CL-02 签字后启动。
 6. ~~前端 DocGovernance i18n / 菜单图标与激活态~~ ✅ 已完成（6 locale 独立域文件，菜单 file 图标复用知识库图标，激活态按 route name 匹配）。
 7. ~~可观测菜单文案误译~~ ✅ 已完成：中文菜单改为「系统监控」，避免浏览器自动翻译为「跑步看板」；前端已重建并推送（commit `33757be`）。
+8. ~~系统监控页面全 0~~ ✅ 已完成：后端已记录 trace，但前端没有解包 `{success,data}`；已修复 API 封装并重建前端（commit `1cbb16f`）。
 
 ```text
 已完成关键路径：T-08 → T-10 → T-12 → T-15 → T-03 → T-04 → T-07 →
@@ -228,3 +229,4 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - 本机跑 Go 单测必须显式配工具链：Go 1.27.4 在 `C:\Program Files\Go\bin`，MinGW-W64 必须放在**无空格路径** `C:\mingw64\bin`（放 `C:\Program Files\...` 会让 Go 外部链接的 `g++` 因路径空格失败）；`CGO_ENABLED=1`、`CC=gcc`、`GOPROXY=https://goproxy.cn,direct`，并设 `CGO_CFLAGS=-IE:/Jendeubang/WeKnora-main/.workbuddy/testdata/cgo-include`（该目录的 `sqlite3.h` 是 go-sqlite3 的 `sqlite3-binding.h` 副本，供 `sqlite-vec-go-bindings/cgo` 编译）。OCR 相关测试命令：`go -C "E:/Jendeubang/WeKnora-main" test ./internal/application/service -run 'TestBuildVLMOCRPrompt|TestValidateOCRText|Test.*OCR' -count=1`。OCR prompt 必须保留 `OCR assistant` 字样，否则多个 fake VLM 测试无法识别 OCR 调用（已踩）。`C:\mingw64\bin`、`GOPROXY`、`CGO_ENABLED=1` 已写入用户环境变量（新终端生效）；`CGO_CFLAGS` 含项目路径，仍按命令设置。
 - Go 服务在 Docker 容器内，无法直接执行主机上的 `wecom-cli` / Python 环境；企微「总结群聊」命令必须通过 `scripts/chat_digest_bridge.py`（主机 127.0.0.1:8765）桥接，容器内用 `host.docker.internal:8765` 访问。桥接服务未启动时命令会返回基础设施错误。企微长连接还需要把 `openws.work.weixin.qq.com`（建议同时 `qyapi.weixin.qq.com`）加入 `SSRF_WHITELIST_EXTRA`，否则代理环境下 DNS 可能解析到 `198.18.0.0/15`，连接被 SSRF 拦截，机器人收不到任何群消息。使用百炼/千问 API 时同样要把 `dashscope.aliyuncs.com` 加入 `SSRF_WHITELIST_EXTRA`，否则模型调用会被拦截或 TLS 握手失败。桥接模式（`--no-send`）必须跳过 `whoami()` 授权人检查，否则 `wecom-cli identity whoami` 的瞬时失败会让整条摘要命令报「执行指令时异常」；发送人部门校验仍保留。群聊摘要命令的时间词必须整体剔除，`最近一周` 不能只删「一周」，否则残留「最近」会污染群名并触发白名单拒绝。多路检索合并多个知识库时，`HybridSearch` 的 guard 必须校验 `params.KnowledgeBaseIDs` 里的每一个 KB，不能只校验 primaryKB，否则有生产部权限的用户会越过总裁办库权限。新建知识库的 `vlm_config.model_id` 可能默认指向本地 `qwen3-vl:2b`；本地 Ollama 停止时图片只会生成图片引用、不会生成 `image_ocr`，必须检查并切到远程 VLM 后重新解析。权限拒绝必须走专门话术「当前问题涉及你没有权限访问的知识库。若需检索，请联系管理员申请相应权限。」；不能降级成普通“知识库没有相关内容”，实现点在 `extension/retrieval/permission_state.go`、`chat_pipeline/references.go` 和 IM 最终答案边界。
 - 浏览器自动翻译会把「运行看板」译成「跑步看板」；可观测菜单已统一改为「系统监控」（zh-TW「系統監控」、en-US「System Monitor」），页面错误提示与源码注释同步改文案，避免用户误解。
+- 本项目 `get()` 返回**整个响应体**，不会自动解包 `{success,data}`。后端扩展若用 gin.H 包了 `success/data`，前端 API 封装必须显式 `return response.data`；否则页面拿到 undefined，表现为四卡全 0、表格全空，但后端日志其实已有 trace（commit `1cbb16f` 修复）。
