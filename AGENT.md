@@ -168,6 +168,10 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
 | `.workbuddy/testdata/项目快照-2026-11-30.md`                  | **当前状态快照**（验收表/命令/限制/待办）             |
 | `.workbuddy/testdata/项目升级优化链路-2026-11-30.md`          | **后续升级流水线**（阶段、门禁、产出、回滚）          |
+| `.workbuddy/testdata/并行任务合并计划-2026-11-30.md`          | 并行 worktree 任务与合并门禁                         |
+| `scripts/permission_matrix.md`                               | 权限回归矩阵说明                                      |
+| `scripts/rag_experiment.py`                                  | RAG 参数实验框架                                      |
+| `internal/extension/batchimport/`                            | ZIP 批量导入任务 API                                  |
 | `.workbuddy/testdata/测试阶段全API模型方案-2026-11-27.md`     | 测试阶段全模型 API 化方案（选型/配置/成本/验收）       |
 | `.workbuddy/testdata/eval-set-full-124.md`                  | **完整评测集**（124 题含 30 反例，124/124）          |
 | `.workbuddy/testdata/generate_eval_full.py`                | 完整评测集题库生成器                              |
