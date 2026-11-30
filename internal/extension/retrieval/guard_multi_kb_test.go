@@ -57,7 +57,7 @@ func TestGuardFiltersEveryKBInMultiKBSearch(t *testing.T) {
 	)
 	guard.SetLifecycleRule(fakeLifecycleRule{})
 
-	ctx := context.WithValue(context.Background(), types.UserIDContextKey, "user-1")
+	ctx := WithPermissionState(context.WithValue(context.Background(), types.UserIDContextKey, "user-1"))
 	params := types.SearchParams{KnowledgeBaseIDs: []string{"kb-prod", "kb-ceo"}}
 
 	if _, err := guard.HybridSearch(ctx, "kb-prod", params); err != nil {
@@ -68,6 +68,9 @@ func TestGuardFiltersEveryKBInMultiKBSearch(t *testing.T) {
 	}
 	if inner.gotPrimary != "kb-prod" {
 		t.Fatalf("primary = %q, want kb-prod", inner.gotPrimary)
+	}
+	if !PermissionDenied(ctx) {
+		t.Fatal("permission denial not recorded in request state")
 	}
 }
 
@@ -83,7 +86,7 @@ func TestGuardMovesPrimaryToAllowedKB(t *testing.T) {
 	)
 	guard.SetLifecycleRule(fakeLifecycleRule{})
 
-	ctx := context.WithValue(context.Background(), types.UserIDContextKey, "user-1")
+	ctx := WithPermissionState(context.WithValue(context.Background(), types.UserIDContextKey, "user-1"))
 	params := types.SearchParams{KnowledgeBaseIDs: []string{"kb-prod", "kb-ceo"}}
 
 	if _, err := guard.HybridSearch(ctx, "kb-prod", params); err != nil {
@@ -94,5 +97,8 @@ func TestGuardMovesPrimaryToAllowedKB(t *testing.T) {
 	}
 	if inner.gotPrimary != "kb-ceo" {
 		t.Fatalf("primary = %q, want kb-ceo", inner.gotPrimary)
+	}
+	if !PermissionDenied(ctx) {
+		t.Fatal("permission denial not recorded in request state")
 	}
 }

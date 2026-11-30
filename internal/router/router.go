@@ -18,6 +18,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
@@ -152,6 +153,10 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 	// 基础中间件（不需要认证）
 	r.Use(middleware.RequestID())
+	r.Use(func(c *gin.Context) {
+		c.Request = c.Request.WithContext(retrieval.WithPermissionState(c.Request.Context()))
+		c.Next()
+	})
 	r.Use(middleware.Language())
 	r.Use(middleware.Logger())
 	r.Use(middleware.Recovery())

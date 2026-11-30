@@ -60,6 +60,7 @@ func (g *GuardService) apply(ctx context.Context, kbID string, params *types.Sea
 		if w, ok := err.(*Warning); ok {
 			g.recordAudit(ctx, kbID, "retrieval.guard_warning", w.Message)
 		} else {
+			MarkPermissionDenied(ctx, kbID)
 			g.recordDenial(ctx, kbID, err)
 			return nil, err
 		}
