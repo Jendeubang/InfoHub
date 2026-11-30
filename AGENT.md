@@ -43,7 +43,7 @@
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | 代码侧 `5409268` 之后新增多知识库权限漏斗修复；文档侧见最近提交；提交数见 `git rev-list --count HEAD`；远端推送受 TLS/代理影响时以 `git status -sb` 为准 |
+| 最新 commit | `e4e1747`（阶段 0/1/4 闭环：权限话术硬兜底、可观测与成本看板）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净，master 已同步远端 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` `chatdigest/` |
