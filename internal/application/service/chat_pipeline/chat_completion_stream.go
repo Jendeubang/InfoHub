@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/extension/observability"
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
@@ -93,6 +95,32 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 	pipelineInfo(ctx, "Stream", "eventbus_ready", map[string]interface{}{
 		"session_id": chatManage.SessionID,
 	})
+
+	// If a KB was denied and no authorized retrieval evidence survived, do not
+	// call the model at all. Otherwise the model may answer from general
+	// knowledge or use the ordinary "no evidence" wording, both of which hide
+	// the real reason: missing permission.
+	if retrieval.PermissionDenied(ctx) && !hasHighConfidenceEvidence(chatManage) {
+		answerID := fmt.Sprintf("%s-answer", uuid.New().String()[:8])
+		_ = eventBus.Emit(ctx, types.Event{
+			ID:        answerID,
+			Type:      types.EventType(event.EventAgentFinalAnswer),
+			SessionID: chatManage.SessionID,
+			Data:      event.AgentFinalAnswerData{Content: retrieval.PermissionDeniedReply},
+		})
+		_ = eventBus.Emit(ctx, types.Event{
+			ID:        answerID,
+			Type:      types.EventType(event.EventAgentFinalAnswer),
+			SessionID: chatManage.SessionID,
+			Data:      event.AgentFinalAnswerData{Done: true},
+		})
+		chatResponse := &types.ChatResponse{Content: retrieval.PermissionDeniedReply}
+		chatManage.ChatResponse = chatResponse
+		pipelineInfo(ctx, "Stream", "permission_denied_reply", map[string]interface{}{
+			"session_id": chatManage.SessionID,
+		})
+		return nil
+	}
 
 	// Initiate streaming chat model call with independent context
 	pipelineInfo(ctx, "Stream", "model_call", map[string]interface{}{
@@ -281,6 +309,7 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 				if response.ResponseType == types.ResponseTypeAnswer {
 					if response.Usage != nil {
 						turnUsage = response.Usage
+						observability.RecordModelUsage(ctx, chatModel.GetModelName(), chatModel.GetModelID(), *response.Usage)
 					}
 					// The finish chunk and the assembler's End emission both
 					// arrive as Done answers; the first is stashed (below) and

@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/config"
-	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/extension/imintent"
+	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -81,6 +81,7 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 		"user_query":     chatManage.Query,
 		"has_images":     hasImages,
 		"enable_rewrite": chatManage.EnableRewrite,
+		"chat_model":     chatManage.ChatModelID,
 	})
 
 	// --- Load and prepare conversation history ---

@@ -19,6 +19,7 @@ import (
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
+	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
 	"github.com/Tencent/WeKnora/internal/handler"
@@ -44,6 +45,7 @@ type RouterParams struct {
 	WecomGrantHandler            *wecomdir.GrantHandler
 	WecomWhitelistHandler        *wecomdir.WhitelistHandler
 	DocReviewHandler             *docreview.Handler
+	ObservabilityHandler         *observability.Handler
 	BatchImportHandler           *batchimport.Handler
 	AdmissionHandler             *uploadadm.Handler
 	FileService                  interfaces.FileService
@@ -156,8 +158,10 @@ func NewRouter(params RouterParams) *gin.Engine {
 	// 基础中间件（不需要认证）
 	r.Use(middleware.RequestID())
 	r.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(retrieval.WithPermissionState(c.Request.Context()))
+		ctx := retrieval.WithPermissionState(c.Request.Context())
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
+		observability.FinishRequest(ctx)
 	})
 	r.Use(middleware.Language())
 	r.Use(middleware.Logger())
@@ -354,6 +358,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
 		docreview.RegisterRoutes(v1, params.DocReviewHandler, rbacGuards)
+		observability.RegisterRoutes(v1, params.ObservabilityHandler, rbacGuards)
 		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
 		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)

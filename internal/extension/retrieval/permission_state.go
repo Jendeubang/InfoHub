@@ -5,6 +5,8 @@ package retrieval
 import (
 	"context"
 	"sync"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 // PermissionDeniedReply 是权限守卫拒绝后对用户的统一话术。
@@ -21,8 +23,6 @@ If no cited source from an authorized knowledge base supports the answer, do not
 Reply with this exact sentence: 当前问题涉及你没有权限访问的知识库。若需检索，请联系管理员申请相应权限。
 `
 
-type permissionStateKey struct{}
-
 // PermissionState 是请求级可变状态；只由当前请求读写，不跨请求共享。
 type PermissionState struct {
 	mu     sync.Mutex
@@ -35,10 +35,10 @@ func WithPermissionState(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if state, ok := ctx.Value(permissionStateKey{}).(*PermissionState); ok && state != nil {
+	if state, ok := ctx.Value(types.PermissionStateContextKey).(*PermissionState); ok && state != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, permissionStateKey{}, &PermissionState{kbIDs: make(map[string]struct{})})
+	return context.WithValue(ctx, types.PermissionStateContextKey, &PermissionState{kbIDs: make(map[string]struct{})})
 }
 
 // MarkPermissionDenied 记录一次可见性拒绝。
@@ -46,7 +46,7 @@ func MarkPermissionDenied(ctx context.Context, kbID string) {
 	if ctx == nil {
 		return
 	}
-	state, ok := ctx.Value(permissionStateKey{}).(*PermissionState)
+	state, ok := ctx.Value(types.PermissionStateContextKey).(*PermissionState)
 	if !ok || state == nil {
 		return
 	}
@@ -66,7 +66,7 @@ func PermissionDenied(ctx context.Context) bool {
 	if ctx == nil {
 		return false
 	}
-	state, ok := ctx.Value(permissionStateKey{}).(*PermissionState)
+	state, ok := ctx.Value(types.PermissionStateContextKey).(*PermissionState)
 	if !ok || state == nil {
 		return false
 	}
