@@ -1,7 +1,7 @@
 # AGENT.md — WeKnora 二次开发协作指引
 
 > 本文件供后续接入本仓库的 AI Agent / 开发者阅读，记录项目身份、文档权威关系、不可协商的硬约束、仓库当前状态与下一步动作。  
-> 最后更新：2026-11-25 15:05。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
+> 最后更新：2026-11-30 16:30。更新本文件时须同步 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ---
 
@@ -38,18 +38,18 @@
 
 ---
 
-## 3. 仓库当前状态（2026-11-27）
+## 3. 仓库当前状态（2026-11-30）
 
 | 项 | 状态 |
 | --- | --- |
 | Git 基线 | `8cac54f` + tag `v0.9.0-base` |
-| 最新 commit | `e4e1747`（阶段 0/1/4 闭环：权限话术硬兜底、可观测与成本看板）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，工作区干净，master 已同步远端 |
+| 最新 commit | `33757be`（fix: 可观测菜单文案改为「系统监控」）；文档侧见最近提交；提交数见 `git rev-list --count HEAD`，master 已同步远端 |
 | Git 远端 | `https://github.com/Jendeubang/InfoHub.git`（Private），master 已推送并跟踪；token 不落 .git/config |
 | 迁移版本 | **147**（000138~147 全部二次开发迁移，up/down 成对）；新增迁移从 **000148** 起 |
 | `internal/extension/` | 已创建：`wecom/` `retrieval/` `imreply/` `docreview/` `admission/` `glossary/` `fallback/` `intentfix/` `imagegov/` `uploadguard/` `chatdigest/` |
 | `frontend/src/extensions/` | 已创建：`DocGovernance.vue`（台账/审核/部门授权三 tab）+ API 封装 |
 | `.workbuddy/` | `.git/info/exclude` 本地排除，不进版本库；含每日日志与 `项目快照-2026-11-26.md` |
-| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线 + 图片表格纯文字检索回归 + 企微群聊摘要命令）；GATE-0 出口 AC-13 待生产环境验证 |
+| 实现阶段 | **代码侧任务全部完成**（MS0~MS2 + 前端 UI + T-13 递归授权 + 鲁棒性评测并发修复 + 前端代理动态 DNS + 图片 OCR 百炼化 + 意图误判校正 + 兜底豁免 + 上传准入/DLQ/生命周期登记接线 + 图片表格纯文字检索回归 + 企微群聊摘要命令、升级链路阶段 0~5、系统监控前端页）；GATE-0 出口 AC-13 待生产环境验证 |
 | 当前环境 | 本地 Windows Docker（测试阶段），5 容器；2026-11-27 起对话主模型切到免费档 `deepseek-v4.1-flash-1017`（1M 免费额度，剩 51 天），`qwen3.8-max-0902` 保留作高保真备用（仅剩 4 天）；Rerank 走百炼 `gte-rerank-v2`，Embedding 切到百炼免费额度 `qwen3.7-text-embedding`（1024 维），入库 OCR/VLM 走百炼 `qwen3-vl-plus`（**CL-02 签字后必须切私有 vLLM**） |
 
 **已实现并实测的能力**（详见 `.workbuddy/testdata/项目快照-2026-11-30.md`）：
@@ -137,6 +137,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 4. ~~T-28 语音提问~~ ✅ 单聊语音已可用（企微自带 STT）；群聊语音受平台限制需会话存档（方案见 `群聊内容进知识库-方案对比.md`）。T-35 共享盘/PDM driver 仍为二期（依赖 CL-04/06）。
 5. ~~T-39 腾讯会议纪要导入~~ 评估已完成（`.workbuddy/testdata/腾讯会议内容进知识库-方案评估.md`）；建议先手动导出 txt/docx，全自动 connector 待 CL-02 签字后启动。
 6. ~~前端 DocGovernance i18n / 菜单图标与激活态~~ ✅ 已完成（6 locale 独立域文件，菜单 file 图标复用知识库图标，激活态按 route name 匹配）。
+7. ~~可观测菜单文案误译~~ ✅ 已完成：中文菜单改为「系统监控」，避免浏览器自动翻译为「跑步看板」；前端已重建并推送（commit `33757be`）。
 
 ```text
 已完成关键路径：T-08 → T-10 → T-12 → T-15 → T-03 → T-04 → T-07 →
@@ -173,8 +174,8 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `scripts/rag_experiment.py`                                  | RAG 参数实验框架                                      |
 | `internal/extension/batchimport/`                            | ZIP 批量导入任务 API                                  |
 | `internal/extension/observability/`                          | trace + token 成本看板后端                            |
-| `frontend/src/extensions/views/ObservabilityDashboard.vue`    | 运行看板前端页面                                      |
-| `frontend/src/extensions/api/observability.ts`                | 运行看板 API 封装                                     |
+| `frontend/src/extensions/views/ObservabilityDashboard.vue`    | 系统监控前端页面                                      |
+| `frontend/src/extensions/api/observability.ts`                | 系统监控 API 封装                                     |
 | `scripts/multiformat_regression.py`                          | 多格式导入自动回归脚本                                |
 | `scripts/rag_stage5_*.json/.md`                              | 阶段 5 RAG 参数实验题集、配置与报告                  |
 | `.workbuddy/testdata/测试阶段全API模型方案-2026-11-27.md`     | 测试阶段全模型 API 化方案（选型/配置/成本/验收）       |
@@ -226,3 +227,4 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 - IM 图片每次下载字节不同（企微重压缩），按 `file_hash` 去重无效；`imagegov` 按解码后像素 SHA-256 去重，并用受控文件名 `IMG-YYYYMMDD-<hash8>_A0_YYYYMMDD.jpg` 让引用显示编号/版本/生效日。历史图片用 `.workbuddy/testdata/backfill_imagegov.py`（ffmpeg raw RGBA + DB 更新）回填。
 - 本机跑 Go 单测必须显式配工具链：Go 1.27.4 在 `C:\Program Files\Go\bin`，MinGW-W64 必须放在**无空格路径** `C:\mingw64\bin`（放 `C:\Program Files\...` 会让 Go 外部链接的 `g++` 因路径空格失败）；`CGO_ENABLED=1`、`CC=gcc`、`GOPROXY=https://goproxy.cn,direct`，并设 `CGO_CFLAGS=-IE:/Jendeubang/WeKnora-main/.workbuddy/testdata/cgo-include`（该目录的 `sqlite3.h` 是 go-sqlite3 的 `sqlite3-binding.h` 副本，供 `sqlite-vec-go-bindings/cgo` 编译）。OCR 相关测试命令：`go -C "E:/Jendeubang/WeKnora-main" test ./internal/application/service -run 'TestBuildVLMOCRPrompt|TestValidateOCRText|Test.*OCR' -count=1`。OCR prompt 必须保留 `OCR assistant` 字样，否则多个 fake VLM 测试无法识别 OCR 调用（已踩）。`C:\mingw64\bin`、`GOPROXY`、`CGO_ENABLED=1` 已写入用户环境变量（新终端生效）；`CGO_CFLAGS` 含项目路径，仍按命令设置。
 - Go 服务在 Docker 容器内，无法直接执行主机上的 `wecom-cli` / Python 环境；企微「总结群聊」命令必须通过 `scripts/chat_digest_bridge.py`（主机 127.0.0.1:8765）桥接，容器内用 `host.docker.internal:8765` 访问。桥接服务未启动时命令会返回基础设施错误。企微长连接还需要把 `openws.work.weixin.qq.com`（建议同时 `qyapi.weixin.qq.com`）加入 `SSRF_WHITELIST_EXTRA`，否则代理环境下 DNS 可能解析到 `198.18.0.0/15`，连接被 SSRF 拦截，机器人收不到任何群消息。使用百炼/千问 API 时同样要把 `dashscope.aliyuncs.com` 加入 `SSRF_WHITELIST_EXTRA`，否则模型调用会被拦截或 TLS 握手失败。桥接模式（`--no-send`）必须跳过 `whoami()` 授权人检查，否则 `wecom-cli identity whoami` 的瞬时失败会让整条摘要命令报「执行指令时异常」；发送人部门校验仍保留。群聊摘要命令的时间词必须整体剔除，`最近一周` 不能只删「一周」，否则残留「最近」会污染群名并触发白名单拒绝。多路检索合并多个知识库时，`HybridSearch` 的 guard 必须校验 `params.KnowledgeBaseIDs` 里的每一个 KB，不能只校验 primaryKB，否则有生产部权限的用户会越过总裁办库权限。新建知识库的 `vlm_config.model_id` 可能默认指向本地 `qwen3-vl:2b`；本地 Ollama 停止时图片只会生成图片引用、不会生成 `image_ocr`，必须检查并切到远程 VLM 后重新解析。权限拒绝必须走专门话术「当前问题涉及你没有权限访问的知识库。若需检索，请联系管理员申请相应权限。」；不能降级成普通“知识库没有相关内容”，实现点在 `extension/retrieval/permission_state.go`、`chat_pipeline/references.go` 和 IM 最终答案边界。
+- 浏览器自动翻译会把「运行看板」译成「跑步看板」；可观测菜单已统一改为「系统监控」（zh-TW「系統監控」、en-US「System Monitor」），页面错误提示与源码注释同步改文案，避免用户误解。
