@@ -187,7 +187,7 @@ const load = async () => {
     summary.value = s
     traces.value = list || []
   } catch (error: any) {
-    MessagePlugin.error(error?.message || '加载运行看板失败')
+    MessagePlugin.error(error?.message || '加载系统监控失败')
   } finally {
     loading.value = false
   }

@@ -639,7 +639,7 @@ export default {
     sessionUnread: '有新回覆',
     knowledgeBase: '知識庫',
     docGovernance: '文件治理',
-    observability: '運行看板',
+    observability: '系統監控',
     agents: '智慧代理',
     automations: '自動化',
     artifacts: '產物',
