@@ -1,0 +1,8 @@
+{
+  "name": "balanced",
+  "embedding_top_k": 30,
+  "rerank_top_k": 20,
+  "vector_threshold": 0.2,
+  "keyword_threshold": 0.25,
+  "rerank_threshold": 0.25
+}

@@ -174,6 +174,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `internal/extension/batchimport/`                            | ZIP 批量导入任务 API                                  |
 | `internal/extension/observability/`                          | trace + token 成本看板                                |
 | `scripts/multiformat_regression.py`                          | 多格式导入自动回归脚本                                |
+| `scripts/rag_stage5_*.json/.md`                              | 阶段 5 RAG 参数实验题集、配置与报告                  |
 | `.workbuddy/testdata/测试阶段全API模型方案-2026-11-27.md`     | 测试阶段全模型 API 化方案（选型/配置/成本/验收）       |
 | `.workbuddy/testdata/eval-set-full-124.md`                  | **完整评测集**（124 题含 30 反例，124/124）          |
 | `.workbuddy/testdata/generate_eval_full.py`                | 完整评测集题库生成器                              |
