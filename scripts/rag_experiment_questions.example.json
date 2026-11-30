@@ -1,0 +1,32 @@
+[
+  {
+    "id": "q001",
+    "question": "WeKnora 支持哪些检索方式？",
+    "keywords": ["向量", "关键词", "混合检索"]
+  },
+  {
+    "id": "q002",
+    "question": "rerank_threshold 的默认值和取值范围是什么？",
+    "keywords": ["0.3", "rerank"]
+  },
+  {
+    "id": "q003",
+    "question": "如何创建一个知识库问答会话？",
+    "keywords": ["POST", "sessions", "knowledge-chat"]
+  },
+  {
+    "id": "q004",
+    "question": "知识库检索的 match_count 上限是多少？",
+    "keywords": ["200"]
+  },
+  {
+    "id": "q005",
+    "question": "SSE 回答流以哪个事件结束？",
+    "keywords": ["complete"]
+  },
+  {
+    "id": "q006",
+    "question": "引用数量是怎么统计的？",
+    "keywords": ["去重", "chunk"]
+  }
+]
