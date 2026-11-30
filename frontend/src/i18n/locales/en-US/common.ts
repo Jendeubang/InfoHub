@@ -49,6 +49,7 @@ export default {
     sessionUnread: 'New reply',
     knowledgeBase: 'Knowledge Base',
     docGovernance: 'Document Governance',
+    observability: 'Observability',
     agents: 'Agents',
     automations: 'Automations',
     artifacts: 'Artifacts',

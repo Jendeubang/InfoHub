@@ -49,6 +49,7 @@ export default {
     sessionUnread: '新しい回答',
     knowledgeBase: 'ナレッジベース',
     docGovernance: 'ドキュメント管理',
+    observability: '運用ダッシュボード',
     agents: 'エージェント',
     automations: 'オートメーション',
     artifacts: '成果物',

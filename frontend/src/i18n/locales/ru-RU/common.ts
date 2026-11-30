@@ -639,6 +639,7 @@ export default {
     sessionUnread: 'Новый ответ',
     knowledgeBase: 'База знаний',
     docGovernance: 'Управление документами',
+    observability: 'Панель мониторинга',
     agents: 'Агенты',
     automations: 'Автоматизации',
     artifacts: 'Артефакты',
