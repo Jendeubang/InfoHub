@@ -170,6 +170,7 @@ Windows 路径注意：CMD 用 `cd /d E:\Jendeubang\WeKnora-main`；PowerShell �
 | `migrations/versioned/`                                     | 版本化迁移，当前最高 **000147**；新增从 000148 起     |
 | `.env.example`                                              | LLM / Embedding / 企微 OAuth / 前端地址配置      |
 | `.workbuddy/testdata/项目快照-2026-11-30.md`                  | **当前状态快照**（验收表/命令/限制/待办）             |
+| `.workbuddy/testdata/项目功能全景介绍-2026-12-01.md`          | **功能全景介绍**（原版 v0.9.0 能力 + 二开优化 + 逐项对照） |
 | `.workbuddy/testdata/项目升级优化链路-2026-11-30.md`          | **后续升级流水线**（阶段、门禁、产出、回滚）          |
 | `.workbuddy/testdata/并行任务合并计划-2026-11-30.md`          | 并行 worktree 任务与合并门禁                         |
 | `scripts/permission_matrix.md`                               | 权限回归矩阵说明                                      |
