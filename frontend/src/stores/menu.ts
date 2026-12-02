@@ -39,6 +39,7 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'menu.organizations', icon: 'organization', path: 'organizations', requiredCapability: 'organizations' },
     { title: '', titleKey: 'menu.docGovernance', icon: 'file', path: 'doc-governance' },
     { title: '', titleKey: 'menu.observability', icon: 'file', path: 'observability' },
+    { title: '', titleKey: 'menu.imageSearch', icon: 'file', path: 'image-search' },
     { title: '', titleKey: 'menu.settings', icon: 'setting', path: 'settings' },
     { title: '', titleKey: 'menu.logout', icon: 'logout', path: 'logout' }
   ])

@@ -14,4 +14,10 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/ObservabilityDashboard.vue'),
     meta: { requiresInit: true, requiresAuth: true },
   },
+  {
+    path: 'image-search',
+    name: 'imageSearch',
+    component: () => import('./views/ImageSearch.vue'),
+    meta: { requiresInit: true, requiresAuth: true },
+  },
 ]

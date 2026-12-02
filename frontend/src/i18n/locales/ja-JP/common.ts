@@ -50,6 +50,7 @@ export default {
     knowledgeBase: 'ナレッジベース',
     docGovernance: 'ドキュメント管理',
     observability: '運用ダッシュボード',
+    imageSearch: '画像検索',
     agents: 'エージェント',
     automations: 'オートメーション',
     artifacts: '成果物',

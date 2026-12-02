@@ -640,6 +640,7 @@ export default {
     knowledgeBase: 'База знаний',
     docGovernance: 'Управление документами',
     observability: 'Панель мониторинга',
+    imageSearch: 'Поиск по изображению',
     agents: 'Агенты',
     automations: 'Автоматизации',
     artifacts: 'Артефакты',
