@@ -5,10 +5,12 @@
 package batchimport
 
 import (
+	"context"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // TaskStatus 是批量导入任务的生命周期状态。
@@ -61,15 +63,35 @@ type WorkItem struct {
 	Data  []byte
 }
 
-// Store 是并发安全的进程内任务存储。
+// Store 是并发安全的任务存储。
+// 内存 map 作为热缓存；db 非空时同时持久化，支持重启恢复与跨副本查询。
 type Store struct {
 	mu    sync.RWMutex
 	tasks map[string]*Task
+	db    *gorm.DB
 }
 
-// NewStore 创建空的任务存储。
+// NewStore 创建纯内存任务存储（兼容原有调用与单测）。
 func NewStore() *Store {
-	return &Store{tasks: make(map[string]*Task)}
+	return NewStoreWithDB(nil)
+}
+
+// NewStoreWithDB 创建带持久化的任务存储。db 为 nil 时退化为纯内存实现。
+func NewStoreWithDB(db *gorm.DB) *Store {
+	return &Store{tasks: make(map[string]*Task), db: db}
+}
+
+// ensureLoaded 在内存未命中时从 DB 懒加载到热缓存。调用方必须已持有锁。
+func (s *Store) ensureLoaded(id string) {
+	if s.db == nil {
+		return
+	}
+	if _, ok := s.tasks[id]; ok {
+		return
+	}
+	if t, ok := s.dbLoadTask(context.Background(), id); ok {
+		s.tasks[id] = t
+	}
 }
 
 // Create 新建任务并返回 task_id。传入的 Entry 会被复制，Status/Error 被重置。
@@ -94,13 +116,17 @@ func (s *Store) Create(tenantID uint64, kbID string, files []Entry) string {
 	s.mu.Lock()
 	s.tasks[t.ID] = t
 	s.mu.Unlock()
+	if s.db != nil {
+		s.dbPersistTask(context.Background(), t, true)
+	}
 	return t.ID
 }
 
 // Snapshot 返回任务的深拷贝；Data 不随快照返回。tenantID 用于隔离租户。
 func (s *Store) Snapshot(id string, tenantID uint64) (*Task, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	s.ensureLoaded(id)
+	defer s.mu.Unlock()
 	t, ok := s.tasks[id]
 	if !ok || t.TenantID != tenantID {
 		return nil, false
@@ -111,35 +137,48 @@ func (s *Store) Snapshot(id string, tenantID uint64) (*Task, bool) {
 // Start 把任务标记为 running。任务已在运行或不存在时返回 false。
 func (s *Store) Start(id string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.ensureLoaded(id)
 	t, ok := s.tasks[id]
 	if !ok || t.Status == TaskRunning || t.Status == TaskCompleted {
+		s.mu.Unlock()
 		return false
 	}
 	t.Status = TaskRunning
 	t.UpdatedAt = time.Now()
+	snapshot := *t
+	s.mu.Unlock()
+	if s.db != nil {
+		s.dbPersistTask(context.Background(), &snapshot, false)
+	}
 	return true
 }
 
 // Finish 把任务标记为 completed。仅 running 状态可以结束。
 func (s *Store) Finish(id string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.ensureLoaded(id)
 	t, ok := s.tasks[id]
 	if !ok || t.Status != TaskRunning {
+		s.mu.Unlock()
 		return false
 	}
 	t.Status = TaskCompleted
 	t.UpdatedAt = time.Now()
+	snapshot := *t
+	s.mu.Unlock()
+	if s.db != nil {
+		s.dbPersistTask(context.Background(), &snapshot, false)
+	}
 	return true
 }
 
 // SetResult 记录单个条目的结果并刷新成功/失败计数。
 func (s *Store) SetResult(id string, index int, err error) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.ensureLoaded(id)
 	t, ok := s.tasks[id]
 	if !ok || index < 0 || index >= len(t.Entries) {
+		s.mu.Unlock()
 		return false
 	}
 	if err != nil {
@@ -151,6 +190,11 @@ func (s *Store) SetResult(id string, index int, err error) bool {
 	}
 	recompute(t)
 	t.UpdatedAt = time.Now()
+	snapshot := *t
+	s.mu.Unlock()
+	if s.db != nil {
+		s.dbPersistTask(context.Background(), &snapshot, false)
+	}
 	return true
 }
 
@@ -159,12 +203,14 @@ func (s *Store) SetResult(id string, index int, err error) bool {
 // ErrTaskRunning 或 ErrNoFailed，便于 handler 映射正确的 HTTP 状态码。
 func (s *Store) PrepareRetry(id string) ([]WorkItem, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.ensureLoaded(id)
 	t, exists := s.tasks[id]
 	if !exists {
+		s.mu.Unlock()
 		return nil, ErrTaskNotFound
 	}
 	if t.Status == TaskRunning {
+		s.mu.Unlock()
 		return nil, ErrTaskRunning
 	}
 	items := make([]WorkItem, 0)
@@ -181,18 +227,25 @@ func (s *Store) PrepareRetry(id string) ([]WorkItem, error) {
 		})
 	}
 	if len(items) == 0 {
+		s.mu.Unlock()
 		return nil, ErrNoFailed
 	}
 	recompute(t)
 	t.Status = TaskPending
 	t.UpdatedAt = time.Now()
+	snapshot := *t
+	s.mu.Unlock()
+	if s.db != nil {
+		s.dbPersistTask(context.Background(), &snapshot, false)
+	}
 	return items, nil
 }
 
 // KBID 返回任务所属的知识库 ID。
 func (s *Store) KBID(id string) (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	s.ensureLoaded(id)
+	defer s.mu.Unlock()
 	t, ok := s.tasks[id]
 	if !ok {
 		return "", false

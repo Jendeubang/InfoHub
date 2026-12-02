@@ -285,8 +285,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// T-27 (SPEC-DG-05): upload admission + dead-letter queue.
 	must(container.Provide(uploadadm.NewDLQRepository))
 	must(container.Provide(uploadadm.NewHandler))
-	// 阶段 4：请求链路与 token 成本统计。
-	must(container.Provide(observability.NewStore))
+	// 阶段 4：请求链路与 token 成本统计（DB 持久化，支持多副本与重启恢复）。
+	must(container.Provide(func(db *gorm.DB) *observability.Store {
+		return observability.NewStoreWithDB(db)
+	}))
 	must(container.Provide(observability.NewHandler))
 	must(container.Invoke(func(store *observability.Store) {
 		for model, price := range observability.ParsePrices(os.Getenv("OBS_MODEL_PRICES")) {
@@ -317,7 +319,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Decorate(uploadguard.DecorateKnowledgeService))
 	// ZIP 批量导入（ADR-006）：扩展包内自带 in-memory 任务表，
 	// 直接复用被 uploadguard 装饰后的 KnowledgeService，单文件行为不变。
-	must(container.Provide(batchimport.NewStore))
+	// 批量导入任务持久化，支持重启恢复与跨副本查询。
+	must(container.Provide(func(db *gorm.DB) *batchimport.Store {
+		return batchimport.NewStoreWithDB(db)
+	}))
 	must(container.Provide(batchimport.NewService))
 	must(container.Provide(batchimport.NewHandler))
 	must(container.Provide(service.NewSpanTracker))

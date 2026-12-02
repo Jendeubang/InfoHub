@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -70,6 +72,9 @@ type ModelStat struct {
 }
 
 // Store 保存最近的 traces。
+//
+// 内存 map 作为热缓存（保持原有 API 行为与单测），db 非空时同时持久化到
+// observability_traces 表，支持多副本查询与重启恢复。
 type Store struct {
 	mu        sync.Mutex
 	traces    map[string]*Trace
@@ -77,14 +82,24 @@ type Store struct {
 	maxTraces int
 	maxEvents int
 	prices    map[string]Price
+	db        *gorm.DB
+	byRequest map[string]string // request_id → trace_id，供 Finish 兜底查找
 }
 
+// NewStore 创建内存 Store（兼容原有调用与单测）。
 func NewStore() *Store {
+	return NewStoreWithDB(nil)
+}
+
+// NewStoreWithDB 创建带持久化的 Store。db 为 nil 时退化为纯内存实现。
+func NewStoreWithDB(db *gorm.DB) *Store {
 	return &Store{
 		traces:    make(map[string]*Trace),
 		maxTraces: defaultMaxTraces,
 		maxEvents: defaultMaxEvents,
 		prices:    defaultPrices(),
+		db:        db,
+		byRequest: make(map[string]string),
 	}
 }
 
@@ -135,6 +150,9 @@ func (s *Store) getOrCreate(ctx context.Context, fields map[string]interface{}) 
 		trace.SessionID = sessionID
 	}
 	s.traces[id] = trace
+	if rid, ok := types.RequestIDFromContext(ctx); ok && rid != "" {
+		s.byRequest[rid] = id
+	}
 	s.order = append(s.order, id)
 	if len(s.order) > s.maxTraces {
 		oldest := s.order[0]
@@ -174,9 +192,9 @@ func filterFields(fields map[string]interface{}) map[string]interface{} {
 // Record 追加一条事件。
 func (s *Store) Record(ctx context.Context, stage, action string, fields map[string]interface{}) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	trace := s.getOrCreate(ctx, fields)
 	if trace == nil {
+		s.mu.Unlock()
 		return
 	}
 	trace.Events = append(trace.Events, Event{
@@ -186,6 +204,9 @@ func (s *Store) Record(ctx context.Context, stage, action string, fields map[str
 		trace.Events = trace.Events[len(trace.Events)-s.maxEvents:]
 	}
 	s.applyFields(trace, fields)
+	snapshot := *trace
+	s.mu.Unlock()
+	s.dbUpsert(ctx, &snapshot)
 }
 
 func (s *Store) applyFields(trace *Trace, fields map[string]interface{}) {
@@ -218,9 +239,9 @@ func (s *Store) applyFields(trace *Trace, fields map[string]interface{}) {
 // RecordUsage 记录一次模型调用的 token 用量并重算成本。
 func (s *Store) RecordUsage(ctx context.Context, model, modelID string, usage types.TokenUsage) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	trace := s.getOrCreate(ctx, nil)
 	if trace == nil {
+		s.mu.Unlock()
 		return
 	}
 	trace.PromptTok += usage.PromptTokens
@@ -238,18 +259,27 @@ func (s *Store) RecordUsage(ctx context.Context, model, modelID string, usage ty
 	}
 	trace.CostCNY = float64(trace.PromptTok)/1000*price.InputCNY +
 		float64(trace.CompleteTok)/1000*price.OutputCNY
+	snapshot := *trace
+	s.mu.Unlock()
+	s.dbUpsert(ctx, &snapshot)
 }
 
 // Finish 标记已有 trace 结束；没有事件时不要凭空造一条 trace。
 func (s *Store) Finish(ctx context.Context) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	id := traceID(ctx, nil)
+	if rid, ok := types.RequestIDFromContext(ctx); ok && rid != "" {
+		if mapped := s.byRequest[rid]; mapped != "" {
+			id = mapped
+		}
+	}
 	if id == "" {
+		s.mu.Unlock()
 		return
 	}
 	trace, ok := s.traces[id]
 	if !ok || trace == nil || !trace.EndedAt.IsZero() {
+		s.mu.Unlock()
 		return
 	}
 	trace.EndedAt = time.Now()
@@ -257,10 +287,18 @@ func (s *Store) Finish(ctx context.Context) {
 	if trace.Status == "running" {
 		trace.Status = "completed"
 	}
+	snapshot := *trace
+	s.mu.Unlock()
+	s.dbUpsert(ctx, &snapshot)
 }
 
 // Snapshots 返回最近的 traces（时间倒序）。
 func (s *Store) Snapshots(limit int) []Trace {
+	if s.db != nil {
+		if out := s.dbSnapshots(limit); out != nil {
+			return out
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if limit <= 0 || limit > len(s.order) {
@@ -278,6 +316,9 @@ func (s *Store) Snapshots(limit int) []Trace {
 
 // Summary 返回汇总统计。
 func (s *Store) Summary() Summary {
+	if s.db != nil {
+		return s.dbSummary()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	summary := Summary{ByModel: map[string]ModelStat{}, ByKB: map[string]ModelStat{}}
