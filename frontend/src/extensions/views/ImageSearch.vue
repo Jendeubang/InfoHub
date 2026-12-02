@@ -8,14 +8,18 @@
     <div class="search-layout">
       <section class="panel upload-panel">
         <h3>选择图片</h3>
-        <t-upload
-          v-model="fileList"
-          :auto-upload="false"
-          :max="1"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          theme="dragger"
-          tips="支持 PNG / JPG / WEBP / GIF，单张不超过 8MB"
-        />
+        <label class="file-drop" for="image-file-input">
+          <input
+            id="image-file-input"
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            @change="onFileChange"
+          />
+          <span class="drop-icon">＋</span>
+          <span class="drop-title">点击选择图片</span>
+          <span class="drop-tip">支持 PNG / JPG / WEBP / GIF，单张不超过 8MB</span>
+          <span v-if="selectedFileName" class="selected-name">已选择：{{ selectedFileName }}</span>
+        </label>
         <div class="field">
           <label>检索范围（知识库）</label>
           <t-select
@@ -30,7 +34,7 @@
           theme="primary"
           block
           :loading="loading"
-          :disabled="!fileList.length"
+          :disabled="!selectedFile"
           @click="runSearch"
         >
           开始搜索
@@ -69,7 +73,8 @@ import { listKnowledgeBases } from '@/api/knowledge-base'
 const { t } = useI18n()
 const loading = ref(false)
 const error = ref('')
-const fileList = ref<any[]>([])
+const selectedFile = ref<File | null>(null)
+const selectedFileName = ref('')
 const selectedKbs = ref<string[]>([])
 const kbOptions = ref<Array<{ label: string; value: string }>>([])
 const results = ref<ImageSearchResult[]>([])
@@ -87,6 +92,14 @@ onMounted(async () => {
   }
 })
 
+function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  selectedFile.value = input.files?.[0] || null
+  selectedFileName.value = selectedFile.value?.name || ''
+  results.value = []
+  error.value = ''
+}
+
 function fileToDataUri(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -99,8 +112,7 @@ function fileToDataUri(file: File): Promise<string> {
 async function runSearch() {
   error.value = ''
   results.value = []
-  const raw = fileList.value[0]
-  const file: File | undefined = raw?.raw || (raw instanceof File ? raw : undefined)
+  const file = selectedFile.value
   if (!file) {
     MessagePlugin.warning('请先选择一张图片')
     return
@@ -152,6 +164,26 @@ function chunkTypeLabel(type: string) {
 .panel h3 { margin: 0 0 16px; font-size: 16px; }
 .upload-panel { width: 380px; flex-shrink: 0; }
 .result-panel { flex: 1; min-width: 0; }
+.file-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 150px;
+  border: 1px dashed var(--td-component-stroke);
+  border-radius: 8px;
+  background: var(--td-bg-color-container-hover);
+  cursor: pointer;
+  text-align: center;
+  padding: 16px;
+  transition: border-color .2s;
+}
+.file-drop:hover { border-color: var(--td-brand-color); }
+.file-drop input { display: none; }
+.drop-icon { font-size: 28px; color: var(--td-brand-color); line-height: 1; }
+.drop-title { font-size: 14px; margin-top: 10px; }
+.drop-tip { font-size: 12px; color: var(--td-text-color-secondary); margin-top: 6px; }
+.selected-name { font-size: 12px; color: var(--td-brand-color); margin-top: 10px; word-break: break-all; }
 .field { margin: 20px 0; }
 .field label { display: block; font-size: 13px; margin-bottom: 8px; color: var(--td-text-color-secondary); }
 .count { color: var(--td-text-color-secondary); font-size: 13px; font-weight: normal; }
