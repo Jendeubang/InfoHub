@@ -212,6 +212,14 @@
                   autocomplete="current-password" size="large" :disabled="loading" @enter="handleLogin" />
               </t-form-item>
 
+              <div v-if="showQuickAccounts" class="quick-accounts">
+                <span class="quick-accounts__label">测试账号一键填入：</span>
+                <t-button v-for="account in quickAccounts" :key="account.email" theme="default" variant="outline"
+                  size="small" :disabled="loading" @click="fillQuickAccount(account)">
+                  {{ account.label }}
+                </t-button>
+              </div>
+
               <t-button type="submit" theme="primary" size="large" block :loading="loading" class="submit-button">
                 {{ loading ? $t('auth.loggingIn') : $t('auth.login') }}
               </t-button>
@@ -456,6 +464,21 @@ const formData = reactive<{ [key: string]: any }>({
   email: '',
   password: '',
 })
+
+// Local verification helpers: only rendered when the page is served from
+// localhost / 127.0.0.1, so production logins never expose these accounts.
+const showQuickAccounts = computed(() => {
+  if (typeof window === 'undefined') return false
+  return ['localhost', '127.0.0.1'].includes(window.location.hostname)
+})
+const quickAccounts = [
+  { label: '审计员', email: 'qa_auditor@example.local', password: 'Test@123456' },
+  { label: '普通用户', email: 'qa_normal@example.local', password: 'Test@123456' },
+]
+function fillQuickAccount(account: { email: string; password: string }) {
+  formData.email = account.email
+  formData.password = account.password
+}
 
 // Register form data
 const registerData = reactive<{ [key: string]: any }>({
@@ -1550,6 +1573,19 @@ onMounted(async () => {
   font-weight: 500;
   font-family: var(--app-font-family);
   margin: 20px 0 16px 0;
+}
+
+.quick-accounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: -6px;
+}
+
+.quick-accounts__label {
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
 }
 
 .oidc-divider {
