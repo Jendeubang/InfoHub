@@ -46,6 +46,37 @@ func TestRegistryProtocolOwnsResourceHandleRules(t *testing.T) {
 	require.Contains(t, prompt, "res://NNNN")
 }
 
+// The `sandbox:<file name>` download convention is only meaningful where a
+// session workspace exists (Agent mode). RAG / quick-answer calls use
+// ChatProtocolPrompt, which must not teach the model to cite a deliverable it
+// has no tool to create — that is what produced a bare `sandbox:*.docx` line
+// with an empty artifact library.
+func TestChatProtocolPromptOmitsSandboxArtifactConvention(t *testing.T) {
+	for _, citations := range []bool{true, false} {
+		r := NewRegistry(citations)
+
+		// Agent-mode protocol keeps the convention unchanged.
+		full := r.ProtocolPrompt()
+		require.Contains(t, full, "sandbox:<file name>")
+		require.Contains(t, full, "generated in the session workspace")
+
+		// Chat / RAG protocol drops it but keeps every other rule.
+		chat := r.ChatProtocolPrompt()
+		require.NotContains(t, chat, "sandbox:<file name>")
+		require.NotContains(t, chat, "generated in the session workspace")
+		require.Contains(t, chat, "Resource handle protocol")
+		require.Contains(t, chat, "res://NNNN")
+		require.Contains(t, chat, "MCP routing uses request-local msN server IDs")
+		require.Contains(t, chat, "Copy supplied handles exactly")
+	}
+}
+
+func TestNilRegistryProtocolPromptsAreEmpty(t *testing.T) {
+	var r *Registry
+	require.Empty(t, r.ProtocolPrompt())
+	require.Empty(t, r.ChatProtocolPrompt())
+}
+
 func TestOutputFilesAreRenderedOnlyForLiveModelResults(t *testing.T) {
 	result := &types.ToolResult{Success: true, Output: "generated", OutputFiles: []string{"sandbox:比赛信息.pptx"}}
 	registry := NewRegistry(true)

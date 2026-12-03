@@ -171,6 +171,30 @@ func TestPrepareMessagesWithModelContextReportsTruncatedRetrieval(t *testing.T) 
 	require.NotContains(t, messages[1].Content, "<subset")
 }
 
+// A RAG / quick-answer turn has no session workspace, shell or file tools and
+// no artifact collector. Its system prompt must not teach the
+// `sandbox:<file name>` download convention, otherwise the model emits a bare
+// sandbox reference for a document it never created and the artifact library
+// stays empty. Regression test for the "generate a Word doc" empty-library bug.
+func TestPrepareMessagesWithModelContextOmitsSandboxArtifactConvention(t *testing.T) {
+	manage := &types.ChatManage{
+		PipelineRequest: types.PipelineRequest{
+			Query:         "帮我生成一份 Word 文档",
+			SummaryConfig: types.SummaryConfig{Prompt: "system"},
+		},
+		PipelineState: types.PipelineState{
+			UserContent: "帮我生成一份 Word 文档",
+		},
+	}
+	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
+	require.NotEmpty(t, messages)
+	require.Equal(t, "system", messages[0].Role)
+	require.Contains(t, messages[0].Content, "Resource handle protocol")
+	require.Contains(t, messages[0].Content, "res://NNNN")
+	require.NotContains(t, messages[0].Content, "sandbox:<file name>")
+	require.NotContains(t, messages[0].Content, "generated in the session workspace")
+}
+
 // End to end: FILTER_TOP_K drops candidates, INTO_CHAT_MESSAGE renders the
 // passages, and the caveat must land in the messages the model reads — not in
 // RenderedContexts, which this stage replaces wholesale.

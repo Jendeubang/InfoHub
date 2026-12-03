@@ -1110,10 +1110,15 @@ func prepareFallbackMessages(
 	messages := buildFallbackMessages(chatManage, promptContent)
 	citationsEnabled := chatManage == nil || chatManage.CitationsEnabled()
 	registry := modelcontext.NewRegistry(citationsEnabled)
+	// KnowledgeQA (quick-answer / fallback) has no session workspace, no
+	// shell/file tools and no artifact collector. Use ChatProtocolPrompt so the
+	// model is not told to cite `sandbox:<file name>` deliverables it cannot
+	// create — that instruction is what makes a plain RAG answer hallucinate a
+	// downloadable file that never reaches the artifact library.
 	if len(messages) > 0 && messages[0].Role == "system" {
-		messages[0].Content = strings.TrimRight(messages[0].Content, " \t\r\n") + registry.ProtocolPrompt()
+		messages[0].Content = strings.TrimRight(messages[0].Content, " \t\r\n") + registry.ChatProtocolPrompt()
 	} else {
-		messages = append([]chat.Message{{Role: "system", Content: strings.TrimSpace(registry.ProtocolPrompt())}}, messages...)
+		messages = append([]chat.Message{{Role: "system", Content: strings.TrimSpace(registry.ChatProtocolPrompt())}}, messages...)
 	}
 	return registry.EncodeMessages(messages), registry
 }

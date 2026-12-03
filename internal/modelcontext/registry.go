@@ -32,7 +32,19 @@ const resourceHandleProtocolPrompt = `
 
 ## Resource handle protocol (system-owned)
 Some durable resources and high-entropy Wiki slugs are represented by request-local res://NNNN handles. Wiki issues may use iN handles.
-- Copy supplied handles exactly in links, images, and tool arguments; they refer only to the supplied resource versions.
+- Copy supplied handles exactly in links, images, and tool arguments; they refer only to the supplied resource versions.`
+
+// sandboxArtifactProtocolPrompt teaches the `sandbox:<file name>` download
+// convention. It only makes sense where the model has a session workspace and
+// can actually write into it (Agent mode with a sandbox and file tools). The
+// Agent engine teaches the same convention, capability-gated, through
+// formatToolGuidance, so keeping it here preserves Agent behaviour exactly.
+//
+// It must NOT be injected into RAG / quick-answer prompts: those paths have no
+// tools and no workspace, so telling the model to cite a "generated" file
+// makes it hallucinate an unfulfillable sandbox reference (a plain-text
+// `sandbox:<name>` with no artifact behind it) for a document it never created.
+const sandboxArtifactProtocolPrompt = `
 - For downloadable deliverables generated in the session workspace, use sandbox:<file name>; ` +
 	`never reuse or invent a resource handle. This download convention does not apply to ` +
 	`editing installed skill files.`
@@ -63,13 +75,32 @@ func NewRegistry(citationsEnabled bool) *Registry {
 	}
 }
 
-// ProtocolPrompt returns the system-owned model handle and citation protocol.
+// ProtocolPrompt returns the full system-owned model handle and citation
+// protocol, including the sandbox artifact download convention. Use it only on
+// execution paths that have a session workspace and artifact collector (Agent
+// mode). RAG / quick-answer paths must use ChatProtocolPrompt instead so the
+// model is never invited to cite a file it has no way to create.
 func (r *Registry) ProtocolPrompt() string {
+	return r.protocolPrompt(true)
+}
+
+// ChatProtocolPrompt returns the system-owned protocol for model calls that
+// have no session workspace (KnowledgeQA / RAG quick answers and their
+// fallback). It keeps every resource-handle and citation rule but omits the
+// `sandbox:<file name>` download convention, which those paths cannot fulfill.
+func (r *Registry) ChatProtocolPrompt() string {
+	return r.protocolPrompt(false)
+}
+
+func (r *Registry) protocolPrompt(includeSandboxArtifacts bool) string {
 	if r == nil || r.sources == nil {
 		return ""
 	}
-	return r.sources.ProtocolPrompt() + resourceHandleProtocolPrompt +
-		"\nMCP routing uses request-local msN server IDs and mtN tool references. " +
+	prompt := r.sources.ProtocolPrompt() + resourceHandleProtocolPrompt
+	if includeSandboxArtifacts {
+		prompt += sandboxArtifactProtocolPrompt
+	}
+	return prompt + "\nMCP routing uses request-local msN server IDs and mtN tool references. " +
 		"Copy them exactly from the directory or describe result; never invent them.\n"
 }
 

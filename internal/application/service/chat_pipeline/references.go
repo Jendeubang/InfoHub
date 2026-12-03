@@ -29,7 +29,7 @@ func prepareMessagesWithModelContext(
 		if retrieval.PermissionDenied(ctx) {
 			permissionNote = retrieval.PermissionDeniedPromptNote
 		}
-		messages[0].Content = strings.TrimRight(messages[0].Content, " \t\r\n") + registry.ProtocolPrompt() + permissionNote
+		messages[0].Content = strings.TrimRight(messages[0].Content, " \t\r\n") + registry.ChatProtocolPrompt() + permissionNote
 	}
 	if len(messages) == 0 {
 		return messages, registry
