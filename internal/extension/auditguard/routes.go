@@ -2,6 +2,8 @@ package auditguard
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 
@@ -82,13 +84,15 @@ func RegisterRoutes(v1 *gin.RouterGroup, guard gin.HandlerFunc, users userInfoPr
 			"expires_at": expires.Format(http.TimeFormat),
 		})
 		tenantID, _ := types.TenantIDFromContext(ctx)
+		digest := sha256.Sum256([]byte(token))
+		approvalRef := "approval-" + hex.EncodeToString(digest[:])[:32]
 		if auditSvc != nil {
 			_ = auditSvc.Log(ctx, &types.AuditLog{
 				TenantID:    tenantID,
 				ActorUserID: initiator,
 				Action:      types.AuditActionApprovalGranted,
 				TargetType:  "approval",
-				TargetID:    token,
+				TargetID:    approvalRef,
 				Outcome:     types.AuditOutcomeSuccess,
 				Details:     types.JSON(approvalDetails),
 			})
