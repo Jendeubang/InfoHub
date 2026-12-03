@@ -10,6 +10,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/browserskill"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -243,6 +244,14 @@ func (h *Handler) CreateSession(c *gin.Context) {
 		c.Error(errors.NewInternalServerError(err.Error()))
 		return
 	}
+
+	// ADR-012 / T-38: audit session creation so the console can show
+	// 「新增 AI 会话 / 会话ID」rows alongside chat turns.
+	chataudit.EmitEvent(ctx, types.AuditActionChatSessionCreated, "session", createdSession.ID, map[string]any{
+		"session_id": createdSession.ID,
+		"title":      createdSession.Title,
+		"kind":       string(createdSession.Kind),
+	})
 
 	// Return created session
 	logger.Infof(ctx, "Session created successfully, ID: %s", createdSession.ID)

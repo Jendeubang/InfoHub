@@ -83,7 +83,6 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listAllUsers } from '@/api/system'
-import { listKnowledgeBases } from '@/api/knowledge-base'
 import {
   exportAuditConsole,
   issueApproval,
@@ -108,9 +107,10 @@ const error = ref('')
 const detailVisible = ref(false)
 const detail = ref<AuditRow | null>(null)
 const userMap = ref<Record<string, { username: string; email: string }>>({})
-const kbMap = ref<Record<string, string>>({})
 
 const actionLabels: Record<string, string> = {
+  'chat.session_created': 'AI 会话',
+  'session.created': 'AI 会话',
   'chat.asked': 'AI 问答',
   'user.login': '登录',
   'user.logout': '登出',
@@ -212,8 +212,19 @@ function operationLines(row: AuditRow): OperationLine[] {
   const details = rowDetails(row)
   const label = actionLabel(row.action)
 
+  // 截图中的「新增 AI 会话」只有一行会话ID。
+  if (row.action === 'chat.session_created' || row.action === 'session.created') {
+    const sessionID = row.session_id || pickDetailText(details, ['session_id']) || row.target_id || '—'
+    return [
+      { label: '', value: '新增 AI 会话' },
+      { label: '会话ID：', value: sessionID },
+    ]
+  }
+
+  // 截图中的「新增 AI 问答」：问题ID / 用户提问内容 / 所属知识库ID。
   if (row.action === 'chat.asked') {
     const questionID = row.request_id || pickDetailText(details, ['request_id', 'question_id']) || ''
+    const question = pickDetailText(details, ['question', 'query', 'prompt']) || ''
     const rawIDs = details.knowledge_base_ids
     const kbIDs: string[] = Array.isArray(rawIDs)
       ? rawIDs.map((v) => String(v))
@@ -221,11 +232,10 @@ function operationLines(row: AuditRow): OperationLine[] {
         ? [pickDetailText(details, ['knowledge_base_id', 'kb_id'])]
         : []
     const kbID = kbIDs[0] || ''
-    const kbName = kbMap.value[kbID] || pickDetailText(details, ['knowledge_base_name', 'kb_name']) || '—'
     return [
       { label: '', value: '新增 AI 问答' },
       { label: '问题ID：', value: questionID || '—' },
-      { label: '所使用的知识库：', value: kbName },
+      { label: '用户提问内容：', value: oneLine(question) || '—' },
       { label: '所属知识库ID：', value: kbID || '—' },
     ]
   }
@@ -243,6 +253,7 @@ function operationLines(row: AuditRow): OperationLine[] {
 const actionOptions = [
   { label: '全部类型', value: '' },
   { label: 'AI 问答', value: 'chat.asked' },
+  { label: 'AI 会话', value: 'chat.session_created' },
   { label: '登录', value: 'user.login' },
   { label: '登出', value: 'user.logout' },
   { label: '登录失败', value: 'user.login_failed' },
@@ -306,20 +317,6 @@ async function loadUsers() {
   }
 }
 
-async function loadKbNames() {
-  try {
-    const resp: any = await listKnowledgeBases({ creator: 'all' })
-    const list: any[] = resp?.data?.items || resp?.data?.knowledge_bases || (Array.isArray(resp?.data) ? resp.data : []) || []
-    const map: Record<string, string> = {}
-    list.forEach((kb: any) => {
-      if (kb?.id && kb?.name) map[kb.id] = kb.name
-    })
-    kbMap.value = map
-  } catch {
-    // Fall back to knowledge-base IDs when the account cannot list KBs.
-  }
-}
-
 function formatTime(value?: string) {
   if (!value) return '—'
   const date = new Date(value)
@@ -363,7 +360,6 @@ async function doExport() {
 }
 
 void loadUsers()
-void loadKbNames()
 load(true)
 </script>
 

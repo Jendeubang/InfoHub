@@ -201,6 +201,7 @@ const (
 	AuditActionFAQImportFailed    AuditAction = "faq.import_failed"
 
 	// ADR-012 / T-38: user lifecycle, authentication and chat audit events.
+	AuditActionChatSessionCreated AuditAction = "chat.session_created"
 	AuditActionChatAsked          AuditAction = "chat.asked"
 	AuditActionUserLogin          AuditAction = "user.login"
 	AuditActionUserLogout         AuditAction = "user.logout"
