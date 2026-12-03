@@ -85,6 +85,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/intentfix"
+	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
@@ -276,6 +277,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewTenantMemberService))
 	must(container.Provide(service.NewTenantInvitationService))
 	must(container.Provide(service.NewAuditLogService))
+	must(container.Invoke(func(svc interfaces.AuditLogService) { chataudit.SetService(svc) }))
 	must(container.Provide(service.NewAuditLogRetentionRunner))
 	must(container.Provide(service.NewKnowledgeBaseService))
 	// T-23/T-24 (MS2): document lifecycle state machine + real version filter.

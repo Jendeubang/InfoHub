@@ -30,6 +30,10 @@ const (
 	// TenantRoleViewer has read-only access to tenant resources and can
 	// run agents that are explicitly marked as runnable by viewers.
 	TenantRoleViewer TenantRole = "viewer"
+	// TenantRoleAuditor has read-only access to audit data. Its level is
+	// intentionally below Viewer so it does not inherit any business
+	// read/write permission through HasPermission.
+	TenantRoleAuditor TenantRole = "auditor"
 )
 
 // tenantRoleLevel maps each role to a numeric level used for hierarchy
@@ -40,6 +44,7 @@ var tenantRoleLevel = map[TenantRole]int{
 	TenantRoleAdmin:       30,
 	TenantRoleContributor: 20,
 	TenantRoleViewer:      10,
+	TenantRoleAuditor:     5,
 }
 
 // IsValid reports whether r is one of the four defined tenant roles.

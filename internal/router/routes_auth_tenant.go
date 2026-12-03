@@ -324,6 +324,7 @@ func RegisterSystemAdminRoutes(
 		adminRoutes.GET("/list", handler.ListSystemAdmins)
 		adminRoutes.GET("/users", handler.ListUsers)
 		adminRoutes.POST("/users/status", handler.SetUserStatus)
+		adminRoutes.POST("/auditors/set", handler.SetSystemAuditor)
 		adminRoutes.POST("/users/reset-password", handler.ResetUserPassword)
 		adminRoutes.POST("/users/create", handler.CreateSystemUser)
 		adminRoutes.GET("/api-keys", handler.ListPlatformAPIKeys)
@@ -386,6 +387,15 @@ func RegisterSystemAdminRoutes(
 		if auditLogHandler != nil {
 			g.apiKeyRoute(adminRoutes, http.MethodGet, "/audit-log",
 				apiKeyPlatform(types.APIKeyCapabilitySystemAuditRead), auditLogHandler.ListSystemAuditLog)
+
+			// ADR-012 / T-38: cross-tenant audit console. System-level
+			// auditors are allowed here; the existing /audit-log route
+			// above stays SystemAdmin-only for backwards compatibility.
+			auditReaderRoutes := r.Group("/system/admin", g.AuditReader())
+			g.apiKeyRoute(auditReaderRoutes, http.MethodGet, "/audit-log/all",
+				apiKeyPlatform(types.APIKeyCapabilitySystemAuditRead), auditLogHandler.ListAllTenantsAuditLog)
+			g.apiKeyRoute(auditReaderRoutes, http.MethodGet, "/audit-log/all/export",
+				apiKeyPlatform(types.APIKeyCapabilitySystemAuditRead), auditLogHandler.ExportAllTenantsAuditLog)
 		}
 	}
 }

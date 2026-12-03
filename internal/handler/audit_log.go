@@ -1,14 +1,21 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -259,4 +266,171 @@ func (h *AuditLogHandler) ListSystemAuditLog(c *gin.Context) {
 		Data:       entries,
 		NextCursor: nextCursor,
 	})
+}
+
+// parseAuditQuery builds the shared filter set for the cross-tenant console.
+func parseAuditQuery(c *gin.Context) *interfaces.AuditLogQuery {
+	var afterID uint64
+	if raw := c.Query("after_id"); raw != "" {
+		if v, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			afterID = v
+		}
+	}
+	limit := 0
+	if raw := c.Query("limit"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+			limit = v
+		}
+	}
+	q := &interfaces.AuditLogQuery{
+		AfterID:     afterID,
+		Limit:       limit,
+		Action:      types.AuditAction(c.Query("action")),
+		Outcome:     types.AuditOutcome(c.Query("outcome")),
+		ActorUserID: c.Query("actor"),
+		Keyword:     c.Query("keyword"),
+		ClientIP:    c.Query("ip"),
+		AllTenants:  true,
+	}
+	if raw := c.Query("tenant_id"); raw != "" {
+		if v, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			q.TenantID = v
+		}
+	}
+	if raw := c.Query("from"); raw != "" {
+		if v, err := time.Parse(time.RFC3339, raw); err == nil {
+			q.From = v
+		}
+	}
+	if raw := c.Query("to"); raw != "" {
+		if v, err := time.Parse(time.RFC3339, raw); err == nil {
+			q.To = v
+		}
+	}
+	return q
+}
+
+// ListAllTenantsAuditLog returns the full cross-tenant audit feed for
+// SystemAdmin and system-level Auditor principals (ADR-012 / T-38).
+func (h *AuditLogHandler) ListAllTenantsAuditLog(c *gin.Context) {
+	ctx := c.Request.Context()
+	q := parseAuditQuery(c)
+	entries, err := h.auditService.List(ctx, 0, q)
+	if err != nil {
+		logger.Error(ctx, err)
+		c.Error(errors.NewInternalServerError(err.Error()))
+		return
+	}
+	var nextCursor uint64
+	if n := len(entries); n > 0 {
+		nextCursor = entries[n-1].ID
+	}
+	c.JSON(http.StatusOK, auditLogListResponse{Success: true, Data: entries, NextCursor: nextCursor})
+}
+
+func auditDetailString(entry *types.AuditLog) string {
+	if entry == nil {
+		return ""
+	}
+	s := entry.Details.ToString()
+	if len(s) > 600 {
+		return s[:600] + "…"
+	}
+	return s
+}
+
+func auditIP(entry *types.AuditLog) string {
+	if entry == nil {
+		return ""
+	}
+	if m, err := entry.Details.Map(); err == nil {
+		for _, key := range []string{"client_ip", "ip", "remote_ip"} {
+			if v, ok := m[key]; ok {
+				return fmt.Sprint(v)
+			}
+		}
+	}
+	return ""
+}
+
+// ExportAllTenantsAuditLog streams a signed, watermarked CSV export. The
+// signature is also returned as X-Audit-Export-Signature so operators can
+// verify the file without parsing the footer (CL-11).
+func (h *AuditLogHandler) ExportAllTenantsAuditLog(c *gin.Context) {
+	ctx := c.Request.Context()
+	q := parseAuditQuery(c)
+	q.Limit = 100
+	q.AfterID = 0
+
+	var entries []*types.AuditLog
+	for page := 0; page < 50; page++ {
+		batch, err := h.auditService.List(ctx, 0, q)
+		if err != nil {
+			logger.Error(ctx, err)
+			c.Error(errors.NewInternalServerError(err.Error()))
+			return
+		}
+		if len(batch) == 0 {
+			break
+		}
+		entries = append(entries, batch...)
+		last := batch[len(batch)-1].ID
+		if last == 0 || last == q.AfterID {
+			break
+		}
+		q.AfterID = last
+		if len(batch) < q.Limit {
+			break
+		}
+	}
+
+	operator, _ := types.UserIDFromContext(ctx)
+	exportedAt := time.Now().UTC().Format(time.RFC3339)
+	scope := c.Query("scope")
+	if scope == "" {
+		scope = "all-tenants"
+	}
+
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF})
+	w := csv.NewWriter(&buf)
+	_ = w.Write([]string{"# 水印", fmt.Sprintf("operator=%s; time=%s; scope=%s; rows=%d", operator, exportedAt, scope, len(entries))})
+	_ = w.Write([]string{"id", "created_at", "tenant_id", "actor_user_id", "actor_role", "action", "outcome", "target_type", "target_id", "ip", "operation", "details", "session_id", "request_id"})
+	for _, e := range entries {
+		_ = w.Write([]string{
+			strconv.FormatUint(e.ID, 10), e.CreatedAt.Format(time.RFC3339),
+			strconv.FormatUint(e.TenantID, 10), e.ActorUserID, e.ActorRole,
+			string(e.Action), string(e.Outcome), e.TargetType, e.TargetID,
+			auditIP(e), string(e.Action) + ":" + e.TargetType, auditDetailString(e),
+			e.SessionID, e.RequestID,
+		})
+	}
+	w.Flush()
+
+	fields := []string{
+		"operator=" + operator, "time=" + exportedAt,
+		"scope=" + scope, "rows=" + strconv.Itoa(len(entries)),
+	}
+	signature, err := utils.AuditExportSignature(buf.Bytes(), fields...)
+	if err != nil {
+		c.Error(errors.NewInternalServerError(err.Error()))
+		return
+	}
+	_, _ = buf.WriteString("# signature=" + signature + "\n")
+
+	if h.auditService != nil {
+		details, _ := json.Marshal(map[string]any{
+			"operator": operator, "time": exportedAt, "scope": scope,
+			"rows": len(entries), "signature": signature,
+		})
+		_ = h.auditService.Log(ctx, &types.AuditLog{
+			TenantID: 0, ActorUserID: operator, Action: types.AuditActionAuditExported,
+			Outcome: types.AuditOutcomeSuccess, Details: types.JSON(details),
+		})
+	}
+
+	c.Header("Content-Type", "text/csv; charset=utf-8")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="audit-export-%s.csv"`, strings.ReplaceAll(exportedAt, ":", "-")))
+	c.Header("X-Audit-Export-Signature", signature)
+	c.Data(http.StatusOK, "text/csv; charset=utf-8", buf.Bytes())
 }

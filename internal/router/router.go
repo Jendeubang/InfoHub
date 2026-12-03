@@ -18,6 +18,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
+	"github.com/Tencent/WeKnora/internal/extension/auditguard"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
@@ -144,7 +145,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		AllowOrigins: []string{"*"},
 		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders: []string{
-			"Origin", "Content-Type", "Accept", "Authorization", "X-API-Key", "X-Request-ID", "X-Tenant-ID",
+			"Origin", "Content-Type", "Accept", "Authorization", "X-API-Key", "X-Request-ID", "X-Tenant-ID", "X-Approval-ID",
 			"X-Embed-Session", "X-External-User-ID", "X-External-User-Token", "X-WeKnora-Desktop-Token",
 			// Streamable HTTP MCP clients running in a browser send these on
 			// the /mcp/:endpoint_id surface.
@@ -233,6 +234,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 	// 认证中间件
 	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config))
+	// ADR-012 / CL-11: two-person approval for sensitive operations.
+	r.Use(auditguard.DualApprovalMiddleware())
 
 	// 文件服务：统一代理本地/MinIO/COS/TOS存储后端（需要认证）
 	serveFilesWithResources(r, params.FileService, params.StorageBackendResolver, params.ResourceCatalog)
@@ -359,6 +362,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
 		docreview.RegisterRoutes(v1, params.DocReviewHandler, rbacGuards)
 		observability.RegisterRoutes(v1, params.ObservabilityHandler, rbacGuards)
+		auditguard.RegisterRoutes(v1, rbacGuards.AuditReader())
 		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
 		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)

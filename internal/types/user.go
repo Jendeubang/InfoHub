@@ -105,6 +105,24 @@ func (p *UserPreferences) Scan(value interface{}) error {
 	return json.Unmarshal(data, p)
 }
 
+// UserStatus is the lifecycle state of a local user account (ADR-012 / T-37).
+type UserStatus string
+
+const (
+	UserStatusActive   UserStatus = "active"
+	UserStatusDisabled UserStatus = "disabled"
+	UserStatusPending  UserStatus = "pending"
+)
+
+// IsEnabled reports whether an account may authenticate. It keeps the legacy
+// IsActive projection in sync with the explicit status state machine.
+func (u *User) IsEnabled() bool {
+	if u == nil {
+		return false
+	}
+	return u.IsActive && u.Status != string(UserStatusDisabled)
+}
+
 // User represents a user in the system
 type User struct {
 	// Unique identifier of the user
@@ -125,6 +143,11 @@ type User struct {
 	CanAccessAllTenants bool `json:"can_access_all_tenants" gorm:"default:false"`
 	// Whether the user is a system administrator (independent of workspace roles)
 	IsSystemAdmin bool `json:"is_system_admin" gorm:"default:false;index"`
+	// Lifecycle status: active / disabled / pending (ADR-012). IsActive remains
+	// as a compatibility projection for existing callers.
+	Status string `json:"status" gorm:"type:varchar(20);not null;default:'active';index"`
+	// Whether the user is a system-level security auditor (read-only cross-tenant audit).
+	IsSystemAuditor bool `json:"is_system_auditor" gorm:"default:false;index"`
 	// Per-user UI/feature preferences.
 	// Stored as JSON (jsonb on Postgres, TEXT on SQLite) via the
 	// driver.Valuer / sql.Scanner methods on UserPreferences.
@@ -292,6 +315,8 @@ type UserInfo struct {
 	IsActive            bool            `json:"is_active" extensions:"x-agent"`
 	CanAccessAllTenants bool            `json:"can_access_all_tenants"`
 	IsSystemAdmin       bool            `json:"is_system_admin" extensions:"x-agent"`
+	Status              string          `json:"status" extensions:"x-agent"`
+	IsSystemAuditor     bool            `json:"is_system_auditor" extensions:"x-agent"`
 	Preferences         UserPreferences `json:"preferences"`
 	CreatedAt           time.Time       `json:"created_at" extensions:"x-agent"`
 	UpdatedAt           time.Time       `json:"updated_at"`
@@ -308,6 +333,8 @@ func (u *User) ToUserInfo() *UserInfo {
 		IsActive:            u.IsActive,
 		CanAccessAllTenants: u.CanAccessAllTenants,
 		IsSystemAdmin:       u.IsSystemAdmin,
+		Status:              u.Status,
+		IsSystemAuditor:     u.IsSystemAuditor,
 		Preferences:         u.Preferences,
 		CreatedAt:           u.CreatedAt,
 		UpdatedAt:           u.UpdatedAt,

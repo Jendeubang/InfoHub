@@ -39,6 +39,7 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	PrincipalAuthSourceContextKey: true,
 	BoundLocalUserIDContextKey:    true,
 	SystemAdminContextKey:         true,
+	SystemAuditorContextKey:       true,
 	// TenantRoleContextKey: the caller's resolved role in the active tenant
 	// (PR 2 #1303). Must survive for the same reason as TenantIDContextKey —
 	// any handler that does `ctx := logger.CloneContext(c.Request.Context())`

@@ -1619,8 +1619,11 @@ func (h *SystemHandler) ListUsers(c *gin.Context) {
 
 // SetUserStatusRequest toggles a user account enabled/disabled (SystemAdmin only).
 type SetUserStatusRequest struct {
-	UserID   string `json:"user_id" binding:"required"`
-	IsActive *bool  `json:"is_active" binding:"required"`
+	UserID     string `json:"user_id" binding:"required"`
+	IsActive   *bool  `json:"is_active" binding:"required"`
+	Status     string `json:"status,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 
 // SetUserStatus godoc
@@ -1660,11 +1663,50 @@ func (h *SystemHandler) SetUserStatus(c *gin.Context) {
 		return
 	}
 
+	h.emitAdminAudit(ctx, types.AuditActionUserStatusChanged, user, map[string]any{
+		"is_active":   user.IsActive,
+		"status":      user.Status,
+		"reason":      req.Reason,
+		"approval_id": req.ApprovalID,
+	})
 	c.JSON(http.StatusOK, gin.H{
 		"message":   "User status updated",
 		"user":      user.ToUserInfo(),
 		"is_active": user.IsActive,
+		"status":    user.Status,
 	})
+}
+
+// SetSystemAuditorRequest grants or revokes the read-only cross-tenant audit role.
+type SetSystemAuditorRequest struct {
+	UserID string `json:"user_id" binding:"required"`
+	Enable bool   `json:"enable"`
+}
+
+// SetSystemAuditor godoc
+// @Summary      Grant or revoke system-level security auditor
+// @Description  Auditors can read audit logs across tenants but cannot modify business data or audit rows.
+// @Tags         System Admin
+// @Accept       json
+// @Produce      json
+// @Router       /system/admin/auditors/set [post]
+func (h *SystemHandler) SetSystemAuditor(c *gin.Context) {
+	ctx := logger.CloneContext(c.Request.Context())
+	var req SetSystemAuditorRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
+		return
+	}
+	user, err := h.userSvc.SetSystemAuditor(ctx, strings.TrimSpace(req.UserID), req.Enable)
+	if err != nil {
+		logger.Errorf(ctx, "Error setting system auditor: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update auditor role"})
+		return
+	}
+	h.emitAdminAudit(ctx, types.AuditActionSystemAuditorSet, user, map[string]any{
+		"enabled": req.Enable,
+	})
+	c.JSON(http.StatusOK, gin.H{"message": "Auditor role updated", "user": user.ToUserInfo()})
 }
 
 // ResetUserPasswordRequest defines the system-administrator password-reset

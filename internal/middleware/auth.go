@@ -112,7 +112,8 @@ func attachTenantlessUserContext(c *gin.Context, user *types.User) {
 	applyAuthSession(c, authSession{
 		User:        user,
 		Principal:   types.Principal{Type: types.PrincipalWebUser, ID: user.ID},
-		SystemAdmin: user.IsSystemAdmin,
+		SystemAdmin:   user.IsSystemAdmin,
+		SystemAuditor: user.IsSystemAuditor,
 		AuthSource:  types.AuthSourceWeb,
 	})
 }
@@ -304,7 +305,8 @@ func authenticateJWTUser(
 		TenantID:    targetTenantID,
 		Tenant:      tenant,
 		Role:        role,
-		SystemAdmin: user.IsSystemAdmin,
+		SystemAdmin:   user.IsSystemAdmin,
+		SystemAuditor: user.IsSystemAuditor,
 		AuthSource:  types.AuthSourceWeb,
 	})
 	return true

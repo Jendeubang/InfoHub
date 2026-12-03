@@ -27,8 +27,9 @@ type authSession struct {
 	// Role is the caller's resolved role inside TenantID. Empty string means
 	// "attach no role key" (tenantless sessions); readers then fall back to
 	// TenantRoleFromContext's fail-closed Viewer default.
-	Role        types.TenantRole
-	SystemAdmin bool
+	Role          types.TenantRole
+	SystemAdmin   bool
+	SystemAuditor bool
 	// APIKeyScope marks machine principals; the APIKeyGate authorizes them
 	// per-route from this scope.
 	APIKeyScope *types.TenantAPIKeyScope
@@ -76,6 +77,7 @@ func applyAuthSession(c *gin.Context, s authSession) {
 		set(types.TenantRoleContextKey, s.Role)
 	}
 	set(types.SystemAdminContextKey, s.SystemAdmin)
+	set(types.SystemAuditorContextKey, s.SystemAuditor)
 	if s.APIKeyScope != nil {
 		ctx = types.WithTenantAPIKeyScope(ctx, *s.APIKeyScope)
 	}

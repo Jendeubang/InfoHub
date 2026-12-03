@@ -22,6 +22,13 @@ type AuditLogQuery struct {
 	ScopeType    string
 	ScopeID      string
 	UnscopedOnly bool
+	// ADR-012 / T-38: cross-tenant console filters.
+	AllTenants bool
+	Keyword    string
+	ClientIP   string
+	From       time.Time
+	To         time.Time
+	TenantID   uint64
 }
 
 // AuditLogRepository is the storage primitive for the audit table.

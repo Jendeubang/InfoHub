@@ -53,8 +53,10 @@ func (r *auditLogRepository) List(
 		limit = auditLogListLimitMax
 	}
 
-	tx := r.db.WithContext(ctx).
-		Where("tenant_id = ?", tenantID)
+	tx := r.db.WithContext(ctx)
+	if q == nil || !q.AllTenants {
+		tx = tx.Where("tenant_id = ?", tenantID)
+	}
 	if q != nil {
 		if q.AfterID > 0 {
 			tx = tx.Where("id < ?", q.AfterID)
@@ -76,6 +78,22 @@ func (r *auditLogRepository) List(
 		}
 		if q.UnscopedOnly {
 			tx = tx.Where("scope_type = ''")
+		}
+		if q.TenantID != 0 {
+			tx = tx.Where("tenant_id = ?", q.TenantID)
+		}
+		if !q.From.IsZero() {
+			tx = tx.Where("created_at >= ?", q.From)
+		}
+		if !q.To.IsZero() {
+			tx = tx.Where("created_at <= ?", q.To)
+		}
+		if q.Keyword != "" {
+			tx = tx.Where("LOWER(CAST(details AS TEXT)) LIKE LOWER(?)", "%"+q.Keyword+"%")
+		}
+		if q.ClientIP != "" {
+			tx = tx.Where("LOWER(request_path) LIKE LOWER(?) OR LOWER(CAST(details AS TEXT)) LIKE LOWER(?)",
+				"%"+q.ClientIP+"%", "%"+q.ClientIP+"%")
 		}
 	}
 

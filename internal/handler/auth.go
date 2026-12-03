@@ -16,6 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/handler/dto"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -283,6 +284,9 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	response, err := h.userService.Login(ctx, &req)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to login user: %v", err)
+		chataudit.EmitEvent(ctx, types.AuditActionUserLoginFailed, "user", "", map[string]any{
+			"email": email, "client_ip": c.ClientIP(), "reason": err.Error(),
+		})
 		appErr := errors.NewUnauthorizedError("Login failed").WithDetails(err.Error())
 		c.Error(appErr)
 		return
@@ -291,11 +295,21 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	// Check if login was successful
 	if !response.Success {
 		logger.Warnf(ctx, "Login failed: %s", response.Message)
+		chataudit.EmitEvent(ctx, types.AuditActionUserLoginFailed, "user", "", map[string]any{
+			"email": email, "client_ip": c.ClientIP(), "reason": response.Message,
+		})
 		c.JSON(http.StatusUnauthorized, dto.NewAuthLoginResponse(response))
 		return
 	}
 
 	// User is already in the correct format from service
+	userID := ""
+	if response.User != nil {
+		userID = response.User.ID
+	}
+	chataudit.EmitEvent(ctx, types.AuditActionUserLogin, "user", userID, map[string]any{
+		"email": email, "client_ip": c.ClientIP(),
+	})
 
 	logger.Infof(ctx, "User logged in successfully, email: %s", email)
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(response))

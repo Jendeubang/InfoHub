@@ -301,9 +301,14 @@ func (r *userRepository) SetUserActive(ctx context.Context, userID, actorID stri
 			}
 		}
 		user.IsActive = active
+		if active {
+			user.Status = string(types.UserStatusActive)
+		} else {
+			user.Status = string(types.UserStatusDisabled)
+		}
 		user.UpdatedAt = time.Now()
 		if err := tx.Model(&user).Updates(map[string]any{
-			"is_active": active, "updated_at": user.UpdatedAt,
+			"is_active": active, "status": user.Status, "updated_at": user.UpdatedAt,
 		}).Error; err != nil {
 			return err
 		}

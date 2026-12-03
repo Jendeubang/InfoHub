@@ -247,6 +247,16 @@ func IsSystemAdminFromContext(ctx context.Context) bool {
 	return v
 }
 
+// IsSystemAuditorFromContext extracts the system auditor flag from ctx.
+// Returns false (fail-closed) when the key is absent.
+func IsSystemAuditorFromContext(ctx context.Context) bool {
+	v, ok := ctx.Value(SystemAuditorContextKey).(bool)
+	if !ok {
+		return false
+	}
+	return v
+}
+
 // SessionTenantIDFromContext extracts the session-owner tenant ID from ctx.
 // Falls back to TenantIDFromContext when the session key is absent.
 func SessionTenantIDFromContext(ctx context.Context) (uint64, bool) {

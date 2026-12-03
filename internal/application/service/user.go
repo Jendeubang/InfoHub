@@ -294,7 +294,7 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	}
 
 	// Check if user is active
-	if !user.IsActive {
+	if !user.IsEnabled() {
 		logger.Warn(ctx, "User account is disabled")
 		return &types.LoginResponse{
 			Success: false,
@@ -588,7 +588,7 @@ func (s *userService) LoginWithOIDC(
 		isNewUser = true
 	}
 
-	if !user.IsActive {
+	if !user.IsEnabled() {
 		return &types.OIDCCallbackResponse{Success: false, Message: "Account is disabled"}, nil
 	}
 
@@ -668,6 +668,21 @@ var (
 // repository's self-disable and last-active-admin guards.
 func (s *userService) SetUserActive(ctx context.Context, userID, actorID string, active bool) (*types.User, error) {
 	return s.userRepo.SetUserActive(ctx, userID, actorID, active)
+}
+
+// SetSystemAuditor grants or revokes the read-only cross-tenant audit role.
+// It never changes account status or business roles.
+func (s *userService) SetSystemAuditor(ctx context.Context, userID string, enabled bool) (*types.User, error) {
+	user, err := s.userRepo.GetUserByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	user.IsSystemAuditor = enabled
+	user.UpdatedAt = time.Now()
+	if err := s.userRepo.UpdateUser(ctx, user); err != nil {
+		return nil, err
+	}
+	return user, nil
 }
 
 // ListAllUsers lists every platform user newest-first for the system-admin
@@ -1432,7 +1447,7 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	// Defence in depth: a token minted before the account was disabled must
 	// stop working even if revocation missed it. Login also rejects disabled
 	// accounts, but long-lived access tokens are checked here per request.
-	if !user.IsActive {
+	if !user.IsEnabled() {
 		return nil, 0, errors.New("account is disabled")
 	}
 
@@ -1591,6 +1606,9 @@ func (s *userService) RefreshToken(
 	user, err := s.userRepo.GetUserByID(ctx, userID)
 	if err != nil {
 		return "", "", err
+	}
+	if !user.IsEnabled() {
+		return "", "", errors.New("account is disabled")
 	}
 
 	// Revoke old refresh token

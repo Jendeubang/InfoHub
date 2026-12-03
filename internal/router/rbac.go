@@ -439,6 +439,11 @@ func (g *rbacGuards) SystemAdmin() gin.HandlerFunc {
 	return middleware.RequireSystemAdmin(g.cfg)
 }
 
+// AuditReader allows SystemAdmin or system-level Auditor to read audit data.
+func (g *rbacGuards) AuditReader() gin.HandlerFunc {
+	return middleware.RequireAuditReader(g.cfg)
+}
+
 // Ownership-or-role guards. Required role here is the privilege level
 // that bypasses the ownership check; Contributors ALWAYS pass when they
 // own the resource.

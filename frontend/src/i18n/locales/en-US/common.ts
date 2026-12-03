@@ -50,6 +50,7 @@ export default {
     knowledgeBase: 'Knowledge Base',
     docGovernance: 'Document Governance',
     observability: 'System Monitor',
+    auditConsole: 'Log Audit',
     imageSearch: 'Image Search',
     agents: 'Agents',
     automations: 'Automations',

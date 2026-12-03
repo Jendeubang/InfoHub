@@ -25,6 +25,7 @@ import (
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
+	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/extension/imagegov"
 	"github.com/Tencent/WeKnora/internal/extension/imintent"
 	retrievalext "github.com/Tencent/WeKnora/internal/extension/retrieval"
@@ -3032,6 +3033,7 @@ loop:
 	if err := s.messageService.UpdateMessage(outCtx, assistantMsg); err != nil {
 		logger.Warnf(ctx, "[IM] Failed to update assistant message: %v", err)
 	}
+	chataudit.Emit(ctx, msg.Content, assistantMsg, "im:"+fmt.Sprint(msg.Platform), "")
 
 	if finalizeErr != nil && fallbackErr != nil {
 		return errors.Join(finalizeErr, endErr, fallbackErr)
@@ -3248,6 +3250,7 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 	if err := s.messageService.UpdateMessage(ctx, assistantMsg); err != nil {
 		logger.Warnf(ctx, "[IM] Failed to update assistant message: %v", err)
 	}
+	chataudit.Emit(ctx, query, assistantMsg, "im", "")
 
 	// Return raw answer — callers apply cleanIMContent with the appropriate FileService.
 	return answer, nil

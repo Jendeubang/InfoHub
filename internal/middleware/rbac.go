@@ -186,6 +186,28 @@ func RequireSystemAdmin(cfg *config.Config) gin.HandlerFunc {
 	}
 }
 
+// RequireAuditReader guards read-only audit surfaces. System administrators
+// and system-level security auditors both pass; business permissions are
+// deliberately irrelevant (ADR-012).
+func RequireAuditReader(cfg *config.Config) gin.HandlerFunc {
+	warnOnNilConfig(cfg)
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		if scope, ok := types.TenantAPIKeyScopeFromContext(ctx); ok && scope.IsPlatform() {
+			c.Next()
+			return
+		}
+		if types.IsSystemAdminFromContext(ctx) || types.IsSystemAuditorFromContext(ctx) {
+			c.Next()
+			return
+		}
+		uid, _ := types.UserIDFromContext(ctx)
+		logger.Warnf(ctx, "[rbac] audit reader required: user=%s path=%s", uid, c.Request.URL.Path)
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: system administrator or auditor required"})
+		c.Abort()
+	}
+}
+
 // RequireOwnershipOrRole guards endpoints whose access is allowed for
 // either (a) callers whose role is at least min, or (b) the original
 // creator of the resource being touched.

@@ -20,4 +20,10 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/ImageSearch.vue'),
     meta: { requiresInit: true, requiresAuth: true },
   },
+  {
+    path: 'audit-console',
+    name: 'auditConsole',
+    component: () => import('./views/AuditConsole.vue'),
+    meta: { requiresInit: true, requiresAuth: true },
+  },
 ]

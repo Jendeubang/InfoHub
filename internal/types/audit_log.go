@@ -199,6 +199,17 @@ const (
 	AuditActionFAQImportStarted   AuditAction = "faq.import_started"
 	AuditActionFAQImportCompleted AuditAction = "faq.import_completed"
 	AuditActionFAQImportFailed    AuditAction = "faq.import_failed"
+
+	// ADR-012 / T-38: user lifecycle, authentication and chat audit events.
+	AuditActionChatAsked          AuditAction = "chat.asked"
+	AuditActionUserLogin          AuditAction = "user.login"
+	AuditActionUserLogout         AuditAction = "user.logout"
+	AuditActionUserLoginFailed    AuditAction = "user.login_failed"
+	AuditActionUserStatusChanged  AuditAction = "user.status_changed"
+	AuditActionRoleChanged        AuditAction = "role.changed"
+	AuditActionSystemAuditorSet   AuditAction = "system.auditor_set"
+	AuditActionAuditExported      AuditAction = "audit.exported"
+	AuditActionApprovalGranted    AuditAction = "approval.dual_granted"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business
@@ -240,6 +251,9 @@ type AuditLog struct {
 	TargetUserID  string       `json:"target_user_id" gorm:"type:varchar(36);default:''"`
 	RequestPath   string       `json:"request_path"   gorm:"type:varchar(512);default:''"`
 	RequestMethod string       `json:"request_method" gorm:"type:varchar(16);default:''"`
+	SessionID     string       `json:"session_id"     gorm:"type:varchar(64);default:'';index:idx_audit_logs_session"`
+	RequestID     string       `json:"request_id"     gorm:"type:varchar(64);default:''"`
+	ActorSnapshot JSON         `json:"actor_snapshot" gorm:"type:jsonb;default:'{}'"`
 	Outcome       AuditOutcome `json:"outcome"        gorm:"type:varchar(16);default:success" extensions:"x-agent"`
 	Details       JSON         `json:"details"        gorm:"type:jsonb;default:'{}'" extensions:"x-agent,x-agent-keys=title|trigger|via|processing_status"`
 	CreatedAt     time.Time    `json:"created_at"     gorm:"index:idx_audit_logs_tenant_id_desc,priority:2,sort:desc" extensions:"x-agent"`

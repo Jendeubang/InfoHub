@@ -1033,7 +1033,7 @@ func applyAuthAndTenantDefaults(cfg *Config) {
 //
 // Defaults:
 //   - When the `audit:` section is omitted entirely from YAML,
-//     RetentionDays = 90 (purge rows older than 90 days).
+//     RetentionDays = 180 (CL-11 / ADR-012).
 //
 // Operator intent is otherwise preserved: an explicit
 // `audit.retention_days: 0` in YAML means "disable the purge", which
@@ -1046,7 +1046,7 @@ func applyAuditDefaults(cfg *Config) {
 	// Section omitted entirely -> apply the default and no env wiring
 	// is needed for the most common path.
 	if cfg.Audit == nil {
-		cfg.Audit = &AuditConfig{RetentionDays: 90}
+		cfg.Audit = &AuditConfig{RetentionDays: 180}
 	}
 
 	// Env override always wins, but only when explicitly set so a
