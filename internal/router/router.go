@@ -371,7 +371,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
 		docreview.RegisterRoutes(v1, params.DocReviewHandler, rbacGuards)
 		observability.RegisterRoutes(v1, params.ObservabilityHandler, rbacGuards)
-		auditguard.RegisterRoutes(v1, rbacGuards.AuditReader())
+		auditguard.RegisterRoutes(v1, rbacGuards.AuditReader(), params.UserService)
 		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
 		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)

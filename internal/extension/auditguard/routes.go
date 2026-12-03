@@ -1,6 +1,7 @@
 package auditguard
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
@@ -27,7 +28,11 @@ type issueApprovalRequest struct {
 // RegisterRoutes mounts the approval-token issuer. All calls pass through the
 // same AuditReader guard as the console, so only admins/auditors can mint
 // dual-control approvals.
-func RegisterRoutes(v1 *gin.RouterGroup, guard gin.HandlerFunc) {
+type userInfoProvider interface {
+	GetUsersByIDs(ctx context.Context, ids []string) (map[string]*types.User, error)
+}
+
+func RegisterRoutes(v1 *gin.RouterGroup, guard gin.HandlerFunc, users userInfoProvider) {
 	group := v1.Group("/ext/auditguard", guard)
 	group.POST("/approvals", func(c *gin.Context) {
 		ctx := c.Request.Context()
@@ -44,6 +49,24 @@ func RegisterRoutes(v1 *gin.RouterGroup, guard gin.HandlerFunc) {
 		if initiator == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "authenticated user required"})
 			return
+		}
+		// CL-11: auditors are read-only reviewers and must not serve as
+		// dual-control approvers for privileged operations.
+		approverUsers, err := users.GetUsersByIDs(ctx, req.Approvers)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to resolve approvers"})
+			return
+		}
+		for _, id := range req.Approvers {
+			u, ok := approverUsers[id]
+			if !ok {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "approver not found", "user_id": id})
+				return
+			}
+			if u.IsSystemAuditor {
+				c.JSON(http.StatusForbidden, gin.H{"error": "system auditors cannot be approvers", "user_id": id})
+				return
+			}
 		}
 		token, expires, err := IssueApproval(req.Operation, req.TargetRef, initiator, req.Approvers)
 		if err != nil {
