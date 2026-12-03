@@ -2,10 +2,11 @@ package auditguard
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
-	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
 
@@ -32,7 +33,7 @@ type userInfoProvider interface {
 	GetUsersByIDs(ctx context.Context, ids []string) (map[string]*types.User, error)
 }
 
-func RegisterRoutes(v1 *gin.RouterGroup, guard gin.HandlerFunc, users userInfoProvider) {
+func RegisterRoutes(v1 *gin.RouterGroup, guard gin.HandlerFunc, users userInfoProvider, auditSvc interfaces.AuditLogService) {
 	group := v1.Group("/ext/auditguard", guard)
 	group.POST("/approvals", func(c *gin.Context) {
 		ctx := c.Request.Context()
@@ -73,13 +74,25 @@ func RegisterRoutes(v1 *gin.RouterGroup, guard gin.HandlerFunc, users userInfoPr
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		chataudit.EmitEvent(ctx, types.AuditActionApprovalGranted, "approval", token, map[string]any{
+		approvalDetails, _ := json.Marshal(map[string]any{
 			"operation": req.Operation,
 			"target":    req.TargetRef,
 			"initiator": initiator,
 			"approvers": req.Approvers,
 			"expires_at": expires.Format(http.TimeFormat),
 		})
+		tenantID, _ := types.TenantIDFromContext(ctx)
+		if auditSvc != nil {
+			_ = auditSvc.Log(ctx, &types.AuditLog{
+				TenantID:    tenantID,
+				ActorUserID: initiator,
+				Action:      types.AuditActionApprovalGranted,
+				TargetType:  "approval",
+				TargetID:    token,
+				Outcome:     types.AuditOutcomeSuccess,
+				Details:     types.JSON(approvalDetails),
+			})
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success":    true,
 			"approval_id": token,

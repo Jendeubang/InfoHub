@@ -18,7 +18,12 @@ func TestIssueAndVerifyApproval(t *testing.T) {
 	if _, err := VerifyApproval(token, "system.user.status"); err == nil {
 		t.Fatal("operation mismatch must fail")
 	}
-	tampered := token[:len(token)-1] + "0"
+	last := token[len(token)-1]
+	replacement := byte('0')
+	if last == '0' {
+		replacement = '1'
+	}
+	tampered := token[:len(token)-1] + string(replacement)
 	if _, err := VerifyApproval(tampered, "audit.export"); err == nil {
 		t.Fatal("tampered token must fail")
 	}
