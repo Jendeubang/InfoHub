@@ -63,7 +63,7 @@ export async function issueApproval(req: ApprovalRequest): Promise<{ approval_id
     '/api/v1/ext/auditguard/approvals',
     req,
   )
-  return response.data as unknown as { approval_id: string; expires_at: string }
+  return response as unknown as { approval_id: string; expires_at: string }
 }
 
 export async function exportAuditConsole(params: AuditQuery, approvalID: string): Promise<Blob> {

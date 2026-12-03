@@ -41,8 +41,8 @@
         <div class="muted">{{ row.actor_role }}</div>
       </template>
       <template #operation="{ row }">
-        <t-tag size="small" :theme="row.outcome === 'denied' ? 'danger' : 'primary'">{{ row.action }}</t-tag>
-        <div class="muted">{{ row.target_type }} {{ row.target_id }}</div>
+        <t-tag size="small" :theme="row.outcome === 'denied' || row.outcome === 'failed' ? 'danger' : 'primary'">{{ actionLabel(row.action) }}</t-tag>
+        <div class="muted">{{ operationSummary(row) }}</div>
       </template>
       <template #ip="{ row }">
         <span class="mono">{{ rowDetails(row).ip || '—' }}</span>
@@ -88,14 +88,117 @@ const error = ref('')
 const detailVisible = ref(false)
 const detail = ref<AuditRow | null>(null)
 
+// 动作码 -> 中文标签（表格展示用；未收录的动作码保留原值并标注「未分类」）
+const actionLabels: Record<string, string> = {
+  'chat.asked': 'AI 问答',
+  'user.login': '登录',
+  'user.logout': '登出',
+  'user.login_failed': '登录失败',
+  'user.status_changed': '用户启停',
+  'role.changed': '角色变更',
+  'system.auditor_set': '审计员设置',
+  'audit.exported': '审计导出',
+  'approval.dual_granted': '双人复核',
+  'rbac.access_denied': '越权拒绝',
+  'system.admin_promoted': '管理员授予',
+  'system.admin_revoked': '管理员撤销',
+}
+
+// 对象类型 -> 中文标签
+const targetTypeLabels: Record<string, string> = {
+  kb: '知识库',
+  knowledge_base: '知识库',
+  knowledge: '知识库',
+  dataset: '知识库',
+  user: '用户',
+  account: '用户',
+  role: '角色',
+  doc: '文档',
+  document: '文档',
+  file: '文件',
+  tenant: '租户',
+  session: '会话',
+  model: '模型',
+  audit: '审计日志',
+  approval: '审批',
+}
+
+// 操作结果 -> 中文标签
+const outcomeLabels: Record<string, string> = {
+  success: '成功',
+  ok: '成功',
+  allowed: '允许',
+  failed: '失败',
+  failure: '失败',
+  denied: '拒绝',
+  error: '错误',
+}
+
+function actionLabel(action?: string): string {
+  if (!action) return '未知动作'
+  return actionLabels[action] ?? `${action}（未分类）`
+}
+
+// 从 details 中取第一个非空文本字段（兼容 string / number）
+function pickDetailText(details: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = details[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number') return String(value)
+  }
+  return ''
+}
+
+// 摘要压成单行并截断，避免整段文本/JSON 撑破表格
+function oneLine(text: string, max = 60): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat
+}
+
+// 「类型 / 操作内容」列第二行：对象摘要 + 简短操作内容
+function operationSummary(row: AuditRow): string {
+  const details = rowDetails(row)
+  const parts: string[] = []
+
+  if (row.target_type || row.target_id) {
+    const rawType = row.target_type || ''
+    const typeLabel = targetTypeLabels[rawType] || targetTypeLabels[rawType.toLowerCase()] || rawType || '对象'
+    const id = row.target_id ? ` / ${row.target_id}` : ''
+    parts.push(`对象：${typeLabel}${id}`)
+  }
+
+  const question = pickDetailText(details, ['question', 'query', 'prompt'])
+  if (question) parts.push(`问题：${oneLine(question)}`)
+
+  const answer = pickDetailText(details, ['answer_preview', 'answer', 'response_preview', 'reply'])
+  if (answer) parts.push(`回答：${oneLine(answer)}`)
+
+  const sessionId = pickDetailText(details, ['session_id']) || row.session_id || ''
+  if (sessionId) parts.push(`会话：${sessionId}`)
+
+  const outcome = outcomeLabels[row.outcome] || row.outcome
+  if (row.outcome === 'denied' || row.outcome === 'failed' || !parts.length) {
+    parts.push(`结果：${outcome || '未知'}`)
+  }
+
+  return parts.join(' · ')
+}
+
+// 筛选下拉：保留原有中文 label，并补齐遗漏的动作项
 const actionOptions = [
   { label: '全部类型', value: '' },
   { label: '问答', value: 'chat.asked' },
   { label: '登录', value: 'user.login' },
+  { label: '登出', value: 'user.logout' },
   { label: '登录失败', value: 'user.login_failed' },
   { label: '用户启停', value: 'user.status_changed' },
   { label: '角色变更', value: 'role.changed' },
+  { label: '审计员设置', value: 'system.auditor_set' },
   { label: '审计导出', value: 'audit.exported' },
+  { label: '双人复核', value: 'approval.dual_granted' },
+  { label: '越权拒绝', value: 'rbac.access_denied' },
+  { label: '管理员授予', value: 'system.admin_promoted' },
+  { label: '管理员撤销', value: 'system.admin_revoked' },
 ]
 
 const columns = computed(() => [
