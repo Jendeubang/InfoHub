@@ -109,9 +109,11 @@ const detail = ref<AuditRow | null>(null)
 const userMap = ref<Record<string, { username: string; email: string }>>({})
 
 const actionLabels: Record<string, string> = {
+  // 截图核心动作
   'chat.session_created': 'AI 会话',
   'session.created': 'AI 会话',
   'chat.asked': 'AI 问答',
+  // 用户与权限
   'user.login': '登录',
   'user.logout': '登出',
   'user.login_failed': '登录失败',
@@ -120,9 +122,77 @@ const actionLabels: Record<string, string> = {
   'system.auditor_set': '审计员设置',
   'audit.exported': '审计导出',
   'approval.dual_granted': '双人复核',
-  'rbac.access_denied': '越权拒绝',
   'system.admin_promoted': '管理员授予',
   'system.admin_revoked': '管理员撤销',
+  'system.user_created': '创建用户',
+  'system.user_password_reset': '重置密码',
+  'system.api_key_created': '创建 API Key',
+  'system.api_key_revoked': '撤销 API Key',
+  'system.setting_changed': '系统设置变更',
+  // RBAC
+  'rbac.member_added': '新增成员',
+  'rbac.member_removed': '移除成员',
+  'rbac.member_role_changed': '成员角色变更',
+  'rbac.member_left': '成员退出',
+  'rbac.access_denied': '越权拒绝',
+  'rbac.invitation_sent': '发送邀请',
+  'rbac.invitation_accepted': '接受邀请',
+  'rbac.invitation_declined': '拒绝邀请',
+  'rbac.invitation_revoked': '撤销邀请',
+  'rbac.invitation_expired': '邀请过期',
+  // 知识库与文档
+  'kb.created': '新增知识库',
+  'kb.updated': '知识库更新',
+  'kb.deleted': '删除知识库',
+  'kb.duplicated': '知识库复制',
+  'kb.clone_started': '知识库克隆开始',
+  'kb.clone_completed': '知识库克隆完成',
+  'kb.clone_failed': '知识库克隆失败',
+  'kb.share_added': '知识库共享',
+  'kb.share_permission_changed': '共享权限变更',
+  'kb.share_removed': '取消共享',
+  'knowledge.created': '文档入库',
+  'knowledge.updated': '文档更新',
+  'knowledge.deleted': '文档删除',
+  'knowledge.batch_deleted': '批量删除文档',
+  'knowledge.reparse_started': '文档重解析',
+  'knowledge.parse_canceled': '解析取消',
+  'knowledge.move_started': '文档移动开始',
+  'knowledge.move_completed': '文档移动完成',
+  'knowledge.move_failed': '文档移动失败',
+  'wiki.content_changed': 'Wiki 内容变更',
+  'tag.created': '新增标签',
+  'tag.updated': '标签更新',
+  'tag.deleted': '标签删除',
+  'faq.import_started': 'FAQ 导入开始',
+  'faq.import_completed': 'FAQ 导入完成',
+  'faq.import_failed': 'FAQ 导入失败',
+  // 检索与连接
+  'retrieval.access_denied': '越权检索',
+  'retrieval.guard_warning': '检索权限告警',
+  'vector_store.created': '新增向量库',
+  'vector_store.updated': '向量库更新',
+  'vector_store.deleted': '删除向量库',
+  'opensearch.index_created': '创建检索索引',
+  'opensearch.index_deleted': '删除检索索引',
+  'opensearch.reindex_executed': '重建检索索引',
+  'im.connection.down': '企微连接中断',
+  'im.connection.recovery': '企微连接恢复',
+  // 数据源与记忆
+  'datasource.created': '新增数据源',
+  'datasource.updated': '数据源更新',
+  'datasource.deleted': '删除数据源',
+  'datasource.sync_started': '数据源同步开始',
+  'datasource.sync_completed': '数据源同步完成',
+  'datasource.sync_failed': '数据源同步失败',
+  'datasource.paused': '数据源暂停',
+  'datasource.resumed': '数据源恢复',
+  'memory.subjects_listed': '查看记忆列表',
+  'memory.subject_inspected': '查看记忆详情',
+  'memory.item_confirmed': '确认记忆',
+  'memory.item_rejected': '拒绝记忆',
+  'memory.subject_cleared': '清空记忆',
+  'memory.subject_settings_updated': '记忆设置更新',
 }
 
 const targetTypeLabels: Record<string, string> = {
@@ -160,7 +230,7 @@ interface OperationLine {
 
 function actionLabel(value?: string): string {
   if (!value) return '未知动作'
-  return actionLabels[value] ?? `${value}（未分类）`
+  return actionLabels[value] ?? '其他操作'
 }
 
 function pickDetailText(details: Record<string, unknown>, keys: string[]): string {
@@ -240,14 +310,37 @@ function operationLines(row: AuditRow): OperationLine[] {
     ]
   }
 
-  const rawType = row.target_type || '对象'
-  const typeLabel = targetTypeLabels[rawType] || targetTypeLabels[rawType.toLowerCase()] || rawType
-  const outcome = outcomeLabels[row.outcome] || row.outcome || '未知'
-  return [
-    { label: '', value: `新增 ${label}` },
-    { label: '对象：', value: row.target_id ? `${typeLabel} / ${row.target_id}` : typeLabel },
-    { label: '结果：', value: outcome },
+  // 其余事件：从 details 中提取可读字段，避免展示英文 action 或原始 JSON。
+  const detailFields: Array<{ keys: string[]; label: string }> = [
+    { keys: ['title', 'name', 'kb_name'], label: '名称：' },
+    { keys: ['question', 'query', 'prompt'], label: '用户提问内容：' },
+    { keys: ['answer_preview', 'answer', 'reply'], label: '回答内容：' },
+    { keys: ['event'], label: '事件：' },
+    { keys: ['detail', 'message', 'reason'], label: '详情：' },
+    { keys: ['platform'], label: '平台：' },
+    { keys: ['down_for'], label: '中断时长：' },
+    { keys: ['task_id'], label: '任务ID：' },
+    { keys: ['trigger'], label: '触发方式：' },
+    { keys: ['processing_status', 'status'], label: '状态：' },
+    { keys: ['file_type'], label: '文件类型：' },
+    { keys: ['source_type'], label: '来源：' },
+    { keys: ['client_ip', 'ip'], label: 'IP：' },
   ]
+  const lines: OperationLine[] = [{ label: '', value: label }]
+  for (const field of detailFields) {
+    const value = pickDetailText(details, field.keys)
+    if (value) lines.push({ label: field.label, value: oneLine(value, 80) })
+  }
+  if (row.target_id && lines.length < 4) {
+    const rawType = row.target_type || '对象'
+    const typeLabel = targetTypeLabels[rawType] || targetTypeLabels[rawType.toLowerCase()] || rawType
+    lines.push({ label: '对象：', value: `${typeLabel} / ${row.target_id}` })
+  }
+  const outcome = outcomeLabels[row.outcome] || row.outcome || '未知'
+  if (row.outcome === 'denied' || row.outcome === 'failed' || lines.length === 1) {
+    lines.push({ label: '结果：', value: outcome })
+  }
+  return lines
 }
 
 const actionOptions = [
