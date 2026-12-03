@@ -92,8 +92,8 @@ func (r *auditLogRepository) List(
 			tx = tx.Where("LOWER(CAST(details AS TEXT)) LIKE LOWER(?)", "%"+q.Keyword+"%")
 		}
 		if q.ClientIP != "" {
-			tx = tx.Where("LOWER(request_path) LIKE LOWER(?) OR LOWER(CAST(details AS TEXT)) LIKE LOWER(?)",
-				"%"+q.ClientIP+"%", "%"+q.ClientIP+"%")
+			tx = tx.Where("client_ip LIKE ? OR LOWER(request_path) LIKE LOWER(?) OR LOWER(CAST(details AS TEXT)) LIKE LOWER(?)",
+				"%"+q.ClientIP+"%", "%"+q.ClientIP+"%", "%"+q.ClientIP+"%")
 		}
 	}
 

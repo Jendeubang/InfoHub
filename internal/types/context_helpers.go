@@ -257,6 +257,12 @@ func IsSystemAuditorFromContext(ctx context.Context) bool {
 	return v
 }
 
+// ClientIPFromContext returns the request client IP attached by the router.
+func ClientIPFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(ClientIPContextKey).(string)
+	return v
+}
+
 // SessionTenantIDFromContext extracts the session-owner tenant ID from ctx.
 // Falls back to TenantIDFromContext when the session key is absent.
 func SessionTenantIDFromContext(ctx context.Context) (uint64, bool) {

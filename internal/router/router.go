@@ -29,6 +29,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/mcpserver"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 
 	_ "github.com/Tencent/WeKnora/docs" // swagger docs
@@ -134,6 +135,14 @@ func NewRouter(params RouterParams) *gin.Engine {
 	if err := r.SetTrustedProxies(trustedProxies()); err != nil {
 		logger.Errorf(context.Background(), "[Router] failed to set trusted proxies: %v", err)
 	}
+
+	// Resolve the client IP once per request so every audit write can stamp it
+	// without depending on a gin.Context being available in the service layer.
+	r.Use(func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), types.ClientIPContextKey, c.ClientIP())
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
 
 	// CORS 中间件应放在最前面。
 	// 注意：通配符 AllowOrigins 下浏览器会拒绝一切带凭据（cookie）的跨域

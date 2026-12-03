@@ -58,6 +58,9 @@ func (s *auditLogService) Log(ctx context.Context, entry *types.AuditLog) error 
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = s.now()
 	}
+	if entry.ClientIP == "" {
+		entry.ClientIP = types.ClientIPFromContext(ctx)
+	}
 	if err := s.repo.Create(ctx, entry); err != nil {
 		// Log loudly but do NOT propagate the error to the caller in
 		// the production wiring (see callers in tenant_member service

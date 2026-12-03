@@ -13,6 +13,7 @@ export interface AuditRow {
   target_id: string
   request_path: string
   request_method: string
+  client_ip?: string
   outcome: string
   details: Record<string, unknown> | string | null
   created_at: string

@@ -343,6 +343,9 @@ func auditIP(entry *types.AuditLog) string {
 	if entry == nil {
 		return ""
 	}
+	if entry.ClientIP != "" {
+		return entry.ClientIP
+	}
 	if m, err := entry.Details.Map(); err == nil {
 		for _, key := range []string{"client_ip", "ip", "remote_ip"} {
 			if v, ok := m[key]; ok {

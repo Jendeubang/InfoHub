@@ -252,6 +252,7 @@ type AuditLog struct {
 	TargetUserID  string       `json:"target_user_id" gorm:"type:varchar(36);default:''"`
 	RequestPath   string       `json:"request_path"   gorm:"type:varchar(512);default:''"`
 	RequestMethod string       `json:"request_method" gorm:"type:varchar(16);default:''"`
+	ClientIP      string       `json:"client_ip"      gorm:"type:varchar(64);default:'';index:idx_audit_logs_client_ip"`
 	SessionID     string       `json:"session_id"     gorm:"type:varchar(64);default:'';index:idx_audit_logs_session"`
 	RequestID     string       `json:"request_id"     gorm:"type:varchar(64);default:''"`
 	ActorSnapshot JSON         `json:"actor_snapshot" gorm:"type:jsonb;default:'{}'"`

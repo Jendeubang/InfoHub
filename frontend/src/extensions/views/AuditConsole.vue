@@ -256,7 +256,7 @@ function rowDetails(row: AuditRow): Record<string, any> {
 }
 
 function rowIP(row: AuditRow): string {
-  return pickDetailText(rowDetails(row), ['client_ip', 'ip', 'remote_ip']) || '—'
+  return row.client_ip || pickDetailText(rowDetails(row), ['client_ip', 'ip', 'remote_ip']) || '—'
 }
 
 function userInfo(row: AuditRow): { name: string; email: string } {
