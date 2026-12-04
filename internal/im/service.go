@@ -24,10 +24,11 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
-	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
+	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/imagegov"
 	"github.com/Tencent/WeKnora/internal/extension/imintent"
+	"github.com/Tencent/WeKnora/internal/extension/observability"
 	retrievalext "github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -2013,6 +2014,14 @@ func (s *Service) persistIMLastRequestState(ctx context.Context, sessionID, agen
 func (s *Service) executeQARequest(req *qaRequest) {
 	ctx := req.ctx
 	defer req.cancel()
+
+	// IM has no HTTP router middleware to call FinishRequest. Every answered
+	// turn must close its observability trace here; a failed turn keeps the
+	// status that pipeline error events already set to "failed".
+	defer observability.FinishSession(
+		logger.CloneContext(context.WithoutCancel(ctx)),
+		req.session.ID,
+	)
 
 	// Track in-flight request so /stop can cancel it.
 	entry := &inflightEntry{cancel: req.cancel}

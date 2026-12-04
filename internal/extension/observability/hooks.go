@@ -39,9 +39,16 @@ func RecordModelUsage(ctx context.Context, model, modelID string, usage types.To
 	}
 }
 
-// FinishRequest 由 HTTP/IM 入口调用，标记请求结束。
+// FinishRequest 由 HTTP 入口调用，标记请求结束。
 func FinishRequest(ctx context.Context) {
 	if store := current(); store != nil {
 		store.Finish(ctx)
+	}
+}
+
+// FinishSession 由 IM/异步入口调用，按会话 ID 标记链路结束。
+func FinishSession(ctx context.Context, sessionID string) {
+	if store := current(); store != nil {
+		store.FinishSession(ctx, sessionID)
 	}
 }

@@ -62,6 +62,45 @@ func TestStoreDoesNotCreateTraceOnFinishOnly(t *testing.T) {
 	}
 }
 
+func TestFinishSessionClosesIMTraceWithoutCreatingMissingOnes(t *testing.T) {
+	store := NewStore()
+	ctx := context.Background() // IM workers have no HTTP request/session context
+	store.Record(ctx, "Search", "input", map[string]interface{}{
+		"session_id": "im-session-1",
+	})
+
+	traces := store.Snapshots(10)
+	if len(traces) != 1 || traces[0].Status != "running" {
+		t.Fatalf("before finish: %+v", traces)
+	}
+
+	store.FinishSession(ctx, "im-session-1")
+	traces = store.Snapshots(10)
+	if len(traces) != 1 || traces[0].Status != "completed" || traces[0].EndedAt.IsZero() {
+		t.Fatalf("after finish: %+v", traces)
+	}
+
+	// A duplicate or unknown session must not create another trace.
+	store.FinishSession(ctx, "im-session-1")
+	store.FinishSession(ctx, "unknown")
+	if got := len(store.Snapshots(10)); got != 1 {
+		t.Fatalf("traces after duplicate/unknown finish = %d, want 1", got)
+	}
+}
+
+func TestFinishSessionKeepsFailedStatus(t *testing.T) {
+	store := NewStore()
+	ctx := context.Background()
+	store.Record(ctx, "Search", "error", map[string]interface{}{
+		"session_id": "im-session-failed",
+		"error":      "qa failed",
+	})
+	store.FinishSession(ctx, "im-session-failed")
+	if got := store.Snapshots(1)[0].Status; got != "failed" {
+		t.Fatalf("status = %q, want failed", got)
+	}
+}
+
 func TestParsePrices(t *testing.T) {
 	prices := ParsePrices("model-a=0.01:0.02, model-b=1:2")
 	if prices["model-a"].InputCNY != 0.01 || prices["model-a"].OutputCNY != 0.02 {

@@ -273,10 +273,25 @@ func (s *Store) Finish(ctx context.Context) {
 			id = mapped
 		}
 	}
-	if id == "" {
-		s.mu.Unlock()
+	s.mu.Unlock()
+	s.finishByID(ctx, id)
+}
+
+// FinishSession 按会话 ID 结束 trace。IM/异步入口没有 HTTP RequestID，
+// 不能依赖 Router 的 FinishRequest；但 pipeline 事件都会带 session_id，
+// 所以这里用与 getOrCreate 相同的 session-<id> 键定位并收尾。
+func (s *Store) FinishSession(ctx context.Context, sessionID string) {
+	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
+	s.finishByID(ctx, "session-"+sessionID)
+}
+
+func (s *Store) finishByID(ctx context.Context, id string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
 	trace, ok := s.traces[id]
 	if !ok || trace == nil || !trace.EndedAt.IsZero() {
 		s.mu.Unlock()
