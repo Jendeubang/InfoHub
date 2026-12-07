@@ -86,6 +86,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
+	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
@@ -327,6 +328,25 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(batchimport.NewService))
 	must(container.Provide(batchimport.NewHandler))
+	// WeKnora → 乐享单向同步最小切片：GORM 薄仓储 + 可注入 fake 端口。
+	// SourceReader 完全走内置非受控/受控 fixture，不读取 knowledges/message_artifacts；
+	// LexiangWriter 为记录型 fake，不发起网络请求、不读取凭证。
+	must(container.Provide(func(db *gorm.DB) lexiangsync.Store {
+		return lexiangsync.NewSQLStore(db)
+	}))
+	must(container.Provide(func() lexiangsync.SourceReader { return lexiangsync.NewFakeSourceReader() }))
+	must(container.Provide(func() lexiangsync.Normalizer { return lexiangsync.NewNormalizer() }))
+	must(container.Provide(func() lexiangsync.ComplianceGate { return lexiangsync.NewStaticGate() }))
+	must(container.Provide(func() lexiangsync.LexiangWriter { return lexiangsync.NewFakeWriter() }))
+	must(container.Provide(func(db *gorm.DB) lexiangsync.AuditSink {
+		return lexiangsync.NewGormAuditSink(db)
+	}))
+	must(container.Provide(func(store lexiangsync.Store, source lexiangsync.SourceReader,
+		normalizer lexiangsync.Normalizer, gate lexiangsync.ComplianceGate,
+		writer lexiangsync.LexiangWriter, audit lexiangsync.AuditSink) lexiangsync.Service {
+		return lexiangsync.NewService(store, source, normalizer, gate, writer, audit)
+	}))
+	must(container.Provide(lexiangsync.NewHandler))
 	must(container.Provide(service.NewSpanTracker))
 	must(container.Provide(service.NewChunkService))
 	must(container.Provide(service.NewKnowledgeTagService))

@@ -20,6 +20,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/auditguard"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
+	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
@@ -47,6 +48,7 @@ type RouterParams struct {
 	WecomGrantHandler            *wecomdir.GrantHandler
 	WecomWhitelistHandler        *wecomdir.WhitelistHandler
 	DocReviewHandler             *docreview.Handler
+	LexiangSyncHandler           *lexiangsync.Handler
 	ObservabilityHandler         *observability.Handler
 	BatchImportHandler           *batchimport.Handler
 	AdmissionHandler             *uploadadm.Handler
@@ -370,6 +372,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
 		docreview.RegisterRoutes(v1, params.DocReviewHandler, rbacGuards)
+		lexiangsync.RegisterRoutes(v1, params.LexiangSyncHandler, rbacGuards)
 		observability.RegisterRoutes(v1, params.ObservabilityHandler, rbacGuards)
 		auditguard.RegisterRoutes(v1, rbacGuards.AuditReader(), params.UserService, params.AuditLogService)
 		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
