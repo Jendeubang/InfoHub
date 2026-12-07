@@ -330,14 +330,21 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(batchimport.NewService))
 	must(container.Provide(batchimport.NewHandler))
 	// WeKnora → 乐享单向同步：GORM 薄仓储 + 可注入端口。
-	// SourceReader 仍走内置非受控/受控 fixture，不读取 knowledges/message_artifacts。
+	// SourceReader 由 LEXIANG_SYNC_SOURCE_MODE 选择：fake（默认，行为完全不变）
+	// 或 real（直查 knowledges/chunks，受白名单与 tenant 约束）。real 模式缺
+	// 白名单/tenant 时构造返回 error，经 must(Invoke) 直接终止容器启动。
 	// LexiangWriter 由 LEXIANG_SYNC_WRITER_MODE 选择：fake（默认，行为不变）或
 	// 真实 MCP Streamable HTTP 适配器。real 模式缺凭证时构造返回 error，
 	// 经 must(Invoke) 直接终止容器启动，绝不静默回退到 fake。
 	must(container.Provide(func(db *gorm.DB) lexiangsync.Store {
 		return lexiangsync.NewSQLStore(db)
 	}))
-	must(container.Provide(func() lexiangsync.SourceReader { return lexiangsync.NewFakeSourceReader() }))
+	must(container.Provide(func(db *gorm.DB) (lexiangsync.SourceReader, error) {
+		return lexiangsync.NewSourceReaderFromEnv(db)
+	}))
+	// Force construction during BuildContainer so a misconfigured real source
+	// fails fast instead of surfacing on the first sync job.
+	must(container.Invoke(func(lexiangsync.SourceReader) {}))
 	must(container.Provide(func() lexiangsync.Normalizer { return lexiangsync.NewNormalizer() }))
 	must(container.Provide(func() lexiangsync.ComplianceGate { return lexiangsync.NewStaticGate() }))
 	must(container.Provide(func() (lexiangsync.LexiangWriter, error) {

@@ -1,8 +1,8 @@
 // Package lexiangsync implements the minimal WeKnora -> Lexiang one-way sync
 // slice. It stays inside one cohesive extension package: domain models and
-// ports are defined here, fakes and the in-process worker are injected by the
-// container. Nothing in this package reads knowledges/message_artifacts and
-// nothing reads .env or logs credentials.
+// ports are defined here, and both the fixture-backed and the real GORM-backed
+// SourceReader are injected by the container. The real reader reads only from
+// an explicit knowledge whitelist and tenant; no credentials are ever logged.
 package lexiangsync
 
 import (
@@ -230,8 +230,8 @@ type StatusResult struct {
 	RequestID     string     `json:"request_id"`
 }
 
-// SourceRecord is a read-only view returned by the fake SourceReader. The
-// real knowledges/message_artifacts tables are intentionally not touched.
+// SourceRecord is a read-only view returned by a SourceReader, backed either
+// by non-production fixtures or by real knowledge rows in real source mode.
 type SourceRecord struct {
 	SourceType SourceType
 	SourceID   string

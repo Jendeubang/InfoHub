@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// SourceReader is deliberately fake-backed in this slice: no query against
-// knowledges / message_artifacts is performed anywhere in the package.
+// SourceReader abstracts source content. The fake implementation serves
+// in-repo fixtures; the real implementation queries knowledges/chunks under
+// an explicit whitelist and tenant scope.
 type SourceReader interface {
 	// Read returns one source version. version <= 0 resolves to the latest.
 	Read(ctx context.Context, sType SourceType, sourceID string, version int64) (*SourceRecord, error)

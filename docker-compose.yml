@@ -428,6 +428,16 @@ services:
       - LEXIANG_MCP_CIRCUIT_THRESHOLD=${LEXIANG_MCP_CIRCUIT_THRESHOLD:-10}
       - LEXIANG_MCP_CIRCUIT_OPEN=${LEXIANG_MCP_CIRCUIT_OPEN:-30s}
       - LEXIANG_MCP_RATE_RPS=${LEXIANG_MCP_RATE_RPS:-}
+      # ========== 乐享知识库同步 → 真实 SourceReader（可选）==========
+      # source 模式：fake（默认，行为与现状一致，不读取真实文档）
+      # / real（按白名单读取真实 WeKnora 文档）。
+      # real 模式必填 LEXIANG_REAL_SOURCE_IDS（逗号分隔白名单，仅已确认非受控的
+      # WeKnora 文档 ID）与 LEXIANG_REAL_SOURCE_TENANT_ID（同租户）。
+      # real 源仅支持 kb_document，不支持 message_artifact。
+      # CL-02 未签前禁止真实受控文件外发；真实 ID 不写入代码库，由部署环境注入。
+      - LEXIANG_SYNC_SOURCE_MODE=${LEXIANG_SYNC_SOURCE_MODE:-fake}
+      - LEXIANG_REAL_SOURCE_IDS=${LEXIANG_REAL_SOURCE_IDS:-}
+      - LEXIANG_REAL_SOURCE_TENANT_ID=${LEXIANG_REAL_SOURCE_TENANT_ID:-}
     depends_on:
       redis:
         condition: service_started
