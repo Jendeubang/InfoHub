@@ -98,15 +98,24 @@ type auditRow struct {
 
 // Record implements AuditSink.
 func (s *GormAuditSink) Record(ctx context.Context, rec *AuditRecord) error {
+	return s.RecordTx(ctx, s.db, rec)
+}
+
+// RecordTx writes an audit row inside a caller-owned transaction so the WAL
+// T1 pending audit and its state row lock commit atomically.
+func (s *GormAuditSink) RecordTx(ctx context.Context, tx *gorm.DB, rec *AuditRecord) error {
 	if rec == nil {
 		return fmt.Errorf("%w: nil audit record", ErrInvalidParam)
+	}
+	if tx == nil {
+		return fmt.Errorf("%w: nil transaction", ErrInvalidParam)
 	}
 	details := types.JSONMap{
 		"decision":                 string(rec.Decision),
 		"result":                   string(rec.Result),
 		"operator":                 "system",
 		"trigger":                  string(rec.Trigger),
-		"status":                   "committed",
+		"status":                   auditStatus(rec),
 		"conflict_policy":          FixedConflictPolicy,
 		"source_type":              string(rec.SourceType),
 		"source_id":                rec.SourceID,
@@ -118,6 +127,12 @@ func (s *GormAuditSink) Record(ctx context.Context, rec *AuditRecord) error {
 	}
 	if rec.Reason != "" {
 		details["reason"] = rec.Reason
+	}
+	if rec.Watermark != "" {
+		details["watermark"] = rec.Watermark
+	}
+	if rec.CredentialFingerprint != "" {
+		details["credential_fingerprint"] = rec.CredentialFingerprint
 	}
 	if rec.AlertID != "" {
 		details["alert_id"] = rec.AlertID
@@ -139,7 +154,7 @@ func (s *GormAuditSink) Record(ctx context.Context, rec *AuditRecord) error {
 		Outcome: outcome, RequestID: rec.RequestID,
 		Details: details, CreatedAt: rec.CreatedAt,
 	}
-	res := s.db.WithContext(ctx).Table("audit_logs").Create(&row)
+	res := tx.WithContext(ctx).Table("audit_logs").Create(&row)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -149,3 +164,12 @@ func (s *GormAuditSink) Record(ctx context.Context, rec *AuditRecord) error {
 	}
 	return nil
 }
+
+func auditStatus(rec *AuditRecord) string {
+	if rec.Status != "" {
+		return rec.Status
+	}
+	return "committed"
+}
+
+var _ TxAuditSink = (*GormAuditSink)(nil)

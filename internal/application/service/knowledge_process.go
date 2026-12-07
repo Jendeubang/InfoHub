@@ -21,6 +21,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	"github.com/Tencent/WeKnora/internal/common"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/lexiangsync/hookbus"
 	"github.com/Tencent/WeKnora/internal/infrastructure/chunker"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser/anydoc"
@@ -1042,6 +1043,11 @@ func (s *knowledgeService) processChunks(ctx context.Context,
 		pendingMultimodal || pendingPDFMultimodal,
 		now,
 	)
+	if knowledge.ParseStatus == types.ParseStatusCompleted {
+		// M4 hook: only the atomic completion path is hooked. KB transfer
+		// clones deliberately bypass this; the checksum reaper covers them.
+		hookbus.Notify(ctx, knowledge.TenantID, knowledge.ID)
+	}
 
 	sourceReplaced := s.isKnowledgeSourceReplaced(ctx, knowledge)
 	if sourceReplaced {

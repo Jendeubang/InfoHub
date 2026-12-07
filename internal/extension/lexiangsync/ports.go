@@ -65,6 +65,71 @@ type Service interface {
 	Enqueue(ctx context.Context, req TriggerRequest) (*TriggerResult, error)
 	Status(ctx context.Context, q StatusQuery) (*StatusResult, error)
 	ProcessOne(ctx context.Context, job *SyncJob) error
+	Mapping(ctx context.Context) (*MappingResult, error)
+	Jobs(ctx context.Context, limit int) ([]SyncJob, error)
+	Retry(ctx context.Context, jobID string) (*TriggerResult, error)
+	DeadLetters(ctx context.Context, limit int) ([]SyncJob, error)
+	Blocked(ctx context.Context, limit int) ([]SyncJob, error)
+	RuntimeMode() RuntimeMode
+}
+
+// ContentComposer creates the deterministic four-section Markdown and the
+// v2 semantic hash. It never calls a model and never emits credentials.
+type ContentComposer interface {
+	Compose(ctx context.Context, rec *SourceRecord, target SyncTarget) (*ComposeResult, error)
+}
+
+// ComposeResult carries the composed payload and the per-section raw data.
+type ComposeResult struct {
+	Payload        *SyncPayload
+	Hash           string
+	PayloadVersion string
+}
+
+// MappingResolver resolves a KB-dimension mapping. It is fail-closed:
+// unconfirmed, conflicting and missing mappings all return an error and
+// produce zero writer calls.
+type MappingResolver interface {
+	Resolve(ctx context.Context, tenantID uint64, kbID string, sType SourceType, sourceID string) (*SyncTarget, error)
+	All(ctx context.Context) ([]SyncTarget, error)
+}
+
+// ClassificationGate resolves the configurable classification path and
+// returns PUBLIC only for an explicit PUBLIC value; everything else is
+// RESTRICTED with a deny decision.
+type ClassificationGate interface {
+	Resolve(ctx context.Context, path string, meta map[string]any, declared string) (string, error)
+}
+
+// AttachmentGate validates attachment metadata only. Byte upload is a later
+// workstream; a rejected file is FormatReject (skipped), never a deny.
+type AttachmentGate interface {
+	Validate(ctx context.Context, refs []AttachmentRef) ([]AttachmentRef, []AttachmentRef, error)
+}
+
+// Enqueuer is the narrow surface used by hooks and the reaper to create work
+// without depending on the whole Service interface.
+type Enqueuer interface {
+	Enqueue(ctx context.Context, req TriggerRequest) (*TriggerResult, error)
+}
+
+// CompletionHook is called after an atomic completed transition. It enqueues
+// exactly one sync job per (tenant, knowledge) and is idempotent.
+type CompletionHook interface {
+	OnCompleted(ctx context.Context, tenantID uint64, knowledgeID string) error
+}
+
+// IntegrityResolver reconciles a pending WAL audit after a crash by reading
+// back the target page and deciding whether T2/T3 already landed.
+type IntegrityResolver interface {
+	Resolve(ctx context.Context, auditID, entryID, beforeHash, afterHash string) (bool, error)
+}
+
+// Reaper periodically re-checks source checksums and enqueues missing work.
+type Reaper interface {
+	RunOnce(ctx context.Context, limit int) (int, error)
+	Start(ctx context.Context)
+	Stop()
 }
 
 // ---- Seams only: signatures retained, no implementation / no call sites in

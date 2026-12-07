@@ -12,6 +12,7 @@ func TestStateMachineAllowedTransitions(t *testing.T) {
 		{StateSyncing, StateSkipped},
 		{StateSyncing, StateFailed},
 		{StateSyncing, StateBlocked},
+		{StateSyncing, StateDenied},
 		{StateSyncing, StateDead},
 		{StateFailed, StatePending},
 		{StateFailed, StateDead},
@@ -32,7 +33,6 @@ func TestStateMachineForbiddenTransitions(t *testing.T) {
 	forbidden := []struct{ from, to State }{
 		{"", StateSynced},
 		{StatePending, StateSynced},
-		{StateSyncing, StateDenied},
 		{StateDenied, StateSyncing},
 		{StateDead, StateSyncing},
 		{StateBlocked, StateSyncing},
@@ -66,7 +66,7 @@ func TestStateMachineResultMapping(t *testing.T) {
 		StateDenied:  ResultDenied,
 		StateDead:    ResultFailed,
 		StateSkipped: ResultNone,
-		StateFailed:  ResultNone,
+		StateFailed:  ResultFailed,
 		StateSyncing: ResultNone,
 	}
 	for state, want := range cases {

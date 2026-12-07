@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,21 @@ type Store interface {
 	MarkDone(ctx context.Context, job *SyncJob, state *SyncState) error
 }
 
+// ExtendedStore adds the M1-M4 primitives. It is kept separate so a narrow
+// test double can still implement the original Store surface.
+type ExtendedStore interface {
+	Store
+	ResolveMapping(ctx context.Context, tenantID uint64, kbID string, sType SourceType, sourceID string) (*SyncTarget, error)
+	ListMappings(ctx context.Context) ([]SyncTarget, error)
+	ListJobsByState(ctx context.Context, states []State, limit int) ([]SyncJob, error)
+	ListStates(ctx context.Context, limit int) ([]SyncState, error)
+	UpdateJobRetry(ctx context.Context, jobID string, next State, errorCode string) error
+	MarkChecked(ctx context.Context, sType SourceType, sourceID string) error
+	BeginOverwrite(ctx context.Context, st *SyncState, beforeHash, afterHash string) error
+	PendingOverwrites(ctx context.Context, limit int) ([]SyncState, error)
+	CommitOverwrite(ctx context.Context, sType SourceType, sourceID, afterHash string, auditID *uint64) error
+}
+
 // ----------------------------- SQL implementation ----------------------------
 
 type mappingRow struct {
@@ -39,6 +55,11 @@ type mappingRow struct {
 	SourceType    string    `gorm:"column:source_type"`
 	SpaceID       string    `gorm:"column:space_id"`
 	ParentEntryID string    `gorm:"column:parent_entry_id"`
+	TenantID      uint64    `gorm:"column:tenant_id"`
+	KBID          string    `gorm:"column:knowledge_base_id"`
+	SyncConfirmed bool      `gorm:"column:sync_confirmed"`
+	ContentTypes  string    `gorm:"column:content_types"`
+	ClassPath     string    `gorm:"column:classification_path"`
 	Enabled       bool      `gorm:"column:enabled"`
 	RowVersion    int64     `gorm:"column:row_version"`
 	CreatedAt     time.Time `gorm:"column:created_at"`
@@ -59,6 +80,7 @@ type stateRow struct {
 	TargetParentID  string     `gorm:"column:target_parent_id"`
 	TargetEntryID   string     `gorm:"column:target_entry_id"`
 	OverwriteBefore string     `gorm:"column:overwrite_before_hash"`
+	OverwriteAfter  string     `gorm:"column:overwrite_after_hash"`
 	State           string     `gorm:"column:state"`
 	Trigger         string     `gorm:"column:trigger"`
 	ConflictPolicy  string     `gorm:"column:conflict_policy"`
@@ -113,7 +135,7 @@ func stateFromRow(r stateRow) *SyncState {
 		TargetParentID: r.TargetParentID, TargetEntryID: r.TargetEntryID,
 		State: State(r.State), Trigger: Trigger(r.Trigger),
 		ConflictPolicy: r.ConflictPolicy, Result: Result(r.Result),
-		Decision:  Decision(r.Decision),
+		Decision:  Decision(r.Decision), OverwriteBefore: r.OverwriteBefore,
 		LastError: r.LastError, LastAuditID: r.LastAuditID,
 		LastSyncAt: r.LastSyncAt, RowVersion: r.RowVersion,
 		RetryCount: r.RetryCount, AttemptCount: r.AttemptCount,
@@ -146,6 +168,41 @@ func jobToRow(j *SyncJob) jobRow {
 		ErrorCode: j.ErrorCode, LastError: j.LastError, CostMS: j.CostMS,
 		RowVersion: j.RowVersion, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt(),
 		FinishedAt: j.FinishedAt,
+	}
+}
+
+// hasColumn keeps the thin repository compatible with the pre-M1 DDL: when a
+// new column has not landed yet (data migration runs in parallel), callers
+// fall back to the seeded fixed mapping instead of failing every query.
+func (s *SQLStore) hasColumn(table, column string) bool {
+	if s.db == nil {
+		return false
+	}
+	names, err := s.db.Migrator().ColumnTypes(table)
+	if err != nil {
+		return false
+	}
+	for _, name := range names {
+		if strings.EqualFold(name.Name(), column) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r mappingRow) toTarget() SyncTarget {
+	var types []ContentType
+	for _, raw := range strings.Split(strings.Trim(r.ContentTypes, "[]\" "), ",") {
+		ct := ContentType(strings.TrimSpace(strings.Trim(raw, "\"")))
+		if ct != "" {
+			types = append(types, ct)
+		}
+	}
+	return SyncTarget{
+		MappingID: r.MappingID, SpaceID: r.SpaceID, ParentEntryID: r.ParentEntryID,
+		SourceType: SourceType(r.SourceType),
+		TenantID: r.TenantID, KBID: r.KBID, SyncConfirmed: r.SyncConfirmed,
+		ContentTypes: types, ClassificationPath: r.ClassPath,
 	}
 }
 
@@ -182,7 +239,8 @@ func (s *SQLStore) GetMapping(ctx context.Context, sType SourceType) (*SyncTarge
 		}
 		return nil, err
 	}
-	target := &SyncTarget{MappingID: row.MappingID, SpaceID: row.SpaceID, ParentEntryID: row.ParentEntryID}
+	target := &SyncTarget{MappingID: row.MappingID, SpaceID: row.SpaceID,
+		ParentEntryID: row.ParentEntryID, SourceType: sType}
 	if err := ValidateTarget(*target); err != nil {
 		return nil, err
 	}
@@ -345,6 +403,224 @@ func (s *SQLStore) MarkDone(ctx context.Context, job *SyncJob, state *SyncState)
 	})
 }
 
+// ResolveMapping resolves the KB-dimension mapping. It is fail-closed: a
+// unconfirmed, conflicting or missing mapping never falls back to a fixed
+// target in real mode. The legacy DDL (without tenant/kb columns) keeps the
+// fixed seed behaviour for compatibility.
+func (s *SQLStore) ResolveMapping(ctx context.Context, tenantID uint64, kbID string, sType SourceType, _ string) (*SyncTarget, error) {
+	if err := ValidateSourceType(sType); err != nil {
+		return nil, err
+	}
+	if !s.hasColumn("sync_target_mapping", "sync_confirmed") {
+		return s.GetMapping(ctx, sType)
+	}
+	var rows []mappingRow
+	err := s.db.WithContext(ctx).Table("sync_target_mapping").
+		Where("source_type = ? AND enabled = ? AND deleted_at IS NULL", string(sType), true).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	matches := make([]mappingRow, 0, len(rows))
+	for _, row := range rows {
+		tenantMatch := row.TenantID == 0 || row.TenantID == tenantID
+		kbMatch := row.KBID == "" || row.KBID == kbID
+		if tenantMatch && kbMatch {
+			matches = append(matches, row)
+		}
+	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("%w: %s kb=%s tenant=%d", ErrMappingNotFound, sType, kbID, tenantID)
+	}
+	if len(matches) > 1 {
+		return nil, fmt.Errorf("%w: %s kb=%s has %d candidates", ErrMappingConflict, sType, kbID, len(matches))
+	}
+	target := matches[0].toTarget()
+	if !target.SyncConfirmed {
+		return nil, fmt.Errorf("%w: %s kb=%s mapping=%s", ErrMappingUnconfirmed, sType, kbID, target.MappingID)
+	}
+	if err := ValidateTarget(target); err != nil {
+		return nil, err
+	}
+	return &target, nil
+}
+
+// ListMappings projects all enabled mappings for the mapping API.
+func (s *SQLStore) ListMappings(ctx context.Context) ([]SyncTarget, error) {
+	var rows []mappingRow
+	query := s.db.WithContext(ctx).Table("sync_target_mapping").
+		Where("enabled = ? AND deleted_at IS NULL", true)
+	if !s.hasColumn("sync_target_mapping", "sync_confirmed") {
+		query = query.Select("mapping_id, source_type, space_id, parent_entry_id, enabled, row_version, created_at, updated_at")
+	}
+	if err := query.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]SyncTarget, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.toTarget())
+	}
+	return out, nil
+}
+
+// ListJobsByState returns jobs in any of the given states, newest first.
+func (s *SQLStore) ListJobsByState(ctx context.Context, states []State, limit int) ([]SyncJob, error) {
+	if len(states) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	raw := make([]string, 0, len(states))
+	for _, state := range states {
+		raw = append(raw, string(state))
+	}
+	var rows []jobRow
+	err := s.db.WithContext(ctx).Table("sync_job").
+		Where("state IN ? AND deleted_at IS NULL", raw).
+		Order("created_at DESC").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SyncJob, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, *jobFromRow(row))
+	}
+	return out, nil
+}
+
+// ListStates returns current state rows for the checksum reaper.
+func (s *SQLStore) ListStates(ctx context.Context, limit int) ([]SyncState, error) {
+	var rows []stateRow
+	err := s.db.WithContext(ctx).Table("sync_state").
+		Where("deleted_at IS NULL AND state IN ?",
+			[]string{string(StateSynced), string(StateFailed), string(StateSkipped)}).
+		Order("last_checked_at ASC").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SyncState, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, *stateFromRow(row))
+	}
+	return out, nil
+}
+
+// UpdateJobRetry moves a job back to a retryable state without touching the
+// state row (which owns the authoritative terminal decision).
+func (s *SQLStore) UpdateJobRetry(ctx context.Context, jobID string, next State, errorCode string) error {
+	res := s.db.WithContext(ctx).Table("sync_job").
+		Where("job_id = ? AND deleted_at IS NULL", jobID).
+		Updates(map[string]any{"state": string(next), "error_code": errorCode, "updated_at": time.Now().UTC()})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("%w: job %s", ErrJobNotFound, jobID)
+	}
+	return nil
+}
+
+// MarkChecked stamps a reaper pass on the state row.
+func (s *SQLStore) MarkChecked(ctx context.Context, sType SourceType, sourceID string) error {
+	return s.db.WithContext(ctx).Table("sync_state").
+		Where("source_type = ? AND source_id = ? AND deleted_at IS NULL", string(sType), sourceID).
+		Update("last_checked_at", time.Now().UTC()).Error
+}
+
+// BeginOverwrite is WAL T1: lock the state row with an optimistic CAS and
+// persist the before-hash. The pending audit row is written by WALCoordinator.
+func (s *SQLStore) BeginOverwrite(ctx context.Context, st *SyncState, beforeHash, afterHash string) error {
+	if st == nil {
+		return fmt.Errorf("%w: nil state", ErrInvalidParam)
+	}
+	res := s.db.WithContext(ctx).Table("sync_state").
+		Where("source_type = ? AND source_id = ? AND row_version = ? AND deleted_at IS NULL",
+			string(st.SourceType), st.SourceID, st.RowVersion).
+		Updates(map[string]any{
+			"overwrite_before_hash": beforeHash,
+			"overwrite_after_hash":  "",
+			"source_hash":           afterHash,
+			"row_version":           gorm.Expr("row_version + 1"),
+			"updated_at":            time.Now().UTC(),
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrConflict
+	}
+	st.RowVersion++
+	st.OverwriteBefore = beforeHash
+	st.SourceHash = afterHash
+	return nil
+}
+
+// BeginOverwriteTx is the transactional T1 seam used by WALCoordinator. The
+// pending audit row and the sync_state row lock commit together; a failure of
+// either leaves no half-written WAL entry.
+func (s *SQLStore) BeginOverwriteTx(ctx context.Context, st *SyncState, beforeHash, afterHash string,
+	writeAudit func(tx *gorm.DB) error) error {
+	if st == nil {
+		return fmt.Errorf("%w: nil state", ErrInvalidParam)
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Table("sync_state").
+			Where("source_type = ? AND source_id = ? AND row_version = ? AND deleted_at IS NULL",
+				string(st.SourceType), st.SourceID, st.RowVersion).
+			Updates(map[string]any{
+				"overwrite_before_hash": beforeHash,
+				"overwrite_after_hash":  "",
+				"source_hash":           afterHash,
+				"row_version":           gorm.Expr("row_version + 1"),
+				"updated_at":            time.Now().UTC(),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrConflict
+		}
+		if writeAudit != nil {
+			if err := writeAudit(tx); err != nil {
+				return err
+			}
+		}
+		st.RowVersion++
+		st.OverwriteBefore = beforeHash
+		st.SourceHash = afterHash
+		return nil
+	})
+}
+
+var _ WALTxStore = (*SQLStore)(nil)
+
+// PendingOverwrites finds rows that committed T1 but never committed T3.
+func (s *SQLStore) PendingOverwrites(ctx context.Context, limit int) ([]SyncState, error) {
+	var rows []stateRow
+	err := s.db.WithContext(ctx).Table("sync_state").
+		Where("overwrite_before_hash <> '' AND deleted_at IS NULL").
+		Order("updated_at ASC").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SyncState, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, *stateFromRow(row))
+	}
+	return out, nil
+}
+
+// CommitOverwrite is WAL T3: clear the pending marker and stamp the audit id.
+func (s *SQLStore) CommitOverwrite(ctx context.Context, sType SourceType, sourceID, afterHash string, auditID *uint64) error {
+	res := s.db.WithContext(ctx).Table("sync_state").
+		Where("source_type = ? AND source_id = ? AND deleted_at IS NULL", string(sType), sourceID).
+		Updates(map[string]any{
+			"overwrite_before_hash": "",
+			"overwrite_after_hash":  afterHash,
+			"last_audit_id":         auditID,
+			"updated_at":            time.Now().UTC(),
+		})
+	return res.Error
+}
+
 // --------------------------- in-memory implementation ------------------------
 
 type memoryKey struct {
@@ -360,6 +636,7 @@ type MemoryStore struct {
 	jobs      map[string]*SyncJob
 	jobOrder  []string
 	nextJobID uint64
+	mappings  []SyncTarget
 }
 
 // NewMemoryStore creates an empty in-memory store.
@@ -493,6 +770,181 @@ func (s *MemoryStore) MarkDone(_ context.Context, job *SyncJob, state *SyncState
 	storedState.RowVersion++
 	job.RowVersion++
 	state.RowVersion++
+	return nil
+}
+
+// SetMappings replaces the in-memory mapping table. It is a test/injection
+// seam; production uses the SQL store.
+func (s *MemoryStore) SetMappings(mappings []SyncTarget) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mappings = append([]SyncTarget(nil), mappings...)
+}
+
+// ResolveMapping implements ExtendedStore with the same fail-closed rules as
+// SQLStore.ResolveMapping.
+func (s *MemoryStore) ResolveMapping(_ context.Context, tenantID uint64, kbID string, sType SourceType, _ string) (*SyncTarget, error) {
+	if err := ValidateSourceType(sType); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	matches := make([]SyncTarget, 0, 2)
+	for _, m := range s.mappings {
+		if m.SourceType != "" && m.SourceType != sType {
+			continue
+		}
+		if m.TenantID != 0 && m.TenantID != tenantID {
+			continue
+		}
+		if m.KBID != "" && m.KBID != kbID {
+			continue
+		}
+		matches = append(matches, m)
+	}
+	if len(matches) == 0 {
+		// No new-style mapping installed: keep the legacy fixed seed.
+		return s.GetMapping(context.Background(), sType)
+	}
+	if len(matches) > 1 {
+		return nil, fmt.Errorf("%w: %s kb=%s has %d candidates", ErrMappingConflict, sType, kbID, len(matches))
+	}
+	target := matches[0]
+	if !target.SyncConfirmed {
+		return nil, fmt.Errorf("%w: %s kb=%s mapping=%s", ErrMappingUnconfirmed, sType, kbID, target.MappingID)
+	}
+	if err := ValidateTarget(target); err != nil {
+		return nil, err
+	}
+	return &target, nil
+}
+
+// ListMappings implements ExtendedStore.
+func (s *MemoryStore) ListMappings(_ context.Context) ([]SyncTarget, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.mappings) == 0 {
+		out := make([]SyncTarget, 0, 2)
+		for _, sType := range []SourceType{SourceKBDocument, SourceArtifact} {
+			target, err := FixedTarget(sType)
+			if err == nil {
+				out = append(out, target)
+			}
+		}
+		return out, nil
+	}
+	return append([]SyncTarget(nil), s.mappings...), nil
+}
+
+// ListJobsByState implements ExtendedStore.
+func (s *MemoryStore) ListJobsByState(_ context.Context, states []State, limit int) ([]SyncJob, error) {
+	wanted := make(map[State]bool, len(states))
+	for _, st := range states {
+		wanted[st] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]SyncJob, 0)
+	for i := len(s.jobOrder) - 1; i >= 0; i-- {
+		j := s.jobs[s.jobOrder[i]]
+		if j != nil && wanted[j.State] {
+			out = append(out, *copyJob(j))
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// ListStates implements ExtendedStore.
+func (s *MemoryStore) ListStates(_ context.Context, limit int) ([]SyncState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]SyncState, 0, len(s.states))
+	for _, st := range s.states {
+		if st.State == StateSynced || st.State == StateFailed || st.State == StateSkipped {
+			out = append(out, *copyState(st))
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// UpdateJobRetry implements ExtendedStore.
+func (s *MemoryStore) UpdateJobRetry(_ context.Context, jobID string, next State, errorCode string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j := s.jobs[jobID]
+	if j == nil {
+		return fmt.Errorf("%w: %s", ErrJobNotFound, jobID)
+	}
+	j.State = next
+	j.ErrorCode = errorCode
+	return nil
+}
+
+// MarkChecked implements ExtendedStore.
+func (s *MemoryStore) MarkChecked(_ context.Context, sType SourceType, sourceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st := s.states[memoryKey{sType, sourceID}]; st != nil {
+		now := time.Now().UTC()
+		st.LastCheckedAt = &now
+	}
+	return nil
+}
+
+// BeginOverwrite implements ExtendedStore.
+func (s *MemoryStore) BeginOverwrite(_ context.Context, st *SyncState, beforeHash, afterHash string) error {
+	if st == nil {
+		return fmt.Errorf("%w: nil state", ErrInvalidParam)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.states[memoryKey{st.SourceType, st.SourceID}]
+	if cur == nil || cur.RowVersion != st.RowVersion {
+		return ErrConflict
+	}
+	cur.OverwriteBefore = beforeHash
+	cur.OverwriteAfter = ""
+	cur.SourceHash = afterHash
+	cur.RowVersion++
+	st.RowVersion++
+	st.OverwriteBefore = beforeHash
+	st.SourceHash = afterHash
+	return nil
+}
+
+// PendingOverwrites implements ExtendedStore.
+func (s *MemoryStore) PendingOverwrites(_ context.Context, limit int) ([]SyncState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]SyncState, 0)
+	for _, st := range s.states {
+		if st.OverwriteBefore != "" {
+			out = append(out, *copyState(st))
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// CommitOverwrite implements ExtendedStore.
+func (s *MemoryStore) CommitOverwrite(_ context.Context, sType SourceType, sourceID, afterHash string, auditID *uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.states[memoryKey{sType, sourceID}]
+	if st == nil {
+		return fmt.Errorf("%w: %s/%s", ErrStateNotFound, sType, sourceID)
+	}
+	st.OverwriteBefore = ""
+	st.OverwriteAfter = afterHash
+	st.LastAuditID = auditID
 	return nil
 }
 

@@ -126,23 +126,29 @@ func TestServiceSameHashNewVersionSkipped(t *testing.T) {
 	}
 }
 
-func TestServiceChangedHashSkippedWithWALSeam(t *testing.T) {
-	svc, store, writer, _ := newTestSync(t)
+func TestServiceChangedHashOverwritesWithWAL(t *testing.T) {
+	svc, store, writer, audit := newTestSync(t)
 	_, first := enqueueAndRun(t, svc, store, SourceKBDocument, "doc-public-001", "1")
 	job, second := enqueueAndRun(t, svc, store, SourceKBDocument, "doc-public-001", "3")
 
-	if second.State != StateSkipped || second.SourceHash != first.SourceHash {
-		t.Fatalf("WAL seam must preserve old hash: %+v", second)
+	if second.State != StateSynced || second.SourceHash == first.SourceHash {
+		t.Fatalf("WAL overwrite must commit the new hash: %+v", second)
 	}
-	if !strings.Contains(second.LastError, "WAL_OVERWRITE_OUT_OF_SCOPE") {
-		t.Fatalf("WAL seam marker missing: %q", second.LastError)
+	if job.Action != "update" || job.ErrorCode != "" {
+		t.Fatalf("WAL overwrite job must be update/success: %+v", job)
 	}
 	calls := writer.Calls()
-	if len(calls.Creates) != 1 || len(calls.Updates) != 0 || len(calls.Reads) != 1 {
-		t.Fatalf("overwrite seam must read back but never write: %+v", calls)
+	if len(calls.Creates) != 1 || len(calls.Updates) != 1 || len(calls.Reads) != 1 {
+		t.Fatalf("WAL overwrite must read back and update once: %+v", calls)
 	}
-	if job.ErrorCode != "" {
-		t.Fatalf("skip is not an error: %q", job.ErrorCode)
+	foundCommitted := false
+	for _, rec := range audit.Records() {
+		if rec.Action == AuditActionOverwriteCommitted && rec.Status == "committed" {
+			foundCommitted = true
+		}
+	}
+	if !foundCommitted {
+		t.Fatalf("missing WAL committed audit: %+v", audit.Records())
 	}
 }
 
@@ -152,8 +158,8 @@ func TestServiceControlledSourceFailClosed(t *testing.T) {
 			svc, store, writer, audit := newTestSync(t)
 			job, st := enqueueAndRun(t, svc, store, SourceKBDocument, id, "")
 
-			if st.State != StateBlocked || st.Result != ResultBlocked || job.Result != ResultBlocked {
-				t.Fatalf("controlled source must be blocked, got state=%s result=%s", st.State, st.Result)
+			if st.State != StateDenied || st.Result != ResultDenied || job.Result != ResultDenied {
+				t.Fatalf("controlled source must be denied, got state=%s result=%s", st.State, st.Result)
 			}
 			calls := writer.Calls()
 			if len(calls.Creates) != 0 || len(calls.Updates) != 0 || len(calls.Reads) != 0 {
@@ -161,7 +167,8 @@ func TestServiceControlledSourceFailClosed(t *testing.T) {
 			}
 			records := audit.Records()
 			if len(records) != 1 || records[0].Decision != DecisionDeny ||
-				records[0].Result != ResultBlocked || records[0].AlertID == "" {
+				records[0].Result != ResultDenied || records[0].AlertID == "" ||
+				!hasDenyEvidence(st, &records[0]) {
 				t.Fatalf("deny audit + alert evidence missing: %+v", records)
 			}
 		})
@@ -180,16 +187,24 @@ func TestServiceReadbackControlledBlocksOverwrite(t *testing.T) {
 	}
 	_, second := enqueueAndRun(t, svc, store, SourceKBDocument, "doc-public-001", "3")
 
-	if second.State != StateBlocked || second.Result != ResultBlocked {
-		t.Fatalf("readback deny must block: %+v", second)
+	if second.State != StateDenied || second.Result != ResultDenied {
+		t.Fatalf("readback deny must deny: %+v", second)
 	}
 	calls := writer.Calls()
 	if len(calls.Creates) != 1 || len(calls.Updates) != 1 {
-		t.Fatalf("readback deny must not create or update: %+v", calls)
+		// The only update is the simulated human edit; the sync must never
+		// add an overwrite after the readback deny.
+		t.Fatalf("readback deny must not add an overwrite: %+v", calls)
 	}
-	last := audit.Records()[len(audit.Records())-1]
-	if last.Decision != DecisionDeny || last.Result != ResultBlocked || last.AlertID == "" {
-		t.Fatalf("readback deny evidence missing: %+v", last)
+	var last *AuditRecord
+	for i := range audit.Records() {
+		if audit.Records()[i].Action == AuditActionSyncDenied {
+			cp := audit.Records()[i]
+			last = &cp
+		}
+	}
+	if last == nil || !hasDenyEvidence(second, last) {
+		t.Fatalf("readback deny evidence missing: %+v last=%+v", second, last)
 	}
 }
 
@@ -247,7 +262,7 @@ func TestServiceRejectsOutOfWhitelistAndMissingSource(t *testing.T) {
 		SourceType: SourceKBDocument, SourceID: "doc-public-001",
 		Title: "x", Markdown: "x",
 		Meta:   map[string]any{ControlLabelKey: ComplianceLabelPublic},
-		Target: SyncTarget{KBDocumentMappingID, FixedSpaceID, ArtifactParentID},
+		Target: SyncTarget{MappingID: KBDocumentMappingID, SpaceID: FixedSpaceID, ParentEntryID: ArtifactParentID},
 	})
 	if err != nil || decision != DecisionDeny {
 		t.Fatalf("tampered target must be denied by gate, got %s err=%v", decision, err)

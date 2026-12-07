@@ -3,6 +3,8 @@ package lexiangsync
 import (
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -17,6 +19,9 @@ const (
 	CodeNotFound     = 40401
 	CodeConflict     = 40901
 	CodeInternal     = 50001
+	CodeWALFailure   = 50002
+	CodeRateLimited  = 42901
+	CodeUpstreamFail = 50301
 )
 
 // Handler exposes POST /api/v1/sync/trigger and GET /api/v1/sync/status.
@@ -61,8 +66,15 @@ func (h *Handler) writeServiceError(c *gin.Context, err error) {
 		h.writeError(c, http.StatusForbidden, CodeCompliance, "compliance denied")
 	case errors.Is(err, ErrForbidden):
 		h.writeError(c, http.StatusForbidden, CodeForbidden, "forbidden")
-	case errors.Is(err, ErrMappingNotFound), errors.Is(err, ErrSourceNotFound), errors.Is(err, ErrStateNotFound):
+	case errors.Is(err, ErrMappingNotFound), errors.Is(err, ErrSourceNotFound),
+		errors.Is(err, ErrStateNotFound), errors.Is(err, ErrJobNotFound):
 		h.writeError(c, http.StatusNotFound, CodeNotFound, "resource not found")
+	case errors.Is(err, ErrWALFailed):
+		h.writeError(c, http.StatusInternalServerError, CodeWALFailure, "WAL transaction failed")
+	case errors.Is(err, ErrRateLimited):
+		h.writeError(c, http.StatusTooManyRequests, CodeRateLimited, "rate limited")
+	case errors.Is(err, ErrUpstreamUnavailable):
+		h.writeError(c, http.StatusServiceUnavailable, CodeUpstreamFail, "upstream unavailable")
 	default:
 		h.writeError(c, http.StatusInternalServerError, CodeInternal, "internal sync error")
 	}
@@ -109,4 +121,76 @@ func (h *Handler) Status(c *gin.Context) {
 		"success": true,
 		"data":    result,
 	})
+}
+
+func queryLimit(c *gin.Context) int {
+	raw := c.Query("limit")
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n <= 0 {
+		return defaultReplayBatch
+	}
+	return n
+}
+
+// Mapping handles GET /sync/mapping including the runtime mode triple.
+func (h *Handler) Mapping(c *gin.Context) {
+	result, err := h.service.Mapping(c.Request.Context())
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
+// Jobs handles GET /sync/jobs.
+func (h *Handler) Jobs(c *gin.Context) {
+	jobs, err := h.service.Jobs(c.Request.Context(), queryLimit(c))
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
+		"jobs": jobs, "request_id": h.requestID(c),
+	}})
+}
+
+// DeadLetters handles GET /sync/deadletter.
+func (h *Handler) DeadLetters(c *gin.Context) {
+	jobs, err := h.service.DeadLetters(c.Request.Context(), queryLimit(c))
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
+		"jobs": jobs, "request_id": h.requestID(c),
+	}})
+}
+
+// Blocked handles GET /sync/blocked (blocked + denied combined view).
+func (h *Handler) Blocked(c *gin.Context) {
+	jobs, err := h.service.Blocked(c.Request.Context(), queryLimit(c))
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
+		"jobs": jobs, "request_id": h.requestID(c),
+	}})
+}
+
+// Retry handles POST /sync/retry with a failed/dead job_id.
+func (h *Handler) Retry(c *gin.Context) {
+	var req struct {
+		JobID string `json:"job_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.writeError(c, http.StatusBadRequest, CodeInvalidParam, "invalid request body: "+err.Error())
+		return
+	}
+	result, err := h.service.Retry(c.Request.Context(), req.JobID)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": result})
 }

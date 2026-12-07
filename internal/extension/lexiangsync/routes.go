@@ -19,4 +19,10 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	grp := r.Group("/sync")
 	grp.POST("/trigger", g.Admin(), h.Trigger)
 	grp.GET("/status", g.Viewer(), h.Status)
+	grp.GET("/mapping", g.Viewer(), h.Mapping)
+	grp.GET("/jobs", g.Viewer(), h.Jobs)
+	grp.GET("/deadletter", g.Viewer(), h.DeadLetters)
+	grp.GET("/blocked", g.Viewer(), h.Blocked)
+	// Retry is an explicit operator action: Admin only, never Viewer.
+	grp.POST("/retry", g.Admin(), h.Retry)
 }

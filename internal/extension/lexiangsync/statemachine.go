@@ -17,6 +17,7 @@ var allowedTransitions = map[State]map[State]bool{
 		StateSkipped: true,
 		StateFailed:  true,
 		StateBlocked: true,
+		StateDenied:  true,
 		StateDead:    true,
 	},
 	StateFailed: {
@@ -68,7 +69,7 @@ func ResultForState(s State) Result {
 		return ResultBlocked
 	case StateDenied:
 		return ResultDenied
-	case StateDead:
+	case StateFailed, StateDead:
 		return ResultFailed
 	default:
 		return ResultNone

@@ -2,9 +2,11 @@ package lexiangsync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -146,6 +148,39 @@ func (r *RealSourceReader) validate(sType SourceType, sourceID string) error {
 // loadKnowledgeAndVersion applies the full visibility filter in one query and
 // derives the monotonic version from updated_at. Reading the row once keeps
 // LatestVersion and Read consistent even if the source is updated concurrently.
+func (r *RealSourceReader) hasColumn(table, column string) bool {
+	if r.db == nil {
+		return false
+	}
+	cols, err := r.db.Migrator().ColumnTypes(table)
+	if err != nil {
+		return false
+	}
+	for _, col := range cols {
+		if strings.EqualFold(col.Name(), column) {
+			return true
+		}
+	}
+	return false
+}
+
+// maxContentRevision is the authoritative change signal for v2 rows: a
+// edit/rollback increments chunks.content_revision even when updated_at does
+// not change. Legacy rows (no column or all zeroes) keep the v1 timestamp.
+func (r *RealSourceReader) maxContentRevision(ctx context.Context, sourceID string) int64 {
+	if !r.hasColumn("chunks", "content_revision") {
+		return 0
+	}
+	var revision int64
+	err := r.db.WithContext(ctx).Table("chunks").
+		Where("tenant_id = ? AND knowledge_id = ? AND deleted_at IS NULL", r.tenantID, sourceID).
+		Select("COALESCE(MAX(content_revision), 0)").Scan(&revision).Error
+	if err != nil {
+		return 0
+	}
+	return revision
+}
+
 func (r *RealSourceReader) loadKnowledgeAndVersion(ctx context.Context, sType SourceType, sourceID string) (*types.Knowledge, int64, error) {
 	if err := r.validate(sType, sourceID); err != nil {
 		return nil, 0, err
@@ -166,6 +201,9 @@ func (r *RealSourceReader) loadKnowledgeAndVersion(ctx context.Context, sType So
 		return nil, 0, fmt.Errorf("lexiangsync: query knowledge %q: %w", sourceID, err)
 	}
 	version := knowledge.UpdatedAt.Unix()
+	if revision := r.maxContentRevision(ctx, sourceID); revision > 0 {
+		version = revision
+	}
 	if version <= 0 {
 		return nil, 0, fmt.Errorf("%w: knowledge %q has a non-positive updated_at", ErrSourceNotFound, sourceID)
 	}
@@ -207,6 +245,91 @@ func (r *RealSourceReader) loadBody(ctx context.Context, sourceID string) (strin
 	return strings.Join(parts, "\n\n"), nil
 }
 
+// loadSections reads the already-generated summary/FAQ chunks and attachment
+// metadata. It never calls a model: the sync chain is a pure搬运 of existing
+// WeKnora artifacts. Legacy schemas simply yield empty sections (v1 path).
+func (r *RealSourceReader) loadSections(ctx context.Context, knowledge *types.Knowledge) (string, []FAQItem, []AttachmentRef, int) {
+	if knowledge == nil {
+		return "", nil, nil, 0
+	}
+	type sectionRow struct {
+		ChunkType string `gorm:"column:chunk_type"`
+		Content   string `gorm:"column:content"`
+		Source    string `gorm:"column:source_content"`
+		Revision  int    `gorm:"column:content_revision"`
+	}
+	var rows []sectionRow
+	query := r.db.WithContext(ctx).Table("chunks").
+		Where("tenant_id = ? AND knowledge_id = ? AND deleted_at IS NULL AND is_enabled = ? AND chunk_type IN ?",
+			r.tenantID, knowledge.ID, true, []string{types.ChunkTypeSummary, types.ChunkTypeFAQ}).
+		Order("chunk_index ASC")
+	if r.hasColumn("chunks", "content_revision") {
+		query = query.Select("chunk_type, content, source_content, content_revision")
+	} else {
+		query = query.Select("chunk_type, content, source_content")
+	}
+	if err := query.Find(&rows).Error; err != nil {
+		return "", nil, nil, 0
+	}
+	summaryParts := make([]string, 0, len(rows))
+	faqParts := make([]string, 0, len(rows))
+	maxRevision := 0
+	for _, row := range rows {
+		if row.Revision > maxRevision {
+			maxRevision = row.Revision
+		}
+		text := row.Content
+		if strings.TrimSpace(row.Source) != "" {
+			text = row.Source
+		}
+		switch row.ChunkType {
+		case types.ChunkTypeSummary:
+			if strings.TrimSpace(text) != "" {
+				summaryParts = append(summaryParts, text)
+			}
+		case types.ChunkTypeFAQ:
+			faqParts = append(faqParts, text)
+		}
+	}
+	refs := make([]AttachmentRef, 0, 1)
+	if knowledge.FilePath != "" && knowledge.FileName != "" {
+		ext := strings.ToLower(filepath.Ext(knowledge.FileName))
+		if allowedAttachmentExt[ext] {
+			refs = append(refs, AttachmentRef{
+				Name: knowledge.FileName, Ext: ext, SizeBytes: knowledge.FileSize,
+				SourceRef: knowledge.FilePath,
+			})
+		}
+	}
+	return strings.Join(summaryParts, "\n\n"), ParseFAQs(faqParts), refs, maxRevision
+}
+
+// classificationFromKnowledge reads the configured classification value from
+// user-authored custom metadata. An absent or malformed value is RESTRICTED
+// and never silently treated as public.
+func classificationFromKnowledge(knowledge *types.Knowledge, path string) string {
+	if knowledge == nil || len(knowledge.CustomMetadata) == 0 {
+		return ""
+	}
+	var meta map[string]any
+	if json.Unmarshal([]byte(knowledge.CustomMetadata), &meta) != nil {
+		return ClassificationRestricted
+	}
+	parts := strings.Split(path, ".")
+	if len(parts) == 0 || parts[0] == "" {
+		parts = strings.Split(ClassificationPathDefault, ".")
+	}
+	var raw any = meta
+	for _, part := range parts {
+		next, ok := lookupPathValue(raw, part)
+		if !ok {
+			return ClassificationRestricted
+		}
+		raw = next
+	}
+	return classificationValue(raw)
+}
+
 // containsControlledMarker checks the deny markers case-insensitively. The
 // same marker set is used by the readback gate so a controlled document can
 // never be relabelled as public by this reader.
@@ -245,7 +368,12 @@ func (r *RealSourceReader) Read(ctx context.Context, sType SourceType, sourceID 
 	if controlled {
 		label = "controlled"
 	}
-	return &SourceRecord{
+	summary, faqs, refs, revision := r.loadSections(ctx, knowledge)
+	classification := classificationFromKnowledge(knowledge, ClassificationPathDefault)
+	if controlled {
+		classification = ClassificationRestricted
+	}
+	record := &SourceRecord{
 		SourceType: sType,
 		SourceID:   sourceID,
 		Version:    latest,
@@ -259,5 +387,21 @@ func (r *RealSourceReader) Read(ctx context.Context, sType SourceType, sourceID 
 			"knowledge_base_id": knowledge.KnowledgeBaseID,
 			"file_type":         knowledge.FileType,
 		},
-	}, nil
+	}
+	// Only emit v2 fields when the row actually carries custom metadata. A
+	// legacy row with no classification stays v1 and is never auto-overwritten
+	// by the four-section composer.
+	if classification != "" {
+		record.TenantID = r.tenantID
+		record.KBID = knowledge.KnowledgeBaseID
+		record.Summary = summary
+		record.FAQs = faqs
+		record.AttachmentRefs = refs
+		record.ContentRevision = revision
+		record.Classification = classification
+		record.Metadata["custom_metadata"] = map[string]any{
+			"classification": classification,
+		}
+	}
+	return record, nil
 }

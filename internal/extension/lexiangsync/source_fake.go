@@ -157,8 +157,22 @@ func toRecord(f *fakeFixture, version int64) *SourceRecord {
 		Body:       content.Body,
 		UpdatedAt:  content.UpdatedAt,
 		Controlled: f.Controlled,
+		Classification: func() string {
+			if f.Controlled {
+				return ClassificationRestricted
+			}
+			return ClassificationPublic
+		}(),
 		Metadata: map[string]any{
 			ControlLabelKey: control,
+			"custom_metadata": map[string]any{
+				"classification": func() string {
+					if f.Controlled {
+						return ClassificationRestricted
+					}
+					return ClassificationPublic
+				}(),
+			},
 			// Deliberately unstable across calls: it must not affect the hash.
 			"trace_id":   fmt.Sprintf("fake-trace-%d", version),
 			"source_ref": "fixture://" + string(f.SourceType) + "/" + f.SourceID,

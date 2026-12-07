@@ -166,7 +166,7 @@ func TestSQLServiceCreateAndDenyAgainstRealMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, err = svc.Status(ctx, StatusQuery{SourceType: SourceKBDocument, SourceID: "controlled-doc-001"})
-	if err != nil || status.State != StateBlocked || status.Decision != DecisionDeny {
+	if err != nil || status.State != StateDenied || status.Decision != DecisionDeny {
 		t.Fatalf("deny path not persisted: %+v err=%v", status, err)
 	}
 	if calls := writer.Calls(); len(calls.Creates) != 1 {

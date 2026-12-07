@@ -356,10 +356,41 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(db *gorm.DB) lexiangsync.AuditSink {
 		return lexiangsync.NewGormAuditSink(db)
 	}))
+	// M1-M4: runtime mode and feature flags are validated once at startup.
+	// In real source+writer mode any disabled guard is a fail-fast error, so
+	// production can never silently lose WAL/hook/reaper/attachment checks.
+	must(container.Provide(func() (lexiangsync.RuntimeMode, error) {
+		mode := lexiangsync.LoadRuntimeMode()
+		if _, err := lexiangsync.LoadFeatureFlags(mode); err != nil {
+			return lexiangsync.RuntimeMode{}, err
+		}
+		return mode, nil
+	}))
+	must(container.Provide(func(mode lexiangsync.RuntimeMode) (lexiangsync.FeatureFlags, error) {
+		return lexiangsync.LoadFeatureFlags(mode)
+	}))
+	must(container.Invoke(func(lexiangsync.RuntimeMode, lexiangsync.FeatureFlags) {}))
 	must(container.Provide(func(store lexiangsync.Store, source lexiangsync.SourceReader,
 		normalizer lexiangsync.Normalizer, gate lexiangsync.ComplianceGate,
-		writer lexiangsync.LexiangWriter, audit lexiangsync.AuditSink) lexiangsync.Service {
-		return lexiangsync.NewService(store, source, normalizer, gate, writer, audit)
+		writer lexiangsync.LexiangWriter, audit lexiangsync.AuditSink,
+		mode lexiangsync.RuntimeMode, flags lexiangsync.FeatureFlags) lexiangsync.Service {
+		opts := []lexiangsync.ServiceOption{lexiangsync.WithRuntimeMode(mode)}
+		if !flags.WAL {
+			opts = append(opts, lexiangsync.WithWALDisabled())
+		}
+		return lexiangsync.NewService(store, source, normalizer, gate, writer, audit, opts...)
+	}))
+	must(container.Invoke(func(s lexiangsync.Service, store lexiangsync.Store,
+		source lexiangsync.SourceReader, flags lexiangsync.FeatureFlags, mode lexiangsync.RuntimeMode) {
+		if flags.Hook && mode.Effective == lexiangsync.ModeReal {
+			lexiangsync.RegisterCompletionHook(lexiangsync.NewCompletionHook(s))
+		}
+		if flags.Reaper && mode.Effective == lexiangsync.ModeReal {
+			if extended, ok := store.(lexiangsync.ExtendedStore); ok {
+				reaper := lexiangsync.NewChecksumReaper(extended, source, s)
+				reaper.Start(context.Background())
+			}
+		}
 	}))
 	must(container.Provide(lexiangsync.NewHandler))
 	must(container.Provide(service.NewSpanTracker))

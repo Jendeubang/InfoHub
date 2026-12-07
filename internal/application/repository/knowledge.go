@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/common"
+	"github.com/Tencent/WeKnora/internal/extension/lexiangsync/hookbus"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
@@ -708,6 +709,14 @@ func (r *knowledgeRepository) FinalizeSubtask(
 	if err != nil {
 		return 0, false, err
 	}
+	if promoted {
+		// M4: notify the outbound sync extension after the promote committed.
+		// Best effort only: a sync hook failure must never roll back a parse.
+		var owner struct{ TenantID uint64 }
+		_ = r.db.WithContext(ctx).Model(&types.Knowledge{}).
+			Select("tenant_id").Where("id = ?", id).Take(&owner).Error
+		hookbus.Notify(ctx, owner.TenantID, id)
+	}
 
 	// 3) Best-effort re-read of the new count for diagnostics/return value
 	//    only. This read may be replica-stale and is intentionally NOT used
@@ -815,7 +824,14 @@ func (r *knowledgeRepository) CompleteProcessingWithoutSubtasks(ctx context.Cont
 			"processed_at":           now,
 			"updated_at":             now,
 		})
-	return res.RowsAffected > 0, res.Error
+	completed := res.Error == nil && res.RowsAffected > 0
+	if completed {
+		var owner struct{ TenantID uint64 }
+		_ = r.db.WithContext(ctx).Model(&types.Knowledge{}).
+			Select("tenant_id").Where("id = ?", id).Take(&owner).Error
+		hookbus.Notify(ctx, owner.TenantID, id)
+	}
+	return completed, res.Error
 }
 
 // CountKnowledgeByKnowledgeBaseID counts the number of knowledge items in a knowledge base

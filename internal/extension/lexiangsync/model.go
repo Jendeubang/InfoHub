@@ -6,6 +6,8 @@
 package lexiangsync
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -77,10 +79,82 @@ const (
 	ArtifactMappingID     = "message_artifact_fixed"
 	FixedConflictPolicy   = "overwrite"
 	ChecksumAlgorithm     = "sha256"
+	// PayloadVersion is the legacy single-body semantic hash. M1 introduced
+	// PayloadVersionV2 for the four-section payload; v1 rows are never
+	// automatically overwritten.
 	PayloadVersion        = "v1"
+	PayloadVersionV2      = "v2"
 	AuditTargetType       = "lexiang_entry"
 	ComplianceLabelPublic = "public"
 	ControlLabelKey       = "control_label"
+
+	// ClassificationPathDefault is the configurable classification field path.
+	// Missing, malformed or non-PUBLIC values are RESTRICTED (fail-closed).
+	ClassificationPathDefault = "custom_metadata.classification"
+	ClassificationPublic      = "PUBLIC"
+	ClassificationRestricted  = "RESTRICTED"
+
+	// Attachment whitelist. Uploading bytes is a later workstream; metadata
+	// validation and FormatReject classification live here.
+	MaxAttachmentBytes = 20 * 1024 * 1024
+	AuditRetentionDays = 180
+)
+
+// ContentType is one of the four authoritative mapped content sections.
+// Every real-mode mapping must contain all four; subsets are a 40001.
+type ContentType string
+
+const (
+	ContentTypeBody       ContentType = "body"
+	ContentTypeSummary    ContentType = "summary"
+	ContentTypeFAQ        ContentType = "faq"
+	ContentTypeAttachment ContentType = "attachment"
+)
+
+// AllContentTypes is the exact set required by a real mapping.
+var AllContentTypes = []ContentType{
+	ContentTypeBody, ContentTypeSummary, ContentTypeFAQ, ContentTypeAttachment,
+}
+
+// AllContentTypesSelected reports whether got contains exactly the four
+// authoritative content types, without duplicates or unknowns.
+func AllContentTypesSelected(got []ContentType) bool {
+	if len(got) != len(AllContentTypes) {
+		return false
+	}
+	seen := make(map[ContentType]bool, len(got))
+	for _, ct := range got {
+		if !seen[ct] && ct != ContentTypeBody && ct != ContentTypeSummary &&
+			ct != ContentTypeFAQ && ct != ContentTypeAttachment {
+			return false
+		}
+		seen[ct] = true
+	}
+	for _, ct := range AllContentTypes {
+		if !seen[ct] {
+			return false
+		}
+	}
+	return true
+}
+
+// SectionReason values are stable, sanitized and never carry document text.
+const (
+	ReasonNoSourceArtifact = "no_source_artifact"
+	ReasonFormatReject     = "format_reject"
+	ReasonComplianceDeny   = "compliance_deny"
+	ReasonUpstreamFailure  = "upstream_failure"
+	ReasonWALFailure       = "wal_failure"
+)
+
+// Error codes use the frozen numeric set. 40902 is deliberately absent.
+const (
+	CodeRateLimit = 42901
+	CodeWAL       = 50002
+	CodeUpstream  = 50301
+
+	ModeFake = "fake"
+	ModeReal = "real"
 )
 
 var (
@@ -94,22 +168,48 @@ var (
 	ErrTargetOutOfWhitelist = errors.New("lexiangsync: target outside fixed whitelist")
 	ErrInFlight             = errors.New("lexiangsync: sync job already in flight")
 	ErrConflict             = errors.New("lexiangsync: optimistic lock conflict")
+	ErrMappingUnconfirmed   = errors.New("lexiangsync: mapping is not sync_confirmed")
+	ErrMappingConflict      = errors.New("lexiangsync: conflicting mapping")
+	ErrFormatReject         = errors.New("lexiangsync: attachment format rejected")
+	ErrUpstreamUnavailable  = errors.New("lexiangsync: upstream unavailable (50301)")
+	ErrWALFailed            = errors.New("lexiangsync: WAL transaction failed (50002)")
+	ErrRateLimited          = errors.New("lexiangsync: rate limited (42901)")
 )
 
-// SyncTarget is the fixed destination of a source type.
+// SyncTarget is the destination of a source. The first three fields keep the
+// original wire shape; the rest carry the KB-dimension mapping used by the
+// multi-library extension. Zero TenantID/KBID means the legacy fixed target.
 type SyncTarget struct {
-	MappingID     string `json:"mapping_id"`
-	SpaceID       string `json:"space_id"`
-	ParentEntryID string `json:"parent_entry_id"`
+	MappingID     string        `json:"mapping_id"`
+	SpaceID       string        `json:"space_id"`
+	ParentEntryID string        `json:"parent_entry_id"`
+	SourceType    SourceType    `json:"source_type,omitempty"`
+	TenantID      uint64        `json:"tenant_id,omitempty"`
+	KBID          string        `json:"kb_id,omitempty"`
+	ContentTypes  []ContentType `json:"content_types,omitempty"`
+	SyncConfirmed bool          `json:"sync_confirmed,omitempty"`
+	// ClassificationPath overrides ClassificationPathDefault when non-empty.
+	ClassificationPath string `json:"classification_path,omitempty"`
 }
 
-// FixedTarget returns the frozen target for a validated source type.
+// FixedTarget returns the frozen target for a validated source type. It is
+// also the seed/compatibility target: all four content types are mandatory
+// and the mapping is implicitly confirmed (legacy seed rows).
 func FixedTarget(sType SourceType) (SyncTarget, error) {
+	typesCopy := append([]ContentType(nil), AllContentTypes...)
 	switch sType {
 	case SourceKBDocument:
-		return SyncTarget{KBDocumentMappingID, FixedSpaceID, KBDocumentParentID}, nil
+		return SyncTarget{
+			MappingID: KBDocumentMappingID, SpaceID: FixedSpaceID,
+			ParentEntryID: KBDocumentParentID, ContentTypes: typesCopy,
+			SyncConfirmed: true,
+		}, nil
 	case SourceArtifact:
-		return SyncTarget{ArtifactMappingID, FixedSpaceID, ArtifactParentID}, nil
+		return SyncTarget{
+			MappingID: ArtifactMappingID, SpaceID: FixedSpaceID,
+			ParentEntryID: ArtifactParentID, ContentTypes: typesCopy,
+			SyncConfirmed: true,
+		}, nil
 	default:
 		return SyncTarget{}, fmt.Errorf("%w: source_type=%q", ErrInvalidParam, sType)
 	}
@@ -123,6 +223,66 @@ func ValidateSourceType(sType SourceType) error {
 	default:
 		return fmt.Errorf("%w: unsupported source_type %q", ErrInvalidParam, sType)
 	}
+}
+
+// FAQItem is the normalized question/answer pair extracted from a
+// chunk_type=faq chunk. FAQ JSON keys are question/answer; no model call is
+// involved anywhere in the sync chain.
+type FAQItem struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+}
+
+// AttachmentRef is the metadata-only view of one attachment. Byte upload is
+// a later workstream, but whitelist/size validation happens here so a
+// disallowed file can never reach the writer as a FormatReject success.
+type AttachmentRef struct {
+	Name      string `json:"name"`
+	Ext       string `json:"ext"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256,omitempty"`
+	SourceRef string `json:"source_ref,omitempty"`
+}
+
+// ContentSection is one deterministic section of a v2 payload.
+type ContentSection struct {
+	Type ContentType `json:"type"`
+	// Markdown is the normalized section body (without the heading).
+	Markdown string `json:"markdown"`
+	// Hash is sha256 of the section Markdown.
+	Hash string `json:"hash"`
+	// Present is false when the source had no artifact for this section.
+	Present bool `json:"present"`
+	// Items is used by FAQ/attachment sections.
+	Items []string `json:"items,omitempty"`
+}
+
+// ContentResult is the per-section outcome attached to a job/state row.
+// result is never "skipped": absence is a state with result="".
+type ContentResult struct {
+	Type          ContentType `json:"content_type"`
+	State         State       `json:"state"`
+	Result        Result      `json:"result"`
+	Reason        string      `json:"reason,omitempty"`
+	ErrorCode     string      `json:"error_code,omitempty"`
+	TargetEntryID string      `json:"target_entry_id,omitempty"`
+	TargetHash    string      `json:"target_hash,omitempty"`
+}
+
+// RuntimeMode is the effective fake/real mode triple reported by status and
+// mapping endpoints. effective=real only when both source and writer are real.
+type RuntimeMode struct {
+	SourceMode string `json:"source_mode"`
+	WriterMode string `json:"writer_mode"`
+	Effective  string `json:"effective"`
+}
+
+// PageKey is the tenant/kb/source business key. It is computed in Go with
+// SHA-256 (never MD5) and is stable across API, job and audit records.
+func PageKey(tenantID uint64, kbID string, sType SourceType, sourceID string) string {
+	canonical := fmt.Sprintf("%d|%s|%s|%s", tenantID, kbID, string(sType), sourceID)
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:])
 }
 
 // ValidateTarget enforces the fixed target whitelist. Any deviation from the
@@ -203,6 +363,14 @@ type StatusQuery struct {
 	SourceID   string     `form:"source_id" binding:"required"`
 }
 
+// MappingResult is the GET /sync/mapping projection. It exposes the effective
+// target per source type plus the runtime mode; no credential ever appears.
+type MappingResult struct {
+	RuntimeMode RuntimeMode              `json:"runtime_mode"`
+	Mappings    []SyncTarget            `json:"mappings"`
+	ModifiedAt  *time.Time              `json:"modified_at,omitempty"`
+}
+
 // TriggerResult is returned immediately after enqueue (before processing).
 type TriggerResult struct {
 	Accepted  bool   `json:"accepted"`
@@ -228,6 +396,14 @@ type StatusResult struct {
 	LastError     string     `json:"last_error,omitempty"`
 	Trigger       Trigger    `json:"trigger"`
 	RequestID     string     `json:"request_id"`
+
+	RuntimeMode    RuntimeMode     `json:"runtime_mode"`
+	ContentResults []ContentResult `json:"content_results,omitempty"`
+	Partial        bool            `json:"partial,omitempty"`
+	ContentRevision int            `json:"content_revision,omitempty"`
+	PageKey        string          `json:"page_key,omitempty"`
+	KBID           string          `json:"kb_id,omitempty"`
+	ErrorCode      string          `json:"error_code,omitempty"`
 }
 
 // SourceRecord is a read-only view returned by a SourceReader, backed either
@@ -241,6 +417,22 @@ type SourceRecord struct {
 	Metadata   map[string]any
 	UpdatedAt  time.Time
 	Controlled bool
+
+	// v2 fields. Zero values mean the record is a legacy v1 record and must
+	// keep the original single-body behaviour (no automatic overwrite).
+	TenantID        uint64
+	KBID            string
+	Summary         string
+	FAQs            []FAQItem
+	AttachmentRefs  []AttachmentRef
+	ContentRevision int
+	Classification  string
+}
+
+// IsV2 reports whether a record carries the four-section source semantics.
+func (r *SourceRecord) IsV2() bool {
+	return r != nil && (r.KBID != "" || r.ContentRevision > 0 || len(r.FAQs) > 0 ||
+		len(r.AttachmentRefs) > 0 || r.Classification != "")
 }
 
 // SyncPayload is the normalized, compliance-checked input to the writer.
@@ -255,6 +447,16 @@ type SyncPayload struct {
 	Meta       map[string]any
 	Target     SyncTarget
 	Policy     string
+
+	// v2 fields. Sections are ordered body/summary/faq/attachment.
+	PayloadVersion string
+	TenantID       uint64
+	KBID           string
+	PageKey        string
+	TargetEntryID  string
+	Sections       []ContentSection
+	ContentResults []ContentResult
+	Classification string
 }
 
 // WriteResult is the writer's return value (fake and real adapters alike).
@@ -323,6 +525,13 @@ type AuditRecord struct {
 	AlertID    string
 	Details    map[string]any
 	CreatedAt  time.Time
+
+	// Status is the WAL lifecycle of the audit row: pending/committed/aborted.
+	// Watermark is the before-hash of an overwrite; deny rows never carry it.
+	Status                string
+	Watermark             string
+	CredentialFingerprint string
+	TenantID              uint64
 }
 
 // SyncState mirrors the authoritative sync_state row shape.
@@ -350,6 +559,15 @@ type SyncState struct {
 	AttemptCount   int
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+
+	ContentResults  []ContentResult `gorm:"-"`
+	Partial         bool            `gorm:"-"`
+	PageKey         string          `gorm:"-"`
+	KBID            string          `gorm:"-"`
+	ErrorCode       string          `gorm:"-"`
+	OverwriteBefore string          `gorm:"-"`
+	OverwriteAfter  string          `gorm:"-"`
+	LastCheckedAt   *time.Time      `gorm:"-"`
 }
 
 // SyncJob mirrors the authoritative sync_job row shape.
@@ -377,4 +595,9 @@ type SyncJob struct {
 	RowVersion    int64
 	CreatedAt     time.Time
 	FinishedAt    *time.Time
+
+	ContentResults []ContentResult `gorm:"-"`
+	Partial        bool            `gorm:"-"`
+	PageKey        string          `gorm:"-"`
+	KBID           string          `gorm:"-"`
 }
