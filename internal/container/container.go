@@ -40,6 +40,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	lexiangadapter "github.com/Tencent/WeKnora/internal/application/adapter/lexiang"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	dorisRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/doris"
 	elasticsearchRepoV7 "github.com/Tencent/WeKnora/internal/application/repository/retriever/elasticsearch/v7"
@@ -79,13 +80,13 @@ import (
 	"github.com/Tencent/WeKnora/internal/event"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
+	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/extension/chatdigest"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/intentfix"
-	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
@@ -328,16 +329,23 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(batchimport.NewService))
 	must(container.Provide(batchimport.NewHandler))
-	// WeKnora → 乐享单向同步最小切片：GORM 薄仓储 + 可注入 fake 端口。
-	// SourceReader 完全走内置非受控/受控 fixture，不读取 knowledges/message_artifacts；
-	// LexiangWriter 为记录型 fake，不发起网络请求、不读取凭证。
+	// WeKnora → 乐享单向同步：GORM 薄仓储 + 可注入端口。
+	// SourceReader 仍走内置非受控/受控 fixture，不读取 knowledges/message_artifacts。
+	// LexiangWriter 由 LEXIANG_SYNC_WRITER_MODE 选择：fake（默认，行为不变）或
+	// 真实 MCP Streamable HTTP 适配器。real 模式缺凭证时构造返回 error，
+	// 经 must(Invoke) 直接终止容器启动，绝不静默回退到 fake。
 	must(container.Provide(func(db *gorm.DB) lexiangsync.Store {
 		return lexiangsync.NewSQLStore(db)
 	}))
 	must(container.Provide(func() lexiangsync.SourceReader { return lexiangsync.NewFakeSourceReader() }))
 	must(container.Provide(func() lexiangsync.Normalizer { return lexiangsync.NewNormalizer() }))
 	must(container.Provide(func() lexiangsync.ComplianceGate { return lexiangsync.NewStaticGate() }))
-	must(container.Provide(func() lexiangsync.LexiangWriter { return lexiangsync.NewFakeWriter() }))
+	must(container.Provide(func() (lexiangsync.LexiangWriter, error) {
+		return lexiangadapter.NewWriterFromEnv()
+	}))
+	// Force construction during BuildContainer so a misconfigured real writer
+	// fails fast instead of surfacing lazily on the first sync job.
+	must(container.Invoke(func(lexiangsync.LexiangWriter) {}))
 	must(container.Provide(func(db *gorm.DB) lexiangsync.AuditSink {
 		return lexiangsync.NewGormAuditSink(db)
 	}))

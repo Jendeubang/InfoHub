@@ -18,8 +18,8 @@ import (
 type SourceType string
 
 const (
-	SourceKBDocument  SourceType = "kb_document"
-	SourceArtifact    SourceType = "message_artifact"
+	SourceKBDocument SourceType = "kb_document"
+	SourceArtifact   SourceType = "message_artifact"
 )
 
 // Trigger is the authoritative trigger value. Manual HTTP triggers are
@@ -73,9 +73,9 @@ const (
 	FixedSpaceID          = "5b0cd5742a304abf8a93c8c6b3b04d75"
 	KBDocumentParentID    = "a378704bfd224be78ebe84621a15b9a5"
 	ArtifactParentID      = "3dcf76f7dda841febcf7c7fed5844ffc"
-	KBDocumentMappingID  = "kb_document_fixed"
-	ArtifactMappingID    = "message_artifact_fixed"
-	FixedConflictPolicy  = "overwrite"
+	KBDocumentMappingID   = "kb_document_fixed"
+	ArtifactMappingID     = "message_artifact_fixed"
+	FixedConflictPolicy   = "overwrite"
 	ChecksumAlgorithm     = "sha256"
 	PayloadVersion        = "v1"
 	AuditTargetType       = "lexiang_entry"
@@ -84,16 +84,16 @@ const (
 )
 
 var (
-	ErrInvalidParam        = errors.New("lexiangsync: invalid parameter")
-	ErrSourceNotFound      = errors.New("lexiangsync: source not found")
-	ErrMappingNotFound     = errors.New("lexiangsync: sync target mapping not found")
-	ErrStateNotFound       = errors.New("lexiangsync: sync state not found")
-	ErrJobNotFound         = errors.New("lexiangsync: sync job not found")
-	ErrComplianceDenied    = errors.New("lexiangsync: compliance denied (fail-closed)")
-	ErrForbidden           = errors.New("lexiangsync: forbidden")
+	ErrInvalidParam         = errors.New("lexiangsync: invalid parameter")
+	ErrSourceNotFound       = errors.New("lexiangsync: source not found")
+	ErrMappingNotFound      = errors.New("lexiangsync: sync target mapping not found")
+	ErrStateNotFound        = errors.New("lexiangsync: sync state not found")
+	ErrJobNotFound          = errors.New("lexiangsync: sync job not found")
+	ErrComplianceDenied     = errors.New("lexiangsync: compliance denied (fail-closed)")
+	ErrForbidden            = errors.New("lexiangsync: forbidden")
 	ErrTargetOutOfWhitelist = errors.New("lexiangsync: target outside fixed whitelist")
-	ErrInFlight            = errors.New("lexiangsync: sync job already in flight")
-	ErrConflict            = errors.New("lexiangsync: optimistic lock conflict")
+	ErrInFlight             = errors.New("lexiangsync: sync job already in flight")
+	ErrConflict             = errors.New("lexiangsync: optimistic lock conflict")
 )
 
 // SyncTarget is the fixed destination of a source type.
@@ -257,11 +257,52 @@ type SyncPayload struct {
 	Policy     string
 }
 
-// WriteResult is the fake writer's return value.
+// WriteResult is the writer's return value (fake and real adapters alike).
 type WriteResult struct {
 	EntryID    string
 	Markdown   string
 	TargetHash string
+}
+
+// PartialWriteError reports a create whose target entry really exists but
+// whose body could not be confirmed written. EntryID is the authoritative
+// remote id and must be persisted by Service.ProcessOne so a later replay can
+// resume with UpdatePage instead of creating a duplicate entry. The error
+// text never carries markdown, credentials or raw remote bodies.
+type PartialWriteError struct {
+	EntryID string
+	Err     error
+}
+
+func (e *PartialWriteError) Error() string {
+	if e == nil {
+		return "lexiangsync: partial write"
+	}
+	if e.Err == nil {
+		return "lexiangsync: partial write entry=" + e.EntryID
+	}
+	return "lexiangsync: partial write entry=" + e.EntryID + ": " + e.Err.Error()
+}
+
+func (e *PartialWriteError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// NewPartialWriteError wraps a writer failure with the confirmed entry id.
+func NewPartialWriteError(entryID string, err error) error {
+	return &PartialWriteError{EntryID: entryID, Err: err}
+}
+
+// AsPartialWriteError extracts the confirmed entry id from a writer error.
+func AsPartialWriteError(err error) (*PartialWriteError, bool) {
+	var partial *PartialWriteError
+	if errors.As(err, &partial) && partial != nil && partial.EntryID != "" {
+		return partial, true
+	}
+	return nil, false
 }
 
 // AuditRecord is the sink-agnostic audit payload; the GORM sink maps it into
@@ -286,29 +327,29 @@ type AuditRecord struct {
 
 // SyncState mirrors the authoritative sync_state row shape.
 type SyncState struct {
-	ID              uint64
-	SourceType      SourceType
-	SourceID        string
-	MappingID       string
-	SourceVersion   string
-	SourceHash      string
-	TargetHash      string
-	TargetSpaceID   string
-	TargetParentID  string
-	TargetEntryID   string
-	State           State
-	Trigger         Trigger
-	ConflictPolicy  string
-	Result          Result
-	Decision        Decision
-	LastError       string
-	LastAuditID     *uint64
-	LastSyncAt      *time.Time
-	RowVersion      int64
-	RetryCount      int
-	AttemptCount    int
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID             uint64
+	SourceType     SourceType
+	SourceID       string
+	MappingID      string
+	SourceVersion  string
+	SourceHash     string
+	TargetHash     string
+	TargetSpaceID  string
+	TargetParentID string
+	TargetEntryID  string
+	State          State
+	Trigger        Trigger
+	ConflictPolicy string
+	Result         Result
+	Decision       Decision
+	LastError      string
+	LastAuditID    *uint64
+	LastSyncAt     *time.Time
+	RowVersion     int64
+	RetryCount     int
+	AttemptCount   int
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // SyncJob mirrors the authoritative sync_job row shape.

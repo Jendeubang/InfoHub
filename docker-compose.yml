@@ -408,6 +408,26 @@ services:
       # 已废弃：解析模式改在数据源编辑页按数据源配置（默认 blocks）。此变量仅在
       # 数据源未配置 parse_mode 时回退读取并打印弃用警告，后续版本将移除。
       - FEISHU_DOCX_PARSE_MODE=${FEISHU_DOCX_PARSE_MODE:-}
+      # ========== 乐享知识库同步 → 真实 MCP 适配器（可选）==========
+      # writer 模式：fake（默认，行为与现状一致，不发真实出站调用、不读凭证）
+      # / real（走真实乐享 MCP；必填 LEXIANG_MCP_TOKEN 与 COMPANY_FROM）。
+      # 凭证只从进程环境读取——Go 适配器不读 .env 文件，本处由 compose 的
+      # env_file / env substitution 负责把宿主机环境注入容器；真实值不得提交。
+      # 出站网络需放行 mcp.lexiang-app.com:443（compose 网络模型不在本次改动范围，
+      # 如启用了白名单请在部署层单独放行）。
+      - LEXIANG_SYNC_WRITER_MODE=${LEXIANG_SYNC_WRITER_MODE:-fake}
+      - LEXIANG_MCP_TOKEN=${LEXIANG_MCP_TOKEN:-}
+      - COMPANY_FROM=${COMPANY_FROM:-}
+      - LEXIANG_MCP_ENDPOINT=${LEXIANG_MCP_ENDPOINT:-https://mcp.lexiang-app.com/mcp}
+      # 连接/请求超时与重试退避均为 Go duration；ratelimit 留空走代码默认。
+      - LEXIANG_MCP_CONNECT_TIMEOUT=${LEXIANG_MCP_CONNECT_TIMEOUT:-3s}
+      - LEXIANG_MCP_REQUEST_TIMEOUT=${LEXIANG_MCP_REQUEST_TIMEOUT:-15s}
+      - LEXIANG_MCP_MAX_RETRIES=${LEXIANG_MCP_MAX_RETRIES:-8}
+      - LEXIANG_MCP_RETRY_BASE=${LEXIANG_MCP_RETRY_BASE:-5s}
+      - LEXIANG_MCP_RETRY_MAX=${LEXIANG_MCP_RETRY_MAX:-15m}
+      - LEXIANG_MCP_CIRCUIT_THRESHOLD=${LEXIANG_MCP_CIRCUIT_THRESHOLD:-10}
+      - LEXIANG_MCP_CIRCUIT_OPEN=${LEXIANG_MCP_CIRCUIT_OPEN:-30s}
+      - LEXIANG_MCP_RATE_RPS=${LEXIANG_MCP_RATE_RPS:-}
     depends_on:
       redis:
         condition: service_started

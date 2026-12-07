@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -169,12 +170,22 @@ func (s *ServiceImpl) Status(ctx context.Context, q StatusQuery) (*StatusResult,
 	}, nil
 }
 
+// Second line of defence for persisted errors. Even if a future adapter
+// wraps a raw transport error, no absolute URL or company_from query may
+// reach sync_job/sync_state.last_error (or the Status API that reads it).
+var (
+	storedURLPattern         = regexp.MustCompile(`https?://\S+`)
+	storedCompanyFromPattern = regexp.MustCompile(`(?i)company_from=\S+`)
+)
+
 func sanitizeError(err error) string {
 	if err == nil {
 		return ""
 	}
 	text := strings.ReplaceAll(err.Error(), "\n", " ")
 	text = strings.ReplaceAll(text, "\r", " ")
+	text = storedURLPattern.ReplaceAllString(text, "[url-redacted]")
+	text = storedCompanyFromPattern.ReplaceAllString(text, "[redacted]")
 	if len(text) > maxStoredErrorLength {
 		text = text[:maxStoredErrorLength]
 	}
@@ -310,6 +321,54 @@ func (s *ServiceImpl) ProcessOne(ctx context.Context, job *SyncJob) error {
 	// as to audit_logs.details (current decision on state, per-job on job).
 	job.Decision, st.Decision = DecisionAllow, DecisionAllow
 
+	// Resume path: a previous CreateEntry reported PartialWriteError. The
+	// remote entry is real but its semantic hash was never committed, so a
+	// replay must finish that page with UpdatePage rather than create a
+	// duplicate. The readback gate runs before the overwrite, same as any
+	// other overwrite in this service.
+	if st.TargetEntryID != "" && st.SourceHash == "" {
+		job.TargetEntryID = st.TargetEntryID
+		readback, _, readErr := s.writer.ReadPageMarkdown(ctx, st.TargetEntryID)
+		if readErr != nil {
+			return s.finish(ctx, job, st, StateFailed, readErr, "READBACK", started)
+		}
+		rbDecision, rbReason, rbErr := s.gate.CheckReadback(ctx, readback, nil)
+		if rbErr != nil || rbDecision != DecisionAllow {
+			if rbReason == "" {
+				rbReason = "readback compliance failed (fail-closed)"
+			}
+			job.Decision, st.Decision = DecisionDeny, DecisionDeny
+			s.record(ctx, newAuditRecord(AuditActionSyncDenied, job, DecisionDeny,
+				ResultBlocked, StateBlocked, rbReason))
+			return s.finish(ctx, job, st, StateBlocked, nil, "COMPLIANCE_READBACK", started)
+		}
+		write, err := s.writer.UpdatePage(ctx, &UpdatePageReq{
+			EntryID: st.TargetEntryID, Markdown: payload.Markdown,
+			BeforeHash: st.TargetHash, AfterHash: sourceHash,
+		})
+		if err != nil {
+			return s.finish(ctx, job, st, StateFailed, err, "WRITE_RESUME", started)
+		}
+		now := time.Now().UTC()
+		job.TargetEntryID = write.EntryID
+		job.TargetHash = write.TargetHash
+		job.Action = "resume"
+		st.SourceVersion = versionStr
+		st.SourceHash = sourceHash
+		st.TargetHash = write.TargetHash
+		st.TargetEntryID = write.EntryID
+		st.TargetSpaceID = target.SpaceID
+		st.TargetParentID = target.ParentEntryID
+		st.MappingID = target.MappingID
+		st.LastSyncAt = &now
+		if err := s.finish(ctx, job, st, StateSynced, nil, "", started); err != nil {
+			return err
+		}
+		s.record(ctx, newAuditRecord(AuditActionEntryCreated, job, DecisionAllow,
+			ResultSuccess, StateSynced, "resumed partial write"))
+		return nil
+	}
+
 	// Idempotency decision (mapping key + version + semantic hash).
 	if st.TargetEntryID != "" && st.SourceHash != "" {
 		job.TargetEntryID = st.TargetEntryID
@@ -354,6 +413,19 @@ func (s *ServiceImpl) ProcessOne(ctx context.Context, job *SyncJob) error {
 		Source: *rec, Hash: sourceHash,
 	})
 	if err != nil {
+		// Preserve the real remote entry id from a partial create. The
+		// semantic hash stays empty on purpose: it is the durable marker
+		// that tells the next replay to resume with UpdatePage.
+		if partial, ok := AsPartialWriteError(err); ok {
+			job.TargetEntryID = partial.EntryID
+			job.Action = "create"
+			st.TargetEntryID = partial.EntryID
+			st.SourceVersion = versionStr
+			st.TargetSpaceID = target.SpaceID
+			st.TargetParentID = target.ParentEntryID
+			st.MappingID = target.MappingID
+			return s.finish(ctx, job, st, StateFailed, err, "WRITE_PARTIAL", started)
+		}
 		return s.finish(ctx, job, st, StateFailed, err, "WRITE", started)
 	}
 	now := time.Now().UTC()

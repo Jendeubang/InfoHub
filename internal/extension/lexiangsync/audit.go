@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	AuditActionEntryCreated  = "lexiangsync.entry_created"
-	AuditActionEntrySkipped  = "lexiangsync.sync_skipped"
-	AuditActionSyncDenied    = "lexiangsync.sync_denied"
-	AuditActionSyncFailed    = "lexiangsync.sync_failed"
+	AuditActionEntryCreated = "lexiangsync.entry_created"
+	AuditActionEntrySkipped = "lexiangsync.sync_skipped"
+	AuditActionSyncDenied   = "lexiangsync.sync_denied"
+	AuditActionSyncFailed   = "lexiangsync.sync_failed"
 )
 
 // MemoryAuditSink is the test/injection default. It records the exact same
@@ -82,18 +82,18 @@ func NewGormAuditSink(db *gorm.DB) *GormAuditSink { return &GormAuditSink{db: db
 var _ AuditSink = (*GormAuditSink)(nil)
 
 type auditRow struct {
-	ID            uint64         `gorm:"column:id;primaryKey;autoIncrement"`
-	TenantID      uint64         `gorm:"column:tenant_id"`
-	ActorUserID   string         `gorm:"column:actor_user_id"`
-	Action        string         `gorm:"column:action"`
-	ScopeType     string         `gorm:"column:scope_type"`
-	ScopeID       string         `gorm:"column:scope_id"`
-	TargetType    string         `gorm:"column:target_type"`
-	TargetID      string         `gorm:"column:target_id"`
-	Outcome       string         `gorm:"column:outcome"`
-	RequestID     string         `gorm:"column:request_id"`
-	Details       types.JSONMap  `gorm:"column:details"`
-	CreatedAt     time.Time      `gorm:"column:created_at"`
+	ID          uint64        `gorm:"column:id;primaryKey;autoIncrement"`
+	TenantID    uint64        `gorm:"column:tenant_id"`
+	ActorUserID string        `gorm:"column:actor_user_id"`
+	Action      string        `gorm:"column:action"`
+	ScopeType   string        `gorm:"column:scope_type"`
+	ScopeID     string        `gorm:"column:scope_id"`
+	TargetType  string        `gorm:"column:target_type"`
+	TargetID    string        `gorm:"column:target_id"`
+	Outcome     string        `gorm:"column:outcome"`
+	RequestID   string        `gorm:"column:request_id"`
+	Details     types.JSONMap `gorm:"column:details"`
+	CreatedAt   time.Time     `gorm:"column:created_at"`
 }
 
 // Record implements AuditSink.

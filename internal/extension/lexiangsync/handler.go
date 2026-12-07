@@ -11,12 +11,12 @@ import (
 
 // Numeric error codes are stable for this endpoint family.
 const (
-	CodeInvalidParam   = 40001
-	CodeCompliance     = 40301
-	CodeForbidden      = 40302
-	CodeNotFound       = 40401
-	CodeConflict       = 40901
-	CodeInternal       = 50001
+	CodeInvalidParam = 40001
+	CodeCompliance   = 40301
+	CodeForbidden    = 40302
+	CodeNotFound     = 40401
+	CodeConflict     = 40901
+	CodeInternal     = 50001
 )
 
 // Handler exposes POST /api/v1/sync/trigger and GET /api/v1/sync/status.

@@ -46,63 +46,63 @@ type mappingRow struct {
 }
 
 type stateRow struct {
-	ID               uint64     `gorm:"column:id;primaryKey;autoIncrement"`
-	SourceType       string     `gorm:"column:source_type"`
-	SourceID         string     `gorm:"column:source_id"`
-	MappingID        string     `gorm:"column:mapping_id"`
-	SourceVersion    string     `gorm:"column:source_version"`
-	SourceHash       string     `gorm:"column:source_hash"`
-	TargetHash       string     `gorm:"column:target_hash"`
-	ChecksumAlgo     string     `gorm:"column:checksum_algorithm"`
-	PayloadVersion   string     `gorm:"column:payload_version"`
-	TargetSpaceID    string     `gorm:"column:target_space_id"`
-	TargetParentID   string     `gorm:"column:target_parent_id"`
-	TargetEntryID    string     `gorm:"column:target_entry_id"`
-	OverwriteBefore  string     `gorm:"column:overwrite_before_hash"`
-	State            string     `gorm:"column:state"`
-	Trigger          string     `gorm:"column:trigger"`
-	ConflictPolicy   string     `gorm:"column:conflict_policy"`
-	Result           string     `gorm:"column:result"`
-	Decision         string     `gorm:"column:decision"`
-	LastError        string     `gorm:"column:last_error"`
-	LastAuditID      *uint64    `gorm:"column:last_audit_id"`
-	RetryCount       int        `gorm:"column:retry_count"`
-	AttemptCount     int        `gorm:"column:attempt_count"`
-	RetryAt          *time.Time `gorm:"column:retry_at"`
-	LastSyncAt       *time.Time `gorm:"column:last_sync_at"`
-	LastCheckedAt    *time.Time `gorm:"column:last_checked_at"`
-	RowVersion       int64      `gorm:"column:row_version"`
-	CreatedAt        time.Time  `gorm:"column:created_at"`
-	UpdatedAt        time.Time  `gorm:"column:updated_at"`
+	ID              uint64     `gorm:"column:id;primaryKey;autoIncrement"`
+	SourceType      string     `gorm:"column:source_type"`
+	SourceID        string     `gorm:"column:source_id"`
+	MappingID       string     `gorm:"column:mapping_id"`
+	SourceVersion   string     `gorm:"column:source_version"`
+	SourceHash      string     `gorm:"column:source_hash"`
+	TargetHash      string     `gorm:"column:target_hash"`
+	ChecksumAlgo    string     `gorm:"column:checksum_algorithm"`
+	PayloadVersion  string     `gorm:"column:payload_version"`
+	TargetSpaceID   string     `gorm:"column:target_space_id"`
+	TargetParentID  string     `gorm:"column:target_parent_id"`
+	TargetEntryID   string     `gorm:"column:target_entry_id"`
+	OverwriteBefore string     `gorm:"column:overwrite_before_hash"`
+	State           string     `gorm:"column:state"`
+	Trigger         string     `gorm:"column:trigger"`
+	ConflictPolicy  string     `gorm:"column:conflict_policy"`
+	Result          string     `gorm:"column:result"`
+	Decision        string     `gorm:"column:decision"`
+	LastError       string     `gorm:"column:last_error"`
+	LastAuditID     *uint64    `gorm:"column:last_audit_id"`
+	RetryCount      int        `gorm:"column:retry_count"`
+	AttemptCount    int        `gorm:"column:attempt_count"`
+	RetryAt         *time.Time `gorm:"column:retry_at"`
+	LastSyncAt      *time.Time `gorm:"column:last_sync_at"`
+	LastCheckedAt   *time.Time `gorm:"column:last_checked_at"`
+	RowVersion      int64      `gorm:"column:row_version"`
+	CreatedAt       time.Time  `gorm:"column:created_at"`
+	UpdatedAt       time.Time  `gorm:"column:updated_at"`
 }
 
 type jobRow struct {
-	ID            uint64     `gorm:"column:id;primaryKey;autoIncrement"`
-	JobID         string     `gorm:"column:job_id"`
-	SourceType    string     `gorm:"column:source_type"`
-	SourceID      string     `gorm:"column:source_id"`
-	MappingID     string     `gorm:"column:mapping_id"`
-	SourceVersion string     `gorm:"column:source_version"`
-	TargetEntryID string     `gorm:"column:target_entry_id"`
-	Action        string     `gorm:"column:action"`
-	Trigger       string     `gorm:"column:trigger"`
-	ConflictPolicy string    `gorm:"column:conflict_policy"`
-	State         string     `gorm:"column:state"`
-	Attempt       int        `gorm:"column:attempt"`
-	RetryCount    int        `gorm:"column:retry_count"`
-	SourceHash    string     `gorm:"column:source_hash"`
-	TargetHash    string     `gorm:"column:target_hash"`
-	Result        string     `gorm:"column:result"`
-	Decision      string     `gorm:"column:decision"`
-	AuditID       *uint64    `gorm:"column:audit_id"`
-	RequestID     string     `gorm:"column:request_id"`
-	ErrorCode     string     `gorm:"column:error_code"`
-	LastError     string     `gorm:"column:last_error"`
-	CostMS        int64      `gorm:"column:cost_ms"`
-	RowVersion    int64      `gorm:"column:row_version"`
-	CreatedAt     time.Time  `gorm:"column:created_at"`
-	UpdatedAt     time.Time  `gorm:"column:updated_at"`
-	FinishedAt    *time.Time `gorm:"column:finished_at"`
+	ID             uint64     `gorm:"column:id;primaryKey;autoIncrement"`
+	JobID          string     `gorm:"column:job_id"`
+	SourceType     string     `gorm:"column:source_type"`
+	SourceID       string     `gorm:"column:source_id"`
+	MappingID      string     `gorm:"column:mapping_id"`
+	SourceVersion  string     `gorm:"column:source_version"`
+	TargetEntryID  string     `gorm:"column:target_entry_id"`
+	Action         string     `gorm:"column:action"`
+	Trigger        string     `gorm:"column:trigger"`
+	ConflictPolicy string     `gorm:"column:conflict_policy"`
+	State          string     `gorm:"column:state"`
+	Attempt        int        `gorm:"column:attempt"`
+	RetryCount     int        `gorm:"column:retry_count"`
+	SourceHash     string     `gorm:"column:source_hash"`
+	TargetHash     string     `gorm:"column:target_hash"`
+	Result         string     `gorm:"column:result"`
+	Decision       string     `gorm:"column:decision"`
+	AuditID        *uint64    `gorm:"column:audit_id"`
+	RequestID      string     `gorm:"column:request_id"`
+	ErrorCode      string     `gorm:"column:error_code"`
+	LastError      string     `gorm:"column:last_error"`
+	CostMS         int64      `gorm:"column:cost_ms"`
+	RowVersion     int64      `gorm:"column:row_version"`
+	CreatedAt      time.Time  `gorm:"column:created_at"`
+	UpdatedAt      time.Time  `gorm:"column:updated_at"`
+	FinishedAt     *time.Time `gorm:"column:finished_at"`
 }
 
 func stateFromRow(r stateRow) *SyncState {
@@ -113,7 +113,7 @@ func stateFromRow(r stateRow) *SyncState {
 		TargetParentID: r.TargetParentID, TargetEntryID: r.TargetEntryID,
 		State: State(r.State), Trigger: Trigger(r.Trigger),
 		ConflictPolicy: r.ConflictPolicy, Result: Result(r.Result),
-		Decision: Decision(r.Decision),
+		Decision:  Decision(r.Decision),
 		LastError: r.LastError, LastAuditID: r.LastAuditID,
 		LastSyncAt: r.LastSyncAt, RowVersion: r.RowVersion,
 		RetryCount: r.RetryCount, AttemptCount: r.AttemptCount,
@@ -296,7 +296,7 @@ func (s *SQLStore) MarkDone(ctx context.Context, job *SyncJob, state *SyncState)
 			Where("job_id = ? AND row_version = ? AND deleted_at IS NULL", job.JobID, job.RowVersion).
 			Updates(map[string]any{
 				"state": string(job.State), "result": string(job.Result),
-				"decision": string(job.Decision),
+				"decision":       string(job.Decision),
 				"source_version": job.SourceVersion, "source_hash": job.SourceHash,
 				"target_hash": job.TargetHash, "target_entry_id": job.TargetEntryID,
 				"attempt": job.Attempt, "retry_count": job.RetryCount,
@@ -316,7 +316,7 @@ func (s *SQLStore) MarkDone(ctx context.Context, job *SyncJob, state *SyncState)
 					string(state.SourceType), state.SourceID, state.RowVersion).
 				Updates(map[string]any{
 					"state": string(state.State), "result": string(state.Result),
-					"decision": string(state.Decision),
+					"decision":       string(state.Decision),
 					"source_version": state.SourceVersion, "source_hash": state.SourceHash,
 					"target_hash": state.TargetHash, "target_entry_id": state.TargetEntryID,
 					"attempt_count": state.AttemptCount, "retry_count": state.RetryCount,
