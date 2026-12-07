@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -242,20 +243,28 @@ func methodLabel(label, method string) string {
 	return method
 }
 
-// CallTool calls a named MCP tool once. On -32601 / "Tool not found" it falls
-// back to the call_tool proxy exactly once. No retry happens here; callers use
-// WithRetry around this method so write paths can reconcile before replay.
+// CallTool calls a named MCP tool once. It falls back to the call_tool proxy
+// exactly once in two cases:
+//   - the direct call fails with -32601 / "Tool not found"; or
+//   - the direct call returns HTTP 200 with result.isError=true and an
+//     "is not allowed" rejection, which is how a restricted lxmcp token
+//     answers a business tool that is only reachable through the proxy.
+//
+// The proxy fallback is budgeted to a single attempt (fellBack) so a second
+// "not allowed" cannot loop. No retry happens here; callers use WithRetry
+// around this method so write paths can reconcile before replay.
 func (c *Client) CallTool(ctx context.Context, tool string, args map[string]any) (*ToolResult, error) {
 	if err := c.ensureInitialized(ctx); err != nil {
 		return nil, err
 	}
+
+	fellBack := false
 	msg, err := c.callToolRPC(ctx, tool, args)
 	if err != nil {
 		var rpcErr *RPCError
 		if errors.As(err, &rpcErr) && rpcErr.toolMissing {
-			msg, err = c.callToolRPC(ctx, "call_tool", map[string]any{
-				"tool_name": tool, "arguments": args,
-			})
+			msg, err = c.callToolProxy(ctx, tool, args)
+			fellBack = true
 		}
 	}
 	if err != nil {
@@ -265,10 +274,36 @@ func (c *Client) CallTool(ctx context.Context, tool string, args map[string]any)
 	if err != nil {
 		return nil, err
 	}
+
+	// A restricted token exposes only call_tool/lexiang_fetch in tools/list.
+	// Calling a business tool directly returns isError=true with a
+	// "tool is not allowed" text instead of a JSON-RPC error, so the existing
+	// toolMissing branch above never fires. Route once through the proxy.
+	if result.IsError && !fellBack && tool != toolProxy && toolResultNotAllowed(result) {
+		msg, err = c.callToolProxy(ctx, tool, args)
+		if err != nil {
+			return nil, err
+		}
+		result, err = parseToolResult(msg)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	if result.IsError {
-		return nil, &ToolError{Tool: tool}
+		// Keep only a classification bit; the upstream rejection text is
+		// never stored, logged or rendered by Error().
+		return nil, &ToolError{Tool: tool, notAllowed: toolResultNotAllowed(result)}
 	}
 	return result, nil
+}
+
+// callToolProxy routes a business tool through the call_tool proxy. The
+// arguments keep the adapter contract shape understood by the remote proxy.
+func (c *Client) callToolProxy(ctx context.Context, tool string, args map[string]any) (*rpcMessage, error) {
+	return c.callToolRPC(ctx, toolProxy, map[string]any{
+		"tool_name": tool, "arguments": args,
+	})
 }
 
 func (c *Client) callToolRPC(ctx context.Context, tool string, args map[string]any) (*rpcMessage, error) {
@@ -373,6 +408,22 @@ func parseToolResult(msg *rpcMessage) (*ToolResult, error) {
 		}
 	}
 	return out, nil
+}
+
+// toolResultNotAllowed reports the business-level whitelist rejection used by
+// tokens whose tools/list exposes only the call_tool proxy. It inspects the
+// unpacked content text internally and returns only a boolean, so the raw
+// upstream message can never reach an error, a log line or an audit row.
+func toolResultNotAllowed(result *ToolResult) bool {
+	if result == nil || !result.IsError {
+		return false
+	}
+	for _, text := range result.texts {
+		if strings.Contains(strings.ToLower(text), "not allowed") {
+			return true
+		}
+	}
+	return false
 }
 
 // Text returns the first string value among keys, including entry.id nested

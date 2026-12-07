@@ -277,6 +277,94 @@ func TestClientCallToolFallbackOnce(t *testing.T) {
 	}
 }
 
+// A restricted lxmcp token answers a direct business-tool call with HTTP 200,
+// result.isError=true and a "tool is not allowed" text. The tool is reachable
+// only via call_tool, so the adapter must route once through the proxy.
+func TestClientCallToolNotAllowedFallsBackToProxy(t *testing.T) {
+	m := &testMCP{toolFn: func(tool string, args map[string]any, nth int) toolReply {
+		if tool == "entry_create_entry" {
+			return toolReply{result: map[string]any{
+				"isError": true,
+				"content": []map[string]any{{"type": "text", "text": "tool is not allowed: entry_create_entry"}},
+			}}
+		}
+		if tool == "call_tool" {
+			if args["tool_name"] != "entry_create_entry" {
+				t.Errorf("proxy tool_name = %v", args["tool_name"])
+			}
+			proxyArgs, _ := args["arguments"].(map[string]any)
+			if proxyArgs["name"] != "proxied-page" {
+				t.Errorf("proxy arguments.name = %v", proxyArgs["name"])
+			}
+			return toolReply{result: map[string]any{
+				"structuredContent": map[string]any{"entry": map[string]any{"id": "entry-proxy-whitelist-4"}},
+			}}
+		}
+		return toolReply{result: map[string]any{}}
+	}}
+	client := newTestClient(t, m)
+	result, err := client.CallTool(context.Background(), "entry_create_entry", map[string]any{"name": "proxied-page"})
+	if err != nil {
+		t.Fatalf("not-allowed fallback CallTool: %v", err)
+	}
+	if got := result.EntryID(); got != "entry-proxy-whitelist-4" {
+		t.Fatalf("proxy entry id = %q", got)
+	}
+
+	calls := m.snapshot()
+	if len(calls) != 4 {
+		t.Fatalf("expected initialize + notification + direct + proxy, got %d calls", len(calls))
+	}
+	if calls[2].Method != "tools/call" || calls[2].Tool != "entry_create_entry" {
+		t.Fatalf("direct call missing or out of order: %+v", calls[2])
+	}
+	if calls[3].Method != "tools/call" || calls[3].Tool != "call_tool" {
+		t.Fatalf("proxy call missing or out of order: %+v", calls[3])
+	}
+	if got := m.count("tools/call"); got != 2 {
+		t.Fatalf("expected exactly one fallback, got %d tool calls", got)
+	}
+}
+
+// If the proxy itself answers with the same whitelist rejection, the adapter
+// must not fall back a second time and must not leak the upstream text.
+func TestClientCallToolNotAllowedProxyStillFailsOnce(t *testing.T) {
+	const upstreamText = "tool is not allowed: entry_create_entry"
+	m := &testMCP{toolFn: func(tool string, args map[string]any, nth int) toolReply {
+		return toolReply{result: map[string]any{
+			"isError": true,
+			"content": []map[string]any{{"type": "text", "text": upstreamText}},
+		}}
+	}}
+	client := newTestClient(t, m)
+	err := client.WithRetry(context.Background(), "entry_create_entry", func(ctx context.Context) error {
+		_, callErr := client.CallTool(ctx, "entry_create_entry", map[string]any{"name": "x"})
+		return callErr
+	})
+	if err == nil {
+		t.Fatal("expected tool error after the single fallback")
+	}
+	var toolErr *ToolError
+	if !asToolError(err, &toolErr) {
+		t.Fatalf("expected ToolError, got %T %v", err, err)
+	}
+	if !toolErr.notAllowed {
+		t.Fatal("expected internal notAllowed classification on ToolError")
+	}
+	retryable, code := Classify(err)
+	if retryable || code != "TOOL_NOT_ALLOWED" {
+		t.Fatalf("Classify = %v/%s, want false/TOOL_NOT_ALLOWED", retryable, code)
+	}
+	if got := m.count("tools/call"); got != 2 {
+		t.Fatalf("expected exactly one fallback (2 calls total), got %d", got)
+	}
+	for _, rendered := range []string{err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%+v", toolErr)} {
+		if strings.Contains(rendered, upstreamText) || strings.Contains(strings.ToLower(rendered), "not allowed") {
+			t.Fatalf("upstream rejection text leaked: %q", rendered)
+		}
+	}
+}
+
 func TestClientNoRetryOn401AndNoCredentialLeak(t *testing.T) {
 	m := &testMCP{toolFn: func(tool string, args map[string]any, nth int) toolReply {
 		return toolReply{

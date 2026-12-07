@@ -118,6 +118,9 @@ func Classify(err error) (retryable bool, code string) {
 	// payload. Retrying cannot change that outcome.
 	var toolErr *ToolError
 	if errors.As(err, &toolErr) {
+		if toolErr.notAllowed {
+			return false, "TOOL_NOT_ALLOWED"
+		}
 		return false, "TOOL_ERROR"
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -142,6 +145,10 @@ func IsRetryable(err error) bool {
 // retried: the remote side accepted the call and rejected the payload.
 type ToolError struct {
 	Tool string
+	// notAllowed is an internal classification bit derived from an
+	// "is not allowed" upstream rejection. The raw text is never stored, so
+	// no formatting verb (including %+v) can expose it through Error().
+	notAllowed bool
 }
 
 func (e *ToolError) Error() string {
