@@ -121,8 +121,10 @@ func (s *ServiceImpl) UpsertMapping(ctx context.Context, req *MappingUpsertReque
 		SyncConfirmedAck: ack, SyncConfirmedBy: reviewer,
 		SyncConfirmedAt:  strings.TrimSpace(req.ComplianceConfirmedAt),
 		SyncConfirmBasis: basis, ComplianceConclusion: conclusion,
-		CL02Signed:         req.CL02Signed,
-		ClassificationPath: basis,
+		CL02Signed: req.CL02Signed,
+		// ClassificationPath is a field-path override, not free-text basis.
+		// Leave empty so the default custom_metadata.classification is used.
+		ClassificationPath: "",
 	}
 	if s.mode.Effective == ModeReal {
 		if !AllContentTypesSelected(target.ContentTypes) {
