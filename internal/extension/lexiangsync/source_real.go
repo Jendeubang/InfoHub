@@ -315,19 +315,36 @@ func classificationFromKnowledge(knowledge *types.Knowledge, path string) string
 	if json.Unmarshal([]byte(knowledge.CustomMetadata), &meta) != nil {
 		return ClassificationRestricted
 	}
-	parts := strings.Split(path, ".")
-	if len(parts) == 0 || parts[0] == "" {
-		parts = strings.Split(ClassificationPathDefault, ".")
+	configured := strings.TrimSpace(path)
+	if configured == "" {
+		configured = ClassificationPathDefault
 	}
-	var raw any = meta
-	for _, part := range parts {
-		next, ok := lookupPathValue(raw, part)
-		if !ok {
-			return ClassificationRestricted
+	parts := strings.Split(configured, ".")
+	// knowledge.custom_metadata already IS the custom_metadata object. The
+	// public default path is written from the payload/Metadata perspective,
+	// so first try it without that leading segment, then fall back to the
+	// literal path for nested/exported payload shapes.
+	candidates := [][]string{parts}
+	if len(parts) > 1 && parts[0] == "custom_metadata" {
+		candidates = [][]string{parts[1:], parts}
+	}
+	for _, candidate := range candidates {
+		var raw any = meta
+		found := true
+		for _, part := range candidate {
+			next, ok := lookupPathValue(raw, part)
+			if !ok {
+				found = false
+				break
+			}
+			raw = next
 		}
-		raw = next
+		if !found {
+			continue
+		}
+		return classificationValue(raw)
 	}
-	return classificationValue(raw)
+	return ClassificationRestricted
 }
 
 // containsControlledMarker checks the deny markers case-insensitively. The

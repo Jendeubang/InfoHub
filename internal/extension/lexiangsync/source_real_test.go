@@ -412,3 +412,24 @@ func TestNewSourceReaderFromEnv(t *testing.T) {
 		t.Fatal("unknown source mode must fail fast, not downgrade to fake")
 	}
 }
+
+func TestClassificationFromKnowledgeAcceptsFlatCustomMetadataColumn(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  types.JSON
+		want string
+	}{
+		{"flat public", types.JSON(`{"classification":"PUBLIC"}`), ClassificationPublic},
+		{"nested public", types.JSON(`{"custom_metadata":{"classification":"PUBLIC"}}`), ClassificationPublic},
+		{"flat restricted", types.JSON(`{"classification":"RESTRICTED"}`), ClassificationRestricted},
+		{"missing", types.JSON(`{}`), ClassificationRestricted},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classificationFromKnowledge(&types.Knowledge{CustomMetadata: tc.raw}, ClassificationPathDefault)
+			if got != tc.want {
+				t.Fatalf("classification = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
