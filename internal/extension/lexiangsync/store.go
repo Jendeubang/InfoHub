@@ -493,6 +493,26 @@ func (s *SQLStore) MarkDone(ctx context.Context, job *SyncJob, state *SyncState)
 	})
 }
 
+// mappingSpecificity ranks a candidate against the requested tenant/KB.
+// Exact tenant+KB wins over wildcard/fixed rows; two equally specific rows
+// remain a conflict. A negative score means the row is not a candidate.
+func mappingSpecificity(tenantID uint64, kbID string, rowTenantID uint64, rowKBID string) int {
+	if rowTenantID != 0 && rowTenantID != tenantID {
+		return -1
+	}
+	if rowKBID != "" && rowKBID != kbID {
+		return -1
+	}
+	score := 0
+	if rowTenantID == tenantID && tenantID != 0 {
+		score += 2
+	}
+	if rowKBID == kbID && kbID != "" {
+		score += 2
+	}
+	return score
+}
+
 // ResolveMapping resolves the KB-dimension mapping. It is fail-closed: a
 // unconfirmed, conflicting or missing mapping never falls back to a fixed
 // target in real mode. The legacy DDL (without tenant/kb columns) keeps the
@@ -511,11 +531,19 @@ func (s *SQLStore) ResolveMapping(ctx context.Context, tenantID uint64, kbID str
 	if err != nil {
 		return nil, err
 	}
+	bestScore := -1
 	matches := make([]mappingRow, 0, len(rows))
 	for _, row := range rows {
-		tenantMatch := row.TenantID == 0 || row.TenantID == tenantID
-		kbMatch := row.KBID == "" || row.KBID == kbID
-		if tenantMatch && kbMatch {
+		score := mappingSpecificity(tenantID, kbID, row.TenantID, row.KBID)
+		if score < 0 {
+			continue
+		}
+		if score > bestScore {
+			bestScore = score
+			matches = append(matches[:0], row)
+			continue
+		}
+		if score == bestScore {
 			matches = append(matches, row)
 		}
 	}
@@ -529,7 +557,7 @@ func (s *SQLStore) ResolveMapping(ctx context.Context, tenantID uint64, kbID str
 	if !target.SyncConfirmed {
 		return nil, fmt.Errorf("%w: %s kb=%s mapping=%s", ErrMappingUnconfirmed, sType, kbID, target.MappingID)
 	}
-	if err := ValidateTarget(target); err != nil {
+	if err := validateConfiguredTarget(target); err != nil {
 		return nil, err
 	}
 	return &target, nil
@@ -932,18 +960,24 @@ func (s *MemoryStore) ResolveMapping(_ context.Context, tenantID uint64, kbID st
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	bestScore := -1
 	matches := make([]SyncTarget, 0, 2)
 	for _, m := range s.mappings {
 		if m.SourceType != "" && m.SourceType != sType {
 			continue
 		}
-		if m.TenantID != 0 && m.TenantID != tenantID {
+		score := mappingSpecificity(tenantID, kbID, m.TenantID, m.KBID)
+		if score < 0 {
 			continue
 		}
-		if m.KBID != "" && m.KBID != kbID {
+		if score > bestScore {
+			bestScore = score
+			matches = append(matches[:0], m)
 			continue
 		}
-		matches = append(matches, m)
+		if score == bestScore {
+			matches = append(matches, m)
+		}
 	}
 	if len(matches) == 0 {
 		// No new-style mapping installed: keep the legacy fixed seed.
@@ -956,7 +990,7 @@ func (s *MemoryStore) ResolveMapping(_ context.Context, tenantID uint64, kbID st
 	if !target.SyncConfirmed {
 		return nil, fmt.Errorf("%w: %s kb=%s mapping=%s", ErrMappingUnconfirmed, sType, kbID, target.MappingID)
 	}
-	if err := ValidateTarget(target); err != nil {
+	if err := validateConfiguredTarget(target); err != nil {
 		return nil, err
 	}
 	return &target, nil

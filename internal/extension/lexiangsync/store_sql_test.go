@@ -188,3 +188,50 @@ func TestContentSectionsJSONRoundTrip(t *testing.T) {
 		t.Fatalf("legacy array no longer parses: %v", legacy)
 	}
 }
+
+func TestResolveMappingSpecificWinsOverFixedCandidate(t *testing.T) {
+	ctx := context.Background()
+	db := openMigratedSQLite(t)
+	ddl62, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", "sqlite", "000062_lexiang_sync_kb.up.sql"))
+	if err != nil {
+		t.Fatalf("read migration 000062: %v", err)
+	}
+	if err := db.Exec(string(ddl62)).Error; err != nil {
+		t.Fatalf("apply migration 000062: %v", err)
+	}
+	store := NewSQLStore(db)
+
+	fixed, err := FixedTarget(SourceKBDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed.SyncConfirmed = true
+	if err := store.UpsertMapping(ctx, &fixed, 0); err != nil {
+		t.Fatal(err)
+	}
+	specific := SyncTarget{
+		MappingID: "kb-specific", SourceType: SourceKBDocument, TenantID: 10000,
+		KBID: "kb-specific-1", SpaceID: FixedSpaceID, ParentEntryID: KBDocumentParentID,
+		ContentTypes: append([]ContentType(nil), AllContentTypes...), SyncConfirmed: true,
+	}
+	if err := store.UpsertMapping(ctx, &specific, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ResolveMapping(ctx, 10000, "kb-specific-1", SourceKBDocument, "doc-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MappingID != "kb-specific" {
+		t.Fatalf("specific mapping must win over fixed fallback, got %+v", got)
+	}
+
+	storeMemory := NewMemoryStore()
+	storeMemory.SetMappings([]SyncTarget{fixed, specific})
+	gotMemory, err := storeMemory.ResolveMapping(ctx, 10000, "kb-specific-1", SourceKBDocument, "doc-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotMemory.MappingID != "kb-specific" {
+		t.Fatalf("memory specific mapping must win, got %+v", gotMemory)
+	}
+}
