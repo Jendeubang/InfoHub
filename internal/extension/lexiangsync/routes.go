@@ -23,6 +23,10 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	grp.GET("/jobs", g.Viewer(), h.Jobs)
 	grp.GET("/deadletter", g.Viewer(), h.DeadLetters)
 	grp.GET("/blocked", g.Viewer(), h.Blocked)
+	// Operator write actions are explicit and Admin-only.
+	grp.POST("/mapping", g.Admin(), h.UpsertMapping)
+	grp.POST("/deadletter/replay", g.Admin(), h.ReplayDeadLetters)
+	grp.POST("/blocked/decide", g.Admin(), h.DecideBlocked)
 	// Retry is an explicit operator action: Admin only, never Viewer.
 	grp.POST("/retry", g.Admin(), h.Retry)
 }

@@ -38,6 +38,8 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'toolbox.title', icon: 'toolbox', path: 'toolbox' },
     { title: '', titleKey: 'menu.organizations', icon: 'organization', path: 'organizations', requiredCapability: 'organizations' },
     { title: '', titleKey: 'menu.docGovernance', icon: 'file', path: 'doc-governance' },
+    // 乐享同步：平台级配置，仅 systemAdmin 暴露入口（路由侧同时做 requiresSystemAdmin 守卫）。
+    { title: '', titleKey: 'menu.lexiangSync', icon: 'file', path: 'lexiang-sync' },
     { title: '', titleKey: 'menu.observability', icon: 'file', path: 'observability' },
     { title: '', titleKey: 'menu.auditConsole', icon: 'file', path: 'audit-console' },
     // 以图搜图：代码保留，暂不在菜单展示（2026-12-02 决定，暂不做复杂搜索）
@@ -90,6 +92,9 @@ export const useMenuStore = defineStore('menuStore', () => {
         return false
       }
       if (item.path === 'organizations' && !authStore.hasRole('admin')) {
+        return false
+      }
+      if (item.path === 'lexiang-sync' && !authStore.isSystemAdmin) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {

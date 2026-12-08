@@ -40,6 +40,10 @@ services:
       dockerfile: docker/Dockerfile.app
       args:
         - APK_MIRROR_ARG=${APK_MIRROR_ARG:-}
+        # Go module proxy/sumdb for source builds. Without these the builder
+        # falls back to proxy.golang.org, which is unreachable in some networks.
+        - GOPROXY_ARG=${GOPROXY_ARG:-https://goproxy.cn,direct}
+        - GOSUMDB_ARG=${GOSUMDB_ARG:-off}
         - WITH_ANYDOC=${WITH_ANYDOC:-1}
         # Build metadata shown on the system-info page. start_all.sh injects
         # these from git and the VERSION file; with a plain `docker compose

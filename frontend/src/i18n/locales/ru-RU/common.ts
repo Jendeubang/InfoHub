@@ -641,6 +641,7 @@ export default {
     docGovernance: 'Управление документами',
     observability: 'Панель мониторинга',
     auditConsole: 'Журнал аудита',
+    lexiangSync: 'Синхронизация Lexiang',
     imageSearch: 'Поиск по изображению',
     agents: 'Агенты',
     automations: 'Автоматизации',

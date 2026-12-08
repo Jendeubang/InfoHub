@@ -8,6 +8,7 @@ import model from './ja-JP/model.ts'
 import settings from './ja-JP/settings.ts'
 import system from './ja-JP/system.ts'
 import docGovernance from './ja-JP/docGovernance.ts'
+import sync from './ja-JP/sync.ts'
 
 export default {
   ...common,
@@ -20,4 +21,5 @@ export default {
   ...settings,
   ...system,
   ...docGovernance,
+  ...sync,
 }

@@ -26,4 +26,11 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/AuditConsole.vue'),
     meta: { requiresInit: true, requiresAuth: true },
   },
+  // 乐享同步映射配置与任务看板（M6）——仅 systemAdmin 可见。
+  {
+    path: 'lexiang-sync',
+    name: 'lexiangSync',
+    component: () => import('./views/LexiangSync.vue'),
+    meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true },
+  },
 ]

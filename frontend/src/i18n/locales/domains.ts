@@ -125,6 +125,8 @@ export const DOMAIN_BY_NAMESPACE: Readonly<Record<string, LocaleDomain>> = {
   // system administration, queues & document progress
   system: 'system',
   documentProgress: 'system',
+  // 乐享同步映射与任务看板（M6）：平台级系统运维能力
+  sync: 'system',
 }
 
 export function resolveLocaleDomain(namespace: string): LocaleDomain {

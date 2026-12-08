@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -135,7 +136,7 @@ func stateFromRow(r stateRow) *SyncState {
 		TargetParentID: r.TargetParentID, TargetEntryID: r.TargetEntryID,
 		State: State(r.State), Trigger: Trigger(r.Trigger),
 		ConflictPolicy: r.ConflictPolicy, Result: Result(r.Result),
-		Decision:  Decision(r.Decision), OverwriteBefore: r.OverwriteBefore,
+		Decision: Decision(r.Decision), OverwriteBefore: r.OverwriteBefore,
 		LastError: r.LastError, LastAuditID: r.LastAuditID,
 		LastSyncAt: r.LastSyncAt, RowVersion: r.RowVersion,
 		RetryCount: r.RetryCount, AttemptCount: r.AttemptCount,
@@ -201,9 +202,18 @@ func (r mappingRow) toTarget() SyncTarget {
 	return SyncTarget{
 		MappingID: r.MappingID, SpaceID: r.SpaceID, ParentEntryID: r.ParentEntryID,
 		SourceType: SourceType(r.SourceType),
-		TenantID: r.TenantID, KBID: r.KBID, SyncConfirmed: r.SyncConfirmed,
-		ContentTypes: types, ClassificationPath: r.ClassPath,
+		TenantID:   r.TenantID, KBID: r.KBID, SyncConfirmed: r.SyncConfirmed,
+		Enabled: r.Enabled, ContentTypes: types, ClassificationPath: r.ClassPath,
+		RowVersion: r.RowVersion,
 	}
+}
+
+func contentSectionsJSON(types []ContentType) string {
+	parts := make([]string, 0, len(types))
+	for _, ct := range types {
+		parts = append(parts, strconv.Quote(string(ct)))
+	}
+	return "[" + strings.Join(parts, ",") + "]"
 }
 
 // UpdatedAt is derived from FinishedAt so jobToRow never needs a hidden clock.
@@ -463,6 +473,58 @@ func (s *SQLStore) ListMappings(ctx context.Context) ([]SyncTarget, error) {
 	return out, nil
 }
 
+// UpsertMapping writes one KB-dimension mapping. It keeps the fixed target
+// whitelist and uses row_version for optimistic locking.
+func (s *SQLStore) UpsertMapping(ctx context.Context, target *SyncTarget, expectedRowVersion int64) error {
+	if target == nil {
+		return fmt.Errorf("%w: nil mapping", ErrInvalidParam)
+	}
+	if err := validateConfiguredTarget(*target); err != nil {
+		return err
+	}
+	var existing mappingRow
+	err := s.db.WithContext(ctx).Table("sync_target_mapping").
+		Where("mapping_id = ? AND deleted_at IS NULL", target.MappingID).Take(&existing).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	now := time.Now().UTC()
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row := mappingRow{
+			MappingID: target.MappingID, SourceType: string(target.SourceType),
+			SpaceID: target.SpaceID, ParentEntryID: target.ParentEntryID,
+			TenantID: target.TenantID, KBID: target.KBID,
+			SyncConfirmed: target.SyncConfirmed, ContentTypes: contentSectionsJSON(target.ContentTypes),
+			ClassPath: target.ClassificationPath, Enabled: true,
+			RowVersion: 1, CreatedAt: now, UpdatedAt: now,
+		}
+		if err := s.db.WithContext(ctx).Table("sync_target_mapping").Create(&row).Error; err != nil {
+			return err
+		}
+		target.RowVersion = row.RowVersion
+		return nil
+	}
+	if expectedRowVersion > 0 && existing.RowVersion != expectedRowVersion {
+		return ErrConflict
+	}
+	next := existing.RowVersion + 1
+	err = s.db.WithContext(ctx).Table("sync_target_mapping").
+		Where("id = ? AND row_version = ?", existing.ID, existing.RowVersion).
+		Updates(map[string]any{
+			"source_type": string(target.SourceType), "tenant_id": target.TenantID,
+			"knowledge_base_id": target.KBID, "space_id": target.SpaceID,
+			"parent_entry_id": target.ParentEntryID, "sync_confirmed": target.SyncConfirmed,
+			"content_sections":    contentSectionsJSON(target.ContentTypes),
+			"classification_path": target.ClassificationPath, "enabled": true,
+			"row_version": next, "updated_at": now,
+		}).Error
+	if err != nil {
+		return err
+	}
+	target.RowVersion = next
+	return nil
+}
+
 // ListJobsByState returns jobs in any of the given states, newest first.
 func (s *SQLStore) ListJobsByState(ctx context.Context, states []State, limit int) ([]SyncJob, error) {
 	if len(states) == 0 || limit <= 0 {
@@ -631,12 +693,13 @@ type memoryKey struct {
 // MemoryStore implements Store without a database. It is the default choice
 // for unit tests and for a runner started without persistence.
 type MemoryStore struct {
-	mu        sync.Mutex
-	states    map[memoryKey]*SyncState
-	jobs      map[string]*SyncJob
-	jobOrder  []string
-	nextJobID uint64
-	mappings  []SyncTarget
+	mu          sync.Mutex
+	states      map[memoryKey]*SyncState
+	jobs        map[string]*SyncJob
+	jobOrder    []string
+	nextJobID   uint64
+	mappings    []SyncTarget
+	attachments map[attachmentKey]*AttachmentRecord
 }
 
 // NewMemoryStore creates an empty in-memory store.
@@ -834,6 +897,40 @@ func (s *MemoryStore) ListMappings(_ context.Context) ([]SyncTarget, error) {
 		return out, nil
 	}
 	return append([]SyncTarget(nil), s.mappings...), nil
+}
+
+// UpsertMapping implements the narrow mappingWriter seam for tests.
+func (s *MemoryStore) UpsertMapping(_ context.Context, target *SyncTarget, expectedRowVersion int64) error {
+	if target == nil {
+		return fmt.Errorf("%w: nil mapping", ErrInvalidParam)
+	}
+	if err := validateConfiguredTarget(*target); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.mappings {
+		if s.mappings[i].MappingID != target.MappingID {
+			continue
+		}
+		if expectedRowVersion > 0 && s.mappings[i].RowVersion != expectedRowVersion {
+			return ErrConflict
+		}
+		next := s.mappings[i].RowVersion + 1
+		cp := *target
+		cp.RowVersion = next
+		s.mappings[i] = cp
+		target.RowVersion = next
+		return nil
+	}
+	if expectedRowVersion > 0 {
+		return ErrConflict
+	}
+	cp := *target
+	cp.RowVersion = 1
+	s.mappings = append(s.mappings, cp)
+	target.RowVersion = 1
+	return nil
 }
 
 // ListJobsByState implements ExtendedStore.

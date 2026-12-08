@@ -8,6 +8,7 @@ import model from './ko-KR/model.ts'
 import settings from './ko-KR/settings.ts'
 import system from './ko-KR/system.ts'
 import docGovernance from './ko-KR/docGovernance.ts'
+import sync from './ko-KR/sync.ts'
 
 export default {
   ...common,
@@ -20,4 +21,5 @@ export default {
   ...settings,
   ...system,
   ...docGovernance,
+  ...sync,
 }

@@ -51,6 +51,7 @@ export default {
     docGovernance: 'ドキュメント管理',
     observability: '運用ダッシュボード',
     auditConsole: 'ログ監査',
+    lexiangSync: 'Lexiang 同期',
     imageSearch: '画像検索',
     agents: 'エージェント',
     automations: 'オートメーション',

@@ -72,13 +72,13 @@ const (
 // Fixed targets. company_from is deliberately absent: it is only a URL query
 // parameter and must never enter configuration or a database field.
 const (
-	FixedSpaceID          = "5b0cd5742a304abf8a93c8c6b3b04d75"
-	KBDocumentParentID    = "a378704bfd224be78ebe84621a15b9a5"
-	ArtifactParentID      = "3dcf76f7dda841febcf7c7fed5844ffc"
-	KBDocumentMappingID   = "kb_document_fixed"
-	ArtifactMappingID     = "message_artifact_fixed"
-	FixedConflictPolicy   = "overwrite"
-	ChecksumAlgorithm     = "sha256"
+	FixedSpaceID        = "5b0cd5742a304abf8a93c8c6b3b04d75"
+	KBDocumentParentID  = "a378704bfd224be78ebe84621a15b9a5"
+	ArtifactParentID    = "3dcf76f7dda841febcf7c7fed5844ffc"
+	KBDocumentMappingID = "kb_document_fixed"
+	ArtifactMappingID   = "message_artifact_fixed"
+	FixedConflictPolicy = "overwrite"
+	ChecksumAlgorithm   = "sha256"
 	// PayloadVersion is the legacy single-body semantic hash. M1 introduced
 	// PayloadVersionV2 for the four-section payload; v1 rows are never
 	// automatically overwritten.
@@ -188,6 +188,20 @@ type SyncTarget struct {
 	KBID          string        `json:"kb_id,omitempty"`
 	ContentTypes  []ContentType `json:"content_types,omitempty"`
 	SyncConfirmed bool          `json:"sync_confirmed,omitempty"`
+	// KBName and confirmation fields are operator-facing projections. They are
+	// optional on the wire so legacy fixed mappings remain compatible.
+	KBName               string `json:"kb_name,omitempty"`
+	Enabled              bool   `json:"enabled,omitempty"`
+	SyncConfirmedAck     bool   `json:"sync_confirmed_ack,omitempty"`
+	SyncConfirmedBy      string `json:"sync_confirmed_by,omitempty"`
+	SyncConfirmedAt      string `json:"sync_confirmed_at,omitempty"`
+	SyncConfirmBasis     string `json:"sync_confirm_basis,omitempty"`
+	ComplianceConclusion string `json:"compliance_conclusion,omitempty"`
+	CL02Signed           bool   `json:"cl02_signed,omitempty"`
+	LastSyncState        State  `json:"last_sync_state,omitempty"`
+	TargetEntryID        string `json:"target_entry_id,omitempty"`
+	AttachmentCount      int    `json:"attachment_count,omitempty"`
+	RowVersion           int64  `json:"row_version,omitempty"`
 	// ClassificationPath overrides ClassificationPathDefault when non-empty.
 	ClassificationPath string `json:"classification_path,omitempty"`
 }
@@ -297,8 +311,41 @@ func ValidateTarget(t SyncTarget) error {
 		if t.SpaceID == FixedSpaceID && t.ParentEntryID == ArtifactParentID {
 			return nil
 		}
+	default:
+		// New KB mappings are validated by the write API through
+		// validateConfiguredTarget before persistence. The general domain
+		// validator keeps the legacy fixed-target contract only.
+		return fmt.Errorf("%w: mapping=%s", ErrTargetOutOfWhitelist, t.MappingID)
 	}
 	return fmt.Errorf("%w: mapping=%s space=%s parent=%s", ErrTargetOutOfWhitelist, t.MappingID, t.SpaceID, t.ParentEntryID)
+}
+
+// validateConfiguredTarget accepts the fixed test space/parent pair for a
+// source type while allowing a KB-derived mapping_id. It is the API-boundary
+// check for new mappings; ValidateTarget keeps the legacy fixed-id contract.
+func validateConfiguredTarget(t SyncTarget) error {
+	if t.SpaceID != FixedSpaceID {
+		return fmt.Errorf("%w: space=%s", ErrTargetOutOfWhitelist, t.SpaceID)
+	}
+	switch t.SourceType {
+	case SourceKBDocument:
+		if t.ParentEntryID == KBDocumentParentID {
+			return nil
+		}
+	case SourceArtifact:
+		if t.ParentEntryID == ArtifactParentID {
+			return nil
+		}
+	case "":
+		// Legacy fixed targets may omit source_type; the mapping_id check in
+		// ValidateTarget keeps that path constrained to the two seeded rows.
+		if t.ParentEntryID == KBDocumentParentID || t.ParentEntryID == ArtifactParentID {
+			return nil
+		}
+	default:
+		return fmt.Errorf("%w: unsupported source_type %q", ErrInvalidParam, t.SourceType)
+	}
+	return fmt.Errorf("%w: parent=%s", ErrTargetOutOfWhitelist, t.ParentEntryID)
 }
 
 // ValidateState rejects the deprecated running/success names and any state
@@ -366,9 +413,9 @@ type StatusQuery struct {
 // MappingResult is the GET /sync/mapping projection. It exposes the effective
 // target per source type plus the runtime mode; no credential ever appears.
 type MappingResult struct {
-	RuntimeMode RuntimeMode              `json:"runtime_mode"`
-	Mappings    []SyncTarget            `json:"mappings"`
-	ModifiedAt  *time.Time              `json:"modified_at,omitempty"`
+	RuntimeMode RuntimeMode  `json:"runtime_mode"`
+	Mappings    []SyncTarget `json:"mappings"`
+	ModifiedAt  *time.Time   `json:"modified_at,omitempty"`
 }
 
 // TriggerResult is returned immediately after enqueue (before processing).
@@ -397,13 +444,13 @@ type StatusResult struct {
 	Trigger       Trigger    `json:"trigger"`
 	RequestID     string     `json:"request_id"`
 
-	RuntimeMode    RuntimeMode     `json:"runtime_mode"`
-	ContentResults []ContentResult `json:"content_results,omitempty"`
-	Partial        bool            `json:"partial,omitempty"`
-	ContentRevision int            `json:"content_revision,omitempty"`
-	PageKey        string          `json:"page_key,omitempty"`
-	KBID           string          `json:"kb_id,omitempty"`
-	ErrorCode      string          `json:"error_code,omitempty"`
+	RuntimeMode     RuntimeMode     `json:"runtime_mode"`
+	ContentResults  []ContentResult `json:"content_results,omitempty"`
+	Partial         bool            `json:"partial,omitempty"`
+	ContentRevision int             `json:"content_revision,omitempty"`
+	PageKey         string          `json:"page_key,omitempty"`
+	KBID            string          `json:"kb_id,omitempty"`
+	ErrorCode       string          `json:"error_code,omitempty"`
 }
 
 // SourceRecord is a read-only view returned by a SourceReader, backed either

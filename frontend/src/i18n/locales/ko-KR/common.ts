@@ -641,6 +641,7 @@ export default {
     docGovernance: '문서 거버넌스',
     observability: '운영 대시보드',
     auditConsole: '감사 로그',
+    lexiangSync: 'Lexiang 동기화',
     imageSearch: '이미지 검색',
     agents: '에이전트',
     automations: '자동화',

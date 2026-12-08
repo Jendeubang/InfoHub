@@ -641,6 +641,7 @@ export default {
     docGovernance: '文件治理',
     observability: '系統監控',
     auditConsole: '日誌稽核',
+    lexiangSync: '樂享同步',
     imageSearch: '以圖搜圖',
     agents: '智慧代理',
     automations: '自動化',

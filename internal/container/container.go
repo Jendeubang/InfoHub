@@ -370,27 +370,32 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return lexiangsync.LoadFeatureFlags(mode)
 	}))
 	must(container.Invoke(func(lexiangsync.RuntimeMode, lexiangsync.FeatureFlags) {}))
+	// M5 attachment ports. The byte reader delegates to the catalog-wrapped
+	// FileService so resource:// handles are resolved, never hardcoded. The
+	// uploader is only wired in effective-real mode: fake mode keeps the
+	// metadata-only legacy path and performs no remote file writes.
+	must(container.Provide(func(fs interfaces.FileService) lexiangsync.AttachmentReader {
+		return lexiangsync.NewFileServiceAttachmentReader(fs)
+	}))
+	must(container.Provide(func(mode lexiangsync.RuntimeMode) (lexiangsync.AttachmentUploader, error) {
+		if mode.Effective != lexiangsync.ModeReal {
+			return nil, nil
+		}
+		return lexiangadapter.NewUploaderFromEnv()
+	}))
 	must(container.Provide(func(store lexiangsync.Store, source lexiangsync.SourceReader,
 		normalizer lexiangsync.Normalizer, gate lexiangsync.ComplianceGate,
 		writer lexiangsync.LexiangWriter, audit lexiangsync.AuditSink,
-		mode lexiangsync.RuntimeMode, flags lexiangsync.FeatureFlags) lexiangsync.Service {
+		mode lexiangsync.RuntimeMode, flags lexiangsync.FeatureFlags,
+		uploader lexiangsync.AttachmentUploader, reader lexiangsync.AttachmentReader) lexiangsync.Service {
 		opts := []lexiangsync.ServiceOption{lexiangsync.WithRuntimeMode(mode)}
 		if !flags.WAL {
 			opts = append(opts, lexiangsync.WithWALDisabled())
 		}
+		if uploader != nil && reader != nil {
+			opts = append(opts, lexiangsync.WithAttachments(uploader, reader))
+		}
 		return lexiangsync.NewService(store, source, normalizer, gate, writer, audit, opts...)
-	}))
-	must(container.Invoke(func(s lexiangsync.Service, store lexiangsync.Store,
-		source lexiangsync.SourceReader, flags lexiangsync.FeatureFlags, mode lexiangsync.RuntimeMode) {
-		if flags.Hook && mode.Effective == lexiangsync.ModeReal {
-			lexiangsync.RegisterCompletionHook(lexiangsync.NewCompletionHook(s))
-		}
-		if flags.Reaper && mode.Effective == lexiangsync.ModeReal {
-			if extended, ok := store.(lexiangsync.ExtendedStore); ok {
-				reaper := lexiangsync.NewChecksumReaper(extended, source, s)
-				reaper.Start(context.Background())
-			}
-		}
 	}))
 	must(container.Provide(lexiangsync.NewHandler))
 	must(container.Provide(service.NewSpanTracker))
@@ -452,6 +457,21 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewResourceRepository))
 	must(container.Provide(repository.NewTemporaryDocumentRepository))
 	must(container.Provide(service.NewResourceCatalogWithStorage))
+	// Hook/reaper registration resolves lexiangsync.Service, which now pulls in
+	// the M5 AttachmentReader (via interfaces.FileService -> ResourceCatalog).
+	// Keep this Invoke after all providers are registered so the graph is whole.
+	must(container.Invoke(func(s lexiangsync.Service, store lexiangsync.Store,
+		source lexiangsync.SourceReader, flags lexiangsync.FeatureFlags, mode lexiangsync.RuntimeMode) {
+		if flags.Hook && mode.Effective == lexiangsync.ModeReal {
+			lexiangsync.RegisterCompletionHook(lexiangsync.NewCompletionHook(s))
+		}
+		if flags.Reaper && mode.Effective == lexiangsync.ModeReal {
+			if extended, ok := store.(lexiangsync.ExtendedStore); ok {
+				reaper := lexiangsync.NewChecksumReaper(extended, source, s)
+				reaper.Start(context.Background())
+			}
+		}
+	}))
 	// TenantStoreOwnership adapter used by the retriever factory functions
 	// to verify that a resolved VectorStore belongs to the caller's tenant.
 	must(container.Provide(retriever.NewVectorStoreRepoOwnership))

@@ -178,6 +178,63 @@ func (h *Handler) Blocked(c *gin.Context) {
 	}})
 }
 
+// UpsertMapping handles POST /sync/mapping. The frontend sends the mapping both
+// flattened and nested; accepting both shapes keeps the API forgiving during
+// rollout without weakening server-side validation.
+func (h *Handler) UpsertMapping(c *gin.Context) {
+	var raw struct {
+		Mapping  *MappingUpsertRequest  `json:"mapping"`
+		Mappings []MappingUpsertRequest `json:"mappings"`
+		MappingUpsertRequest
+	}
+	if err := c.ShouldBindJSON(&raw); err != nil {
+		h.writeError(c, http.StatusBadRequest, CodeInvalidParam, "invalid request body: "+err.Error())
+		return
+	}
+	req := &raw.MappingUpsertRequest
+	if raw.Mapping != nil {
+		req = raw.Mapping
+	} else if len(raw.Mappings) > 0 {
+		req = &raw.Mappings[0]
+	}
+	result, err := h.service.UpsertMapping(c.Request.Context(), req)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
+// ReplayDeadLetters handles POST /sync/deadletter/replay.
+func (h *Handler) ReplayDeadLetters(c *gin.Context) {
+	var req ReplayDeadRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.writeError(c, http.StatusBadRequest, CodeInvalidParam, "invalid request body: "+err.Error())
+		return
+	}
+	result, err := h.service.ReplayDeadLetters(c.Request.Context(), &req)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": result})
+}
+
+// DecideBlocked handles POST /sync/blocked/decide.
+func (h *Handler) DecideBlocked(c *gin.Context) {
+	var req DecideBlockedRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.writeError(c, http.StatusBadRequest, CodeInvalidParam, "invalid request body: "+err.Error())
+		return
+	}
+	result, err := h.service.DecideBlocked(c.Request.Context(), &req)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
 // Retry handles POST /sync/retry with a failed/dead job_id.
 func (h *Handler) Retry(c *gin.Context) {
 	var req struct {

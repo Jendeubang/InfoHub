@@ -70,6 +70,9 @@ type Service interface {
 	Retry(ctx context.Context, jobID string) (*TriggerResult, error)
 	DeadLetters(ctx context.Context, limit int) ([]SyncJob, error)
 	Blocked(ctx context.Context, limit int) ([]SyncJob, error)
+	UpsertMapping(ctx context.Context, req *MappingUpsertRequest) (*MappingUpsertResult, error)
+	ReplayDeadLetters(ctx context.Context, req *ReplayDeadRequest) (*ReplayDeadResult, error)
+	DecideBlocked(ctx context.Context, req *DecideBlockedRequest) (*DecideBlockedResult, error)
 	RuntimeMode() RuntimeMode
 }
 
@@ -101,10 +104,36 @@ type ClassificationGate interface {
 	Resolve(ctx context.Context, path string, meta map[string]any, declared string) (string, error)
 }
 
-// AttachmentGate validates attachment metadata only. Byte upload is a later
-// workstream; a rejected file is FormatReject (skipped), never a deny.
+// AttachmentGate validates attachment metadata only. A rejected file is
+// FormatReject (skipped), never a deny; byte upload is a separate port below.
 type AttachmentGate interface {
 	Validate(ctx context.Context, refs []AttachmentRef) ([]AttachmentRef, []AttachmentRef, error)
+}
+
+// AttachmentUploader is the M5 outbound port. It is fail-closed: a tool that
+// cannot be discovered or an upstream failure maps to ErrUpstreamUnavailable
+// (50301), never to a silent success.
+type AttachmentUploader interface {
+	// EnsureTools confirms the apply/commit tools are reachable. It returns
+	// ErrUpstreamUnavailable when discovery fails or a tool is missing.
+	EnsureTools(ctx context.Context) error
+	// Upload performs apply -> HTTP PUT -> commit for one attachment.
+	Upload(ctx context.Context, req *AttachmentUploadReq) (*AttachmentUploadResult, error)
+}
+
+// AttachmentReader resolves one source reference to its raw bytes. The real
+// implementation delegates to the process FileService, which resolves
+// resource:// handles through the resource catalog; no handle is hardcoded.
+type AttachmentReader interface {
+	ReadBytes(ctx context.Context, tenantID uint64, sourceRef string) ([]byte, error)
+}
+
+// AttachmentStore persists one row per source attachment. The unique key is
+// (tenant_id, source_type, source_id, attachment_id) and is reused for dedup.
+type AttachmentStore interface {
+	GetAttachment(ctx context.Context, tenantID uint64, sType SourceType,
+		sourceID, attachmentID string) (*AttachmentRecord, error)
+	UpsertAttachment(ctx context.Context, rec *AttachmentRecord) error
 }
 
 // Enqueuer is the narrow surface used by hooks and the reaper to create work

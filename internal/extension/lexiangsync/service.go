@@ -42,6 +42,12 @@ type ServiceImpl struct {
 	mode         RuntimeMode
 	fingerprint  string
 
+	// M5 attachment upload ports. Nil means the legacy metadata-only path:
+	// no upload, no remote file rows (fake mode and narrow test doubles).
+	attachments     AttachmentUploader
+	attachmentReader AttachmentReader
+	attachmentStore AttachmentStore
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -81,6 +87,22 @@ func WithRuntimeMode(mode RuntimeMode) ServiceOption {
 }
 func WithCredentialFingerprint(fp string) ServiceOption {
 	return func(s *ServiceImpl) { s.fingerprint = fp }
+}
+
+// WithAttachments wires the M5 attachment upload port and byte reader. Both
+// must be non-nil for byte upload to run; a nil pair keeps the legacy path.
+func WithAttachments(uploader AttachmentUploader, reader AttachmentReader) ServiceOption {
+	return func(s *ServiceImpl) {
+		if uploader != nil && reader != nil {
+			s.attachments, s.attachmentReader = uploader, reader
+		}
+	}
+}
+
+// WithAttachmentStore injects the sync_attachment repository. When omitted,
+// ensurePorts derives it from the Store when that implements AttachmentStore.
+func WithAttachmentStore(store AttachmentStore) ServiceOption {
+	return func(s *ServiceImpl) { if store != nil { s.attachmentStore = store } }
 }
 
 // NewService wires the ports and starts the single worker.
@@ -132,6 +154,11 @@ func (s *ServiceImpl) ensurePorts() {
 	if s.wal == nil && !s.walDisabled {
 		if extended, ok := s.store.(ExtendedStore); ok && s.audit != nil {
 			s.wal = NewWALCoordinator(extended, s.writer, s.audit, s.gate, s.fingerprint)
+		}
+	}
+	if s.attachmentStore == nil {
+		if store, ok := s.store.(AttachmentStore); ok {
+			s.attachmentStore = store
 		}
 	}
 }
@@ -687,7 +714,12 @@ func (s *ServiceImpl) ProcessOne(ctx context.Context, job *SyncJob) error {
 		st.TargetParentID = target.ParentEntryID
 		st.MappingID = target.MappingID
 		st.LastSyncAt = &now
-		if err := s.finish(ctx, job, st, StateSynced, nil, "", started); err != nil {
+		results, next, partial, attErr := s.withAttachmentOutcome(ctx, job, rec, payload, write.EntryID, started)
+		job.ContentResults, st.ContentResults = results, results
+		if attErr != nil {
+			return s.finishOutcome(ctx, job, st, StateFailed, false, attErr, classifyUpstream(attErr), started)
+		}
+		if err := s.finishOutcome(ctx, job, st, next, partial, nil, "", started); err != nil {
 			return err
 		}
 		s.record(ctx, s.newAuditRecord(AuditActionEntryCreated, job, DecisionAllow,
@@ -711,7 +743,7 @@ func (s *ServiceImpl) ProcessOne(ctx context.Context, job *SyncJob) error {
 			// produce 50002 with zero Lexiang calls. Gate two runs after T1
 			// and before T2; a deny aborts the WAL entry.
 			if s.wal != nil {
-				return s.overwriteWithWAL(ctx, job, st, payload, sourceHash, started)
+				return s.overwriteWithWAL(ctx, job, st, rec, payload, sourceHash, started)
 			}
 			readback, _, readErr := s.writer.ReadPageMarkdown(ctx, st.TargetEntryID)
 			if readErr != nil {
@@ -766,8 +798,12 @@ func (s *ServiceImpl) ProcessOne(ctx context.Context, job *SyncJob) error {
 	st.MappingID = target.MappingID
 	st.LastSyncAt = &now
 
-	results, next, partial := s.outcome(payload, nil, "", job.TargetEntryID, job.TargetHash, started)
+	results, next, partial, attErr := s.withAttachmentOutcome(ctx, job, rec, payload, write.EntryID, started)
 	job.ContentResults, st.ContentResults = results, results
+	if attErr != nil {
+		// Attachment failure must never be disguised as a successful create.
+		return s.finishOutcome(ctx, job, st, StateFailed, false, attErr, classifyUpstream(attErr), started)
+	}
 	if err := s.finishOutcome(ctx, job, st, next, partial, nil, "", started); err != nil {
 		return err
 	}
@@ -824,7 +860,7 @@ func (s *ServiceImpl) finishOutcome(ctx context.Context, job *SyncJob, st *SyncS
 // overwriteWithWAL runs T1 (audit + row lock), gate two, T2 (UpdatePage) and
 // T3 (committed audit + backfill) in that order.
 func (s *ServiceImpl) overwriteWithWAL(ctx context.Context, job *SyncJob, st *SyncState,
-	payload *SyncPayload, newHash string, started time.Time) error {
+	rec *SourceRecord, payload *SyncPayload, newHash string, started time.Time) error {
 	before := st.SourceHash
 	payload.TargetEntryID = st.TargetEntryID
 	auditID, err := s.wal.BeginOverwrite(ctx, payload, before)
@@ -872,8 +908,14 @@ func (s *ServiceImpl) overwriteWithWAL(ctx context.Context, job *SyncJob, st *Sy
 	st.SourceHash, st.TargetHash = newHash, finalHash
 	st.TargetEntryID, st.TargetSpaceID, st.TargetParentID = write.EntryID, payload.Target.SpaceID, payload.Target.ParentEntryID
 	st.MappingID, st.LastSyncAt = payload.Target.MappingID, &now
-	results, next, partial := s.outcome(payload, nil, "", write.EntryID, finalHash, started)
+	results, next, partial, attErr := s.withAttachmentOutcome(ctx, job, rec, payload, write.EntryID, started)
 	job.ContentResults, st.ContentResults = results, results
+	if attErr != nil {
+		// The page overwrite landed, but an attachment technical failure must
+		// still fail the whole job (never synced(partial)). sync_attachment rows
+		// retain per-file state for a later retry.
+		return s.finishOutcome(ctx, job, st, StateFailed, false, attErr, classifyUpstream(attErr), started)
+	}
 	if next == StateSynced {
 		s.record(ctx, s.newAuditRecord(AuditActionEntryCreated, job, DecisionAllow,
 			ResultSuccess, StateSynced, "overwrote with WAL"))

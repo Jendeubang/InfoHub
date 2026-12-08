@@ -51,6 +51,7 @@ export default {
     docGovernance: 'Document Governance',
     observability: 'System Monitor',
     auditConsole: 'Log Audit',
+    lexiangSync: 'Lexiang Sync',
     imageSearch: 'Image Search',
     agents: 'Agents',
     automations: 'Automations',

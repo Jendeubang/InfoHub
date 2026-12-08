@@ -8,6 +8,7 @@ import model from './ru-RU/model.ts'
 import settings from './ru-RU/settings.ts'
 import system from './ru-RU/system.ts'
 import docGovernance from './ru-RU/docGovernance.ts'
+import sync from './ru-RU/sync.ts'
 
 export default {
   ...common,
@@ -20,4 +21,5 @@ export default {
   ...settings,
   ...system,
   ...docGovernance,
+  ...sync,
 }

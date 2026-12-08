@@ -462,6 +462,97 @@ func (r *ToolResult) EntryID() string {
 	return r.Text("id", "entry_id")
 }
 
+// stringField returns the first non-empty string for keys at the top level of
+// structuredContent / parsed content objects. Unlike Text it never falls back
+// to a raw content blob, so a JSON envelope cannot be mistaken for a value.
+func (r *ToolResult) stringField(keys ...string) string {
+	if r == nil {
+		return ""
+	}
+	for _, obj := range r.objects {
+		for _, key := range keys {
+			if value, ok := obj[key]; ok {
+				if text, ok := value.(string); ok && text != "" {
+					return text
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// nestedString returns the first non-empty string for keys under a nested
+// object (e.g. session.upload_url or entry.target_id).
+func (r *ToolResult) nestedString(parent string, keys ...string) string {
+	if r == nil {
+		return ""
+	}
+	for _, obj := range r.objects {
+		if child, ok := obj[parent].(map[string]any); ok {
+			for _, key := range keys {
+				if text, ok := child[key].(string); ok && text != "" {
+					return text
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// Session returns the upload session id and pre-signed URL. Both the flat
+// {session_id,upload_url} and nested {session:{session_id,upload_url}} shapes
+// produced by file_apply_upload are accepted.
+func (r *ToolResult) Session() (sessionID, uploadURL string) {
+	sessionID = r.stringField("session_id")
+	if sessionID == "" {
+		sessionID = r.nestedString("session", "session_id")
+	}
+	uploadURL = r.stringField("upload_url")
+	if uploadURL == "" {
+		uploadURL = r.nestedString("session", "upload_url")
+	}
+	return sessionID, uploadURL
+}
+
+// TargetID returns the file_id (target_id) from a file_commit_upload reply.
+func (r *ToolResult) TargetID() string {
+	if id := r.nestedString("entry", "target_id", "file_id", "id"); id != "" {
+		return id
+	}
+	return r.stringField("target_id", "file_id")
+}
+
+// ToolNames returns the tool names from a search_tools reply, accepting both
+// structuredContent.tools and a JSON-encoded content text.
+func (r *ToolResult) ToolNames() []string {
+	out := make([]string, 0)
+	if r == nil {
+		return out
+	}
+	seen := make(map[string]bool)
+	for _, obj := range r.objects {
+		raw, ok := obj["tools"]
+		if !ok {
+			continue
+		}
+		list, ok := raw.([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range list {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if name, ok := m["name"].(string); ok && name != "" && !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
 // Stringify is exposed for tests that assert id normalization.
 func Stringify(value any) string {
 	switch v := value.(type) {
