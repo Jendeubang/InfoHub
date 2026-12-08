@@ -31,7 +31,7 @@ func (r *MappingResolverImpl) Resolve(ctx context.Context, tenantID uint64, kbID
 	if err != nil {
 		return nil, err
 	}
-	if err := ValidateTarget(*target); err != nil {
+	if err := validateConfiguredTarget(*target); err != nil {
 		return nil, err
 	}
 	if r.requireAll && !AllContentTypesSelected(target.ContentTypes) {
