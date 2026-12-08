@@ -59,7 +59,7 @@ type mappingRow struct {
 	TenantID      uint64    `gorm:"column:tenant_id"`
 	KBID          string    `gorm:"column:knowledge_base_id"`
 	SyncConfirmed bool      `gorm:"column:sync_confirmed"`
-	ContentTypes  string    `gorm:"column:content_types"`
+	ContentTypes  string    `gorm:"column:content_sections"`
 	ClassPath     string    `gorm:"column:classification_path"`
 	Enabled       bool      `gorm:"column:enabled"`
 	RowVersion    int64     `gorm:"column:row_version"`
@@ -191,14 +191,39 @@ func (s *SQLStore) hasColumn(table, column string) bool {
 	return false
 }
 
-func (r mappingRow) toTarget() SyncTarget {
+func parseContentSections(raw string) []ContentType {
+	text := strings.TrimSpace(raw)
+	if text == "" || text == "{}" || text == "[]" {
+		return nil
+	}
+	if strings.HasPrefix(text, "{") {
+		raw = strings.Trim(text, "{}")
+		parts := strings.Split(raw, ",")
+		out := make([]ContentType, 0, len(parts))
+		for _, part := range parts {
+			kv := strings.SplitN(part, ":", 2)
+			if len(kv) != 2 || !strings.EqualFold(strings.TrimSpace(kv[1]), "true") {
+				continue
+			}
+			ct := ContentType(strings.Trim(strings.TrimSpace(kv[0]), "\""))
+			if ct != "" {
+				out = append(out, ct)
+			}
+		}
+		return out
+	}
 	var types []ContentType
-	for _, raw := range strings.Split(strings.Trim(r.ContentTypes, "[]\" "), ",") {
-		ct := ContentType(strings.TrimSpace(strings.Trim(raw, "\"")))
+	for _, item := range strings.Split(strings.Trim(text, "[]\" "), ",") {
+		ct := ContentType(strings.TrimSpace(strings.Trim(item, "\"")))
 		if ct != "" {
 			types = append(types, ct)
 		}
 	}
+	return types
+}
+
+func (r mappingRow) toTarget() SyncTarget {
+	types := parseContentSections(r.ContentTypes)
 	return SyncTarget{
 		MappingID: r.MappingID, SpaceID: r.SpaceID, ParentEntryID: r.ParentEntryID,
 		SourceType: SourceType(r.SourceType),
@@ -209,11 +234,15 @@ func (r mappingRow) toTarget() SyncTarget {
 }
 
 func contentSectionsJSON(types []ContentType) string {
-	parts := make([]string, 0, len(types))
+	selected := make(map[ContentType]bool, len(types))
 	for _, ct := range types {
-		parts = append(parts, strconv.Quote(string(ct)))
+		selected[ct] = true
 	}
-	return "[" + strings.Join(parts, ",") + "]"
+	parts := make([]string, 0, len(AllContentTypes))
+	for _, ct := range AllContentTypes {
+		parts = append(parts, strconv.Quote(string(ct))+":"+strconv.FormatBool(selected[ct]))
+	}
+	return "{" + strings.Join(parts, ",") + "}"
 }
 
 // UpdatedAt is derived from FinishedAt so jobToRow never needs a hidden clock.

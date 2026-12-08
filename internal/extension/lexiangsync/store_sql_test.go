@@ -173,3 +173,18 @@ func TestSQLServiceCreateAndDenyAgainstRealMigration(t *testing.T) {
 		t.Fatalf("controlled source caused a writer call: %+v", calls)
 	}
 }
+
+func TestContentSectionsJSONRoundTrip(t *testing.T) {
+	encoded := contentSectionsJSON([]ContentType{ContentTypeBody, ContentTypeSummary, ContentTypeFAQ, ContentTypeAttachment})
+	want := `{"body":true,"summary":true,"faq":true,"attachment":true}`
+	if encoded != want {
+		t.Fatalf("content sections JSON = %s, want %s", encoded, want)
+	}
+	got := parseContentSections(encoded)
+	if !AllContentTypesSelected(got) {
+		t.Fatalf("round trip lost content types: %v", got)
+	}
+	if legacy := parseContentSections(`["body","summary","faq","attachment"]`); !AllContentTypesSelected(legacy) {
+		t.Fatalf("legacy array no longer parses: %v", legacy)
+	}
+}
