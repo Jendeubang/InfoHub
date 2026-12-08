@@ -641,3 +641,23 @@ func TestClientNoRetryOn403404422(t *testing.T) {
 		})
 	}
 }
+
+func TestToolResultSessionFromRealApplyUploadShape(t *testing.T) {
+	raw := `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"code\":0,\"message\":\"ok\",\"data\":{\"session\":{\"session_id\":\"sess-1\",\"type\":\"PRE_SIGNED_URL\",\"objects\":[{\"key\":\"k\",\"mime_type\":\"text/plain\",\"upload_url\":\"https://upload.example.invalid/put\"}]}},\"request_id\":\"req-1\"}"}],"structuredContent":{"session":{"session_id":"sess-1","type":"PRE_SIGNED_URL","objects":[{"key":"k","mime_type":"text/plain","upload_url":"https://upload.example.invalid/put"}]}}}}`
+	msg := &rpcMessage{Result: json.RawMessage(raw[0:0])}
+	var envelope struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	msg.Result = envelope.Result
+	result, err := parseToolResult(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID, uploadURL := result.Session()
+	if sessionID != "sess-1" || uploadURL != "https://upload.example.invalid/put" {
+		t.Fatalf("session=%q url=%q", sessionID, uploadURL)
+	}
+}

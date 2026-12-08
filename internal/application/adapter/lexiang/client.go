@@ -499,19 +499,88 @@ func (r *ToolResult) nestedString(parent string, keys ...string) string {
 	return ""
 }
 
-// Session returns the upload session id and pre-signed URL. Both the flat
-// {session_id,upload_url} and nested {session:{session_id,upload_url}} shapes
-// produced by file_apply_upload are accepted.
+func (r *ToolResult) nestedMapString(parent, child string, keys ...string) string {
+	if r == nil {
+		return ""
+	}
+	for _, obj := range r.objects {
+		outer, ok := obj[parent].(map[string]any)
+		if !ok {
+			continue
+		}
+		inner, ok := outer[child].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, key := range keys {
+			if text, ok := inner[key].(string); ok && text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+// Session returns the upload session id and pre-signed URL. Accepted shapes:
+//   - flat {session_id,upload_url}
+//   - nested {session:{session_id,upload_url}}
+//   - real MCP {data:{session:{session_id}}} / {session:{session_id}} plus
+//     {session:{objects:[{upload_url}]}}
 func (r *ToolResult) Session() (sessionID, uploadURL string) {
+	if r == nil {
+		return "", ""
+	}
 	sessionID = r.stringField("session_id")
 	if sessionID == "" {
 		sessionID = r.nestedString("session", "session_id")
+	}
+	if sessionID == "" {
+		sessionID = r.nestedString("data", "session_id")
+	}
+	if sessionID == "" {
+		sessionID = r.nestedMapString("data", "session", "session_id")
 	}
 	uploadURL = r.stringField("upload_url")
 	if uploadURL == "" {
 		uploadURL = r.nestedString("session", "upload_url")
 	}
+	if uploadURL == "" {
+		uploadURL = r.sessionObjectURL()
+	}
 	return sessionID, uploadURL
+}
+
+// sessionObjectURL extracts the pre-signed URL from the real apply_upload
+// session.objects array. It never returns any other object field.
+func (r *ToolResult) sessionObjectURL() string {
+	if r == nil {
+		return ""
+	}
+	for _, obj := range r.objects {
+		session, ok := obj["session"].(map[string]any)
+		if !ok {
+			if data, ok := obj["data"].(map[string]any); ok {
+				session, _ = data["session"].(map[string]any)
+			}
+		}
+		if session == nil {
+			continue
+		}
+		objects, ok := session["objects"].([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range objects {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if text, ok := entry["upload_url"].(string); ok && text != "" {
+				return text
+			}
+		}
+	}
+	return ""
 }
 
 // TargetID returns the file_id (target_id) from a file_commit_upload reply.
