@@ -48,18 +48,59 @@ export interface AggregatedState {
   bodyNotSynced: boolean
 }
 
+/** 聚合入参；result 仅在 v1 无分段时作为辅助判据（result='failed' 视为技术失败）。 */
+export interface AggregateOptions {
+  errorCode?: string
+  state?: SyncState | string
+  result?: string
+}
+
+/**
+ * v1 历史任务是单正文语义，没有 content_results。此时 job.state 才是权威状态，
+ * 不能再因为缺省 body 就判成 failed——否则 skipped/denied/blocked 会被错算成失败，
+ * 任务行也会统一显示"失败"。仅技术失败（failed/dead/50301/result='failed'）优先。
+ */
+function aggregateWithoutSections(options: AggregateOptions): AggregatedState {
+  const state = options.state
+  const upstreamDown = options.errorCode === String(SYNC_ERROR_CODES.upstream)
+    || options.errorCode === '50301'
+  const technicalFailure = state === 'failed' || state === 'dead'
+    || options.result === 'failed' || upstreamDown
+
+  if (technicalFailure) {
+    return { state: 'failed', result: 'failed', partial: false, showSynced: false, bodyNotSynced: true }
+  }
+  switch (state) {
+    case 'denied':
+      return { state: 'denied', result: 'denied', partial: false, showSynced: false, bodyNotSynced: true }
+    case 'blocked':
+      return { state: 'blocked', result: 'blocked', partial: false, showSynced: false, bodyNotSynced: true }
+    case 'skipped':
+      // v1 skipped 表示源文件未变化，正文仍在目标端，不算"正文未同步"。
+      return { state: 'skipped', result: '', partial: false, showSynced: false, bodyNotSynced: false }
+    case 'synced':
+      return { state: 'synced', result: 'success', partial: false, showSynced: true, bodyNotSynced: false }
+    case 'pending':
+      return { state: 'pending', result: '', partial: false, showSynced: false, bodyNotSynced: true }
+    case 'syncing':
+      return { state: 'syncing', result: '', partial: false, showSynced: false, bodyNotSynced: true }
+    default:
+      return { state: 'unknown', result: '', partial: false, showSynced: false, bodyNotSynced: true }
+  }
+}
+
 /**
  * 与后端 decideOverall 对齐：技术失败优先于部分成功；50301 永不显示 partial/synced；
- * body 未 synced 即失败；只有非 body 的 skipped/denied 才算 partial。
+ * 有 content_results 时 body 未 synced 即失败；只有非 body 的 skipped/denied 才算 partial。
+ * 无 content_results 的 v1 任务改由 job.state 决定权威状态（见 aggregateWithoutSections）。
  */
 export function aggregateContentResults(
   results: ContentResult[] = [],
-  options: { errorCode?: string; state?: SyncState | string } = {},
+  options: AggregateOptions = {},
 ): AggregatedState {
-  const unknown: AggregatedState = {
-    state: 'unknown', result: '', partial: false, showSynced: false, bodyNotSynced: true,
+  if (!Array.isArray(results) || results.length === 0) {
+    return aggregateWithoutSections(options)
   }
-  if (!Array.isArray(results)) return unknown
 
   const body = results.find((r) => r?.content_type === 'body')
   const anyFailed = results.some((r) => r?.state === 'failed' || r?.state === 'dead')

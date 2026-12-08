@@ -145,6 +145,86 @@ test('state aggregation: technical failure wins; 50301 never shows partial/synce
   assert.equal(denied.partial, false)
 })
 
+test('state aggregation: v1 without content_results uses job.state as authoritative', () => {
+  const skipped = aggregateContentResults([], { state: 'skipped' })
+  assert.equal(skipped.state, 'skipped')
+  assert.equal(skipped.showSynced, false)
+  assert.equal(skipped.bodyNotSynced, false)
+
+  const denied = aggregateContentResults([], { state: 'denied' })
+  assert.equal(denied.state, 'denied')
+  assert.equal(denied.showSynced, false)
+  assert.equal(denied.bodyNotSynced, true)
+
+  const blocked = aggregateContentResults([], { state: 'blocked' })
+  assert.equal(blocked.state, 'blocked')
+  assert.equal(blocked.showSynced, false)
+  assert.equal(blocked.bodyNotSynced, true)
+
+  const synced = aggregateContentResults([], { state: 'synced', result: 'success' })
+  assert.equal(synced.state, 'synced')
+  assert.equal(synced.showSynced, true)
+  assert.equal(synced.bodyNotSynced, false)
+
+  // 非数组入参同样走 v1 分支，不再无条件失败。
+  const noResults = aggregateContentResults(undefined, { state: 'skipped' })
+  assert.equal(noResults.state, 'skipped')
+})
+
+test('state aggregation: v1 tech failure keeps priority; pending/syncing stay non-terminal', () => {
+  const failed = aggregateContentResults([], { state: 'failed' })
+  assert.equal(failed.state, 'failed')
+  assert.equal(failed.bodyNotSynced, true)
+
+  // dead 与 failed 同属技术失败分支；dead 计数仍由 job.state==='dead' 承担。
+  const dead = aggregateContentResults([], { state: 'dead' })
+  assert.equal(dead.state, 'failed')
+
+  const upstream = aggregateContentResults([], { state: 'synced', errorCode: '50301' })
+  assert.equal(upstream.state, 'failed')
+  assert.equal(upstream.showSynced, false)
+
+  const failedResult = aggregateContentResults([], { state: 'synced', result: 'failed' })
+  assert.equal(failedResult.state, 'failed')
+  assert.equal(failedResult.showSynced, false)
+
+  const pending = aggregateContentResults([], { state: 'pending' })
+  assert.equal(pending.state, 'pending')
+  assert.equal(pending.showSynced, false)
+
+  const syncing = aggregateContentResults([], { state: 'syncing' })
+  assert.equal(syncing.state, 'syncing')
+  assert.equal(syncing.showSynced, false)
+
+  assert.equal(aggregateContentResults([]).state, 'unknown')
+})
+
+test('metrics: v1 history distribution (24 jobs) is not misread as mass failure', () => {
+  const group = (prefix: string, state: SyncJob['state'], count: number): SyncJob[] =>
+    Array.from({ length: count }, (_, i) => ({
+      job_id: `${prefix}-${i + 1}`,
+      source_type: 'kb_document',
+      source_id: `s-${prefix}-${i + 1}`,
+      state,
+    }))
+  const jobs: SyncJob[] = [
+    ...group('failed', 'failed', 5),
+    ...group('synced', 'synced', 6),
+    ...group('skipped', 'skipped', 7),
+    ...group('denied', 'denied', 4),
+    ...group('blocked', 'blocked', 2),
+  ]
+  assert.equal(jobs.length, 24)
+  const metrics = jobMetrics(jobs)
+  assert.equal(metrics.total, 24)
+  assert.equal(metrics.failed, 5)
+  assert.equal(metrics.denied, 4)
+  assert.equal(metrics.blocked, 2)
+  assert.equal(metrics.pending, 0)
+  assert.equal(metrics.dead, 0)
+  assert.equal(metrics.successRate, 25)
+})
+
 test('denied evidence: three areas always derived with audit deep link', () => {
   const evidence = deniedEvidence({
     last_audit_id: 42, alert_id: 'alert-job-1', alert_message: 'classification=RESTRICTED',

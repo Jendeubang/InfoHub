@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -159,5 +160,56 @@ func TestStatusAfterSync(t *testing.T) {
 		SourceType: SourceKBDocument, SourceID: "doc-public-001",
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestJobListEndpointsUseSnakeCaseProjection(t *testing.T) {
+	r, svc, store := newTestRouter(t)
+	enqueueAndRun(t, svc, store, SourceKBDocument, "doc-public-001", "3")
+	now := time.Now().UTC()
+	for _, job := range []*SyncJob{
+		{JobID: "job-dead-test", SourceType: SourceKBDocument, SourceID: "doc-dead", State: StateDead, CreatedAt: now},
+		{JobID: "job-blocked-test", SourceType: SourceKBDocument, SourceID: "doc-blocked", State: StateBlocked, CreatedAt: now},
+	} {
+		if err := store.InsertJob(context.Background(), job); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, path := range []string{
+		"/api/v1/sync/jobs", "/api/v1/sync/deadletter", "/api/v1/sync/blocked",
+	} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+			}
+			body := decodeBody(t, w)
+			data, ok := body["data"].(map[string]any)
+			if !ok {
+				t.Fatalf("missing data object: %v", body)
+			}
+			jobs, ok := data["jobs"].([]any)
+			if !ok || len(jobs) == 0 {
+				t.Fatalf("missing jobs array: %v", data)
+			}
+			job, ok := jobs[0].(map[string]any)
+			if !ok {
+				t.Fatalf("job is not object: %v", jobs[0])
+			}
+			for _, key := range []string{"job_id", "state", "source_type", "source_id", "created_at"} {
+				if _, ok := job[key]; !ok {
+					t.Fatalf("missing snake_case key %s in %v", key, job)
+				}
+			}
+			if _, ok := job["JobID"]; ok {
+				t.Fatalf("PascalCase field leaked into API response: %v", job)
+			}
+			if _, ok := data["runtime_mode"]; !ok {
+				t.Fatalf("runtime_mode missing in %v", data)
+			}
+		})
 	}
 }

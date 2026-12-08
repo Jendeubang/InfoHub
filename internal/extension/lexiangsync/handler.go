@@ -29,6 +29,67 @@ type Handler struct {
 	service Service
 }
 
+// jobDTO is the wire projection consumed by the operator UI. SyncJob persists
+// Go-style field names for GORM and internal use; the frontend contract is
+// snake_case. Keeping the conversion at the API boundary avoids exposing the
+// storage shape and makes omitted optional fields stable.
+type jobDTO struct {
+	ID             uint64          `json:"-"`
+	JobID          string          `json:"job_id"`
+	SourceType     SourceType      `json:"source_type"`
+	SourceID       string          `json:"source_id"`
+	SourceVersion  string          `json:"source_version,omitempty"`
+	KBID           string          `json:"kb_id,omitempty"`
+	MappingID      string          `json:"mapping_id,omitempty"`
+	State          State           `json:"state"`
+	Result         Result          `json:"result,omitempty"`
+	Decision       Decision        `json:"decision,omitempty"`
+	Trigger        Trigger         `json:"trigger,omitempty"`
+	Attempt        int             `json:"attempt,omitempty"`
+	RetryCount     int             `json:"retry_count,omitempty"`
+	CostMS         int64           `json:"cost_ms,omitempty"`
+	SourceHash     string          `json:"source_hash,omitempty"`
+	TargetHash     string          `json:"target_hash,omitempty"`
+	TargetEntryID  string          `json:"target_entry_id,omitempty"`
+	LastError      string          `json:"last_error,omitempty"`
+	ErrorCode      string          `json:"error_code,omitempty"`
+	RequestID      string          `json:"request_id,omitempty"`
+	CreatedAt      string          `json:"created_at,omitempty"`
+	FinishedAt     string          `json:"finished_at,omitempty"`
+	ContentResults []ContentResult `json:"content_results,omitempty"`
+	Partial        bool            `json:"partial,omitempty"`
+	PageKey        string          `json:"page_key,omitempty"`
+}
+
+func toJobDTO(j SyncJob) jobDTO {
+	out := jobDTO{
+		ID: j.ID, JobID: j.JobID, SourceType: j.SourceType, SourceID: j.SourceID,
+		SourceVersion: j.SourceVersion, KBID: j.KBID, MappingID: j.MappingID,
+		State: j.State, Result: j.Result, Decision: j.Decision, Trigger: j.Trigger,
+		Attempt: j.Attempt, RetryCount: j.RetryCount, CostMS: j.CostMS,
+		SourceHash: j.SourceHash, TargetHash: j.TargetHash,
+		TargetEntryID: j.TargetEntryID, LastError: j.LastError,
+		ErrorCode: j.ErrorCode, RequestID: j.RequestID,
+		ContentResults: j.ContentResults, Partial: j.Partial, PageKey: j.PageKey,
+	}
+	if !j.CreatedAt.IsZero() {
+		out.CreatedAt = j.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00")
+	}
+	if j.FinishedAt != nil && !j.FinishedAt.IsZero() {
+		finished := j.FinishedAt.UTC().Format("2006-01-02T15:04:05Z07:00")
+		out.FinishedAt = finished
+	}
+	return out
+}
+
+func toJobDTOs(jobs []SyncJob) []jobDTO {
+	out := make([]jobDTO, 0, len(jobs))
+	for _, job := range jobs {
+		out = append(out, toJobDTO(job))
+	}
+	return out
+}
+
 // NewHandler creates the HTTP handler.
 func NewHandler(service Service) *Handler { return &Handler{service: service} }
 
@@ -150,7 +211,8 @@ func (h *Handler) Jobs(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
-		"jobs": jobs, "request_id": h.requestID(c),
+		"jobs": toJobDTOs(jobs), "request_id": h.requestID(c),
+		"runtime_mode": h.service.RuntimeMode(),
 	}})
 }
 
@@ -162,7 +224,8 @@ func (h *Handler) DeadLetters(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
-		"jobs": jobs, "request_id": h.requestID(c),
+		"jobs": toJobDTOs(jobs), "request_id": h.requestID(c),
+		"runtime_mode": h.service.RuntimeMode(),
 	}})
 }
 
@@ -174,7 +237,8 @@ func (h *Handler) Blocked(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
-		"jobs": jobs, "request_id": h.requestID(c),
+		"jobs": toJobDTOs(jobs), "request_id": h.requestID(c),
+		"runtime_mode": h.service.RuntimeMode(),
 	}})
 }
 
