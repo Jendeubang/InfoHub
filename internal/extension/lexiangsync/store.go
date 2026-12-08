@@ -60,7 +60,7 @@ type mappingRow struct {
 	KBID          string    `gorm:"column:knowledge_base_id"`
 	SyncConfirmed bool      `gorm:"column:sync_confirmed"`
 	ContentTypes  string    `gorm:"column:content_sections"`
-	ClassPath     string    `gorm:"column:classification_path"`
+	ClassPath     string    `gorm:"column:description"`
 	Enabled       bool      `gorm:"column:enabled"`
 	RowVersion    int64     `gorm:"column:row_version"`
 	CreatedAt     time.Time `gorm:"column:created_at"`
@@ -543,8 +543,8 @@ func (s *SQLStore) UpsertMapping(ctx context.Context, target *SyncTarget, expect
 			"source_type": string(target.SourceType), "tenant_id": target.TenantID,
 			"knowledge_base_id": target.KBID, "space_id": target.SpaceID,
 			"parent_entry_id": target.ParentEntryID, "sync_confirmed": target.SyncConfirmed,
-			"content_sections":    contentSectionsJSON(target.ContentTypes),
-			"classification_path": target.ClassificationPath, "enabled": true,
+			"content_sections": contentSectionsJSON(target.ContentTypes),
+			"description":      target.ClassificationPath, "enabled": true,
 			"row_version": next, "updated_at": now,
 		}).Error
 	if err != nil {
