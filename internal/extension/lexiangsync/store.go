@@ -2,6 +2,7 @@ package lexiangsync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -56,6 +57,7 @@ type mappingRow struct {
 	SourceType    string    `gorm:"column:source_type"`
 	SpaceID       string    `gorm:"column:space_id"`
 	ParentEntryID string    `gorm:"column:parent_entry_id"`
+	DisplayName   string    `gorm:"column:display_name"`
 	TenantID      uint64    `gorm:"column:tenant_id"`
 	KBID          string    `gorm:"column:knowledge_base_id"`
 	SyncConfirmed bool      `gorm:"column:sync_confirmed"`
@@ -191,6 +193,54 @@ func (s *SQLStore) hasColumn(table, column string) bool {
 	return false
 }
 
+func mappingDescription(target *SyncTarget) string {
+	if target == nil {
+		return ""
+	}
+	payload := map[string]any{
+		"classification_path":   target.ClassificationPath,
+		"sync_confirmed_by":     target.SyncConfirmedBy,
+		"sync_confirmed_at":     target.SyncConfirmedAt,
+		"sync_confirm_basis":    target.SyncConfirmBasis,
+		"compliance_conclusion": target.ComplianceConclusion,
+		"cl02_signed":           target.CL02Signed,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return target.ClassificationPath
+	}
+	return string(raw)
+}
+
+func applyMappingDescription(target *SyncTarget, raw string) {
+	if target == nil || strings.TrimSpace(raw) == "" {
+		return
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		target.ClassificationPath = raw
+		return
+	}
+	if v, ok := payload["classification_path"].(string); ok {
+		target.ClassificationPath = v
+	}
+	if v, ok := payload["sync_confirmed_by"].(string); ok {
+		target.SyncConfirmedBy = v
+	}
+	if v, ok := payload["sync_confirmed_at"].(string); ok {
+		target.SyncConfirmedAt = v
+	}
+	if v, ok := payload["sync_confirm_basis"].(string); ok {
+		target.SyncConfirmBasis = v
+	}
+	if v, ok := payload["compliance_conclusion"].(string); ok {
+		target.ComplianceConclusion = v
+	}
+	if v, ok := payload["cl02_signed"].(bool); ok {
+		target.CL02Signed = v
+	}
+}
+
 func parseContentSections(raw string) []ContentType {
 	text := strings.TrimSpace(raw)
 	if text == "" || text == "{}" || text == "[]" {
@@ -223,14 +273,15 @@ func parseContentSections(raw string) []ContentType {
 }
 
 func (r mappingRow) toTarget() SyncTarget {
-	types := parseContentSections(r.ContentTypes)
-	return SyncTarget{
+	target := SyncTarget{
 		MappingID: r.MappingID, SpaceID: r.SpaceID, ParentEntryID: r.ParentEntryID,
-		SourceType: SourceType(r.SourceType),
-		TenantID:   r.TenantID, KBID: r.KBID, SyncConfirmed: r.SyncConfirmed,
-		Enabled: r.Enabled, ContentTypes: types, ClassificationPath: r.ClassPath,
+		SourceType: SourceType(r.SourceType), KBName: r.DisplayName,
+		TenantID: r.TenantID, KBID: r.KBID, SyncConfirmed: r.SyncConfirmed,
+		Enabled: r.Enabled, ContentTypes: parseContentSections(r.ContentTypes),
 		RowVersion: r.RowVersion,
 	}
+	applyMappingDescription(&target, r.ClassPath)
+	return target
 }
 
 func contentSectionsJSON(types []ContentType) string {
@@ -522,9 +573,9 @@ func (s *SQLStore) UpsertMapping(ctx context.Context, target *SyncTarget, expect
 		row := mappingRow{
 			MappingID: target.MappingID, SourceType: string(target.SourceType),
 			SpaceID: target.SpaceID, ParentEntryID: target.ParentEntryID,
-			TenantID: target.TenantID, KBID: target.KBID,
+			TenantID: target.TenantID, KBID: target.KBID, DisplayName: target.KBName,
 			SyncConfirmed: target.SyncConfirmed, ContentTypes: contentSectionsJSON(target.ContentTypes),
-			ClassPath: target.ClassificationPath, Enabled: true,
+			ClassPath: mappingDescription(target), Enabled: true,
 			RowVersion: 1, CreatedAt: now, UpdatedAt: now,
 		}
 		if err := s.db.WithContext(ctx).Table("sync_target_mapping").Create(&row).Error; err != nil {
@@ -541,10 +592,10 @@ func (s *SQLStore) UpsertMapping(ctx context.Context, target *SyncTarget, expect
 		Where("id = ? AND row_version = ?", existing.ID, existing.RowVersion).
 		Updates(map[string]any{
 			"source_type": string(target.SourceType), "tenant_id": target.TenantID,
-			"knowledge_base_id": target.KBID, "space_id": target.SpaceID,
+			"knowledge_base_id": target.KBID, "display_name": target.KBName, "space_id": target.SpaceID,
 			"parent_entry_id": target.ParentEntryID, "sync_confirmed": target.SyncConfirmed,
 			"content_sections": contentSectionsJSON(target.ContentTypes),
-			"description":      target.ClassificationPath, "enabled": true,
+			"description":      mappingDescription(target), "enabled": true,
 			"row_version": next, "updated_at": now,
 		}).Error
 	if err != nil {
