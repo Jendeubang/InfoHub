@@ -21,7 +21,7 @@ func (g *StaticGate) Check(_ context.Context, payload *SyncPayload) (Decision, s
 	if err := ValidateSourceType(payload.SourceType); err != nil {
 		return DecisionDeny, "unsupported source_type (fail-closed)", nil
 	}
-	if err := ValidateTarget(payload.Target); err != nil {
+	if err := validateRuntimeTarget(payload.Target); err != nil {
 		return DecisionDeny, "target outside fixed whitelist (fail-closed)", nil
 	}
 	if strings.HasPrefix(payload.SourceID, "controlled-") {

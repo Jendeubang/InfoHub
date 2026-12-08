@@ -557,7 +557,7 @@ func (s *SQLStore) ResolveMapping(ctx context.Context, tenantID uint64, kbID str
 	if !target.SyncConfirmed {
 		return nil, fmt.Errorf("%w: %s kb=%s mapping=%s", ErrMappingUnconfirmed, sType, kbID, target.MappingID)
 	}
-	if err := validateConfiguredTarget(target); err != nil {
+	if err := validateRuntimeTarget(target); err != nil {
 		return nil, err
 	}
 	return &target, nil
@@ -587,7 +587,7 @@ func (s *SQLStore) UpsertMapping(ctx context.Context, target *SyncTarget, expect
 	if target == nil {
 		return fmt.Errorf("%w: nil mapping", ErrInvalidParam)
 	}
-	if err := validateConfiguredTarget(*target); err != nil {
+	if err := validateRuntimeTarget(*target); err != nil {
 		return err
 	}
 	var existing mappingRow
@@ -990,7 +990,7 @@ func (s *MemoryStore) ResolveMapping(_ context.Context, tenantID uint64, kbID st
 	if !target.SyncConfirmed {
 		return nil, fmt.Errorf("%w: %s kb=%s mapping=%s", ErrMappingUnconfirmed, sType, kbID, target.MappingID)
 	}
-	if err := validateConfiguredTarget(target); err != nil {
+	if err := validateRuntimeTarget(target); err != nil {
 		return nil, err
 	}
 	return &target, nil
@@ -1018,7 +1018,7 @@ func (s *MemoryStore) UpsertMapping(_ context.Context, target *SyncTarget, expec
 	if target == nil {
 		return fmt.Errorf("%w: nil mapping", ErrInvalidParam)
 	}
-	if err := validateConfiguredTarget(*target); err != nil {
+	if err := validateRuntimeTarget(*target); err != nil {
 		return err
 	}
 	s.mu.Lock()

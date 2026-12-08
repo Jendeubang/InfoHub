@@ -142,7 +142,7 @@ func (c *ContentComposerImpl) Compose(ctx context.Context, rec *SourceRecord, ta
 	if err := ValidateSourceType(rec.SourceType); err != nil {
 		return nil, err
 	}
-	if err := ValidateTarget(target); err != nil {
+	if err := validateRuntimeTarget(target); err != nil {
 		return nil, err
 	}
 

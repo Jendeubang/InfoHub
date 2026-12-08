@@ -320,6 +320,18 @@ func ValidateTarget(t SyncTarget) error {
 	return fmt.Errorf("%w: mapping=%s space=%s parent=%s", ErrTargetOutOfWhitelist, t.MappingID, t.SpaceID, t.ParentEntryID)
 }
 
+// validateRuntimeTarget applies the strict fixed-id contract to legacy fixed
+// mappings and the configured-target contract to newer KB-derived mappings.
+// The space/parent whitelist is enforced in both branches.
+func validateRuntimeTarget(t SyncTarget) error {
+	switch t.MappingID {
+	case KBDocumentMappingID, ArtifactMappingID, "":
+		return ValidateTarget(t)
+	default:
+		return validateConfiguredTarget(t)
+	}
+}
+
 // validateConfiguredTarget accepts the fixed test space/parent pair for a
 // source type while allowing a KB-derived mapping_id. It is the API-boundary
 // check for new mappings; ValidateTarget keeps the legacy fixed-id contract.

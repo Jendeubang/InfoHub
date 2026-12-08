@@ -101,7 +101,7 @@ func (n *NormalizerImpl) Normalize(_ context.Context, rec *SourceRecord, target 
 	if err := ValidateSourceType(rec.SourceType); err != nil {
 		return nil, "", err
 	}
-	if err := ValidateTarget(target); err != nil {
+	if err := validateRuntimeTarget(target); err != nil {
 		return nil, "", err
 	}
 	payload := &SyncPayload{
