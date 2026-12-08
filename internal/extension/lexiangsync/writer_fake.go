@@ -69,7 +69,7 @@ func (w *FakeWriter) CreateEntry(_ context.Context, req *CreateEntryReq) (*Write
 	if req == nil || req.Target.MappingID == "" {
 		return nil, fmt.Errorf("%w: nil create request", ErrInvalidParam)
 	}
-	if err := ValidateTarget(req.Target); err != nil {
+	if err := ValidateRuntimeTarget(req.Target); err != nil {
 		return nil, err
 	}
 	w.mu.Lock()

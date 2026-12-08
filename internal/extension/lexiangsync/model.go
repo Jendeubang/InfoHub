@@ -323,7 +323,13 @@ func ValidateTarget(t SyncTarget) error {
 // validateRuntimeTarget applies the strict fixed-id contract to legacy fixed
 // mappings and the configured-target contract to newer KB-derived mappings.
 // The space/parent whitelist is enforced in both branches.
-func validateRuntimeTarget(t SyncTarget) error {
+func validateRuntimeTarget(t SyncTarget) error { return ValidateRuntimeTarget(t) }
+
+// ValidateRuntimeTarget applies the strict fixed-id contract to legacy fixed
+// mappings and the configured-target contract to newer KB-derived mappings.
+// It is exported for writer adapters that perform the last line of defence
+// immediately before a remote write.
+func ValidateRuntimeTarget(t SyncTarget) error {
 	switch t.MappingID {
 	case KBDocumentMappingID, ArtifactMappingID, "":
 		return ValidateTarget(t)

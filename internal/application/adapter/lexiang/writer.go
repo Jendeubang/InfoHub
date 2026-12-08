@@ -68,7 +68,7 @@ func (w *Writer) CreateEntry(ctx context.Context, req *lexiangsync.CreateEntryRe
 	}
 	// Every remote write is target-checked first. This is the last line of
 	// defence against a caller bypassing the compliance/idempotency gates.
-	if err := lexiangsync.ValidateTarget(req.Target); err != nil {
+	if err := lexiangsync.ValidateRuntimeTarget(req.Target); err != nil {
 		return nil, err
 	}
 	body := lexiangsync.NormalizeMarkdown(req.Markdown)
