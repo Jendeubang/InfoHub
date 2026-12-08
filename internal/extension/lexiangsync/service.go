@@ -32,21 +32,21 @@ type ServiceImpl struct {
 	writer     LexiangWriter
 	audit      AuditSink
 
-	composer     ContentComposer
-	classifier   ClassificationGate
-	mapping      MappingResolver
-	wal          WALCoordinator
-	walDisabled  bool
-	retry        RetryScheduler
-	integrity    IntegrityResolver
-	mode         RuntimeMode
-	fingerprint  string
+	composer    ContentComposer
+	classifier  ClassificationGate
+	mapping     MappingResolver
+	wal         WALCoordinator
+	walDisabled bool
+	retry       RetryScheduler
+	integrity   IntegrityResolver
+	mode        RuntimeMode
+	fingerprint string
 
 	// M5 attachment upload ports. Nil means the legacy metadata-only path:
 	// no upload, no remote file rows (fake mode and narrow test doubles).
-	attachments     AttachmentUploader
+	attachments      AttachmentUploader
 	attachmentReader AttachmentReader
-	attachmentStore AttachmentStore
+	attachmentStore  AttachmentStore
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -59,16 +59,32 @@ type ServiceImpl struct {
 type ServiceOption func(*ServiceImpl)
 
 func WithComposer(c ContentComposer) ServiceOption {
-	return func(s *ServiceImpl) { if c != nil { s.composer = c } }
+	return func(s *ServiceImpl) {
+		if c != nil {
+			s.composer = c
+		}
+	}
 }
 func WithClassifier(c ClassificationGate) ServiceOption {
-	return func(s *ServiceImpl) { if c != nil { s.classifier = c } }
+	return func(s *ServiceImpl) {
+		if c != nil {
+			s.classifier = c
+		}
+	}
 }
 func WithMappingResolver(m MappingResolver) ServiceOption {
-	return func(s *ServiceImpl) { if m != nil { s.mapping = m } }
+	return func(s *ServiceImpl) {
+		if m != nil {
+			s.mapping = m
+		}
+	}
 }
 func WithWAL(w WALCoordinator) ServiceOption {
-	return func(s *ServiceImpl) { if w != nil { s.wal = w } }
+	return func(s *ServiceImpl) {
+		if w != nil {
+			s.wal = w
+		}
+	}
 }
 
 // WithWALDisabled keeps the legacy skip-on-overwrite behaviour in fake mode.
@@ -77,10 +93,18 @@ func WithWALDisabled() ServiceOption {
 	return func(s *ServiceImpl) { s.wal, s.walDisabled = nil, true }
 }
 func WithRetryScheduler(r RetryScheduler) ServiceOption {
-	return func(s *ServiceImpl) { if r != nil { s.retry = r } }
+	return func(s *ServiceImpl) {
+		if r != nil {
+			s.retry = r
+		}
+	}
 }
 func WithIntegrityResolver(r IntegrityResolver) ServiceOption {
-	return func(s *ServiceImpl) { if r != nil { s.integrity = r } }
+	return func(s *ServiceImpl) {
+		if r != nil {
+			s.integrity = r
+		}
+	}
 }
 func WithRuntimeMode(mode RuntimeMode) ServiceOption {
 	return func(s *ServiceImpl) { s.mode = mode }
@@ -102,7 +126,11 @@ func WithAttachments(uploader AttachmentUploader, reader AttachmentReader) Servi
 // WithAttachmentStore injects the sync_attachment repository. When omitted,
 // ensurePorts derives it from the Store when that implements AttachmentStore.
 func WithAttachmentStore(store AttachmentStore) ServiceOption {
-	return func(s *ServiceImpl) { if store != nil { s.attachmentStore = store } }
+	return func(s *ServiceImpl) {
+		if store != nil {
+			s.attachmentStore = store
+		}
+	}
 }
 
 // NewService wires the ports and starts the single worker.
@@ -229,17 +257,49 @@ func requestID(ctx context.Context) string {
 
 // Enqueue validates the request, writes pending state + job flow, and returns
 // immediately. Processing happens in the single background worker.
+//
+// A trigger addresses either one document (source_id) or a whole knowledge
+// base (kb_id). The operator UI currently sends the KB id in source_id, so a
+// source_id that matches a configured mapping.KBID is expanded as a KB too;
+// any other source_id keeps its original single-document meaning.
 func (s *ServiceImpl) Enqueue(ctx context.Context, req TriggerRequest) (*TriggerResult, error) {
 	if err := ValidateSourceType(req.SourceType); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(req.SourceID) == "" {
-		return nil, fmt.Errorf("%w: source_id is required", ErrInvalidParam)
-	}
 	if _, err := ParseVersion(req.SourceVersion); err != nil {
 		return nil, err
 	}
-	target, err := s.store.GetMapping(ctx, req.SourceType)
+	sourceID := strings.TrimSpace(req.SourceID)
+	kbID := strings.TrimSpace(req.KBID)
+	if sourceID == "" && kbID == "" {
+		return nil, fmt.Errorf("%w: kb_id or source_id is required", ErrInvalidParam)
+	}
+
+	// Backward compatibility with the mapping page "trigger now" button:
+	// source_id carries the KB id. Only a KB id claimed by an enabled mapping
+	// is reinterpreted; an unknown source_id stays a document id.
+	if kbID == "" && sourceID != "" && req.SourceType == SourceKBDocument {
+		mapped, err := s.findKBMapping(ctx, sourceID, req.SourceType)
+		if err != nil {
+			return nil, err
+		}
+		if mapped != nil {
+			kbID = mapped.KBID
+		}
+	}
+
+	if kbID != "" {
+		if req.SourceType != SourceKBDocument {
+			return nil, fmt.Errorf("%w: kb_id requires source_type %s", ErrInvalidParam, SourceKBDocument)
+		}
+		return s.enqueueKnowledgeBase(ctx, kbID, req.SourceVersion)
+	}
+	return s.enqueueOne(ctx, req.SourceType, sourceID, req.SourceVersion)
+}
+
+// enqueueOne preserves the original single-document trigger path.
+func (s *ServiceImpl) enqueueOne(ctx context.Context, sType SourceType, sourceID, rawVersion string) (*TriggerResult, error) {
+	target, err := s.store.GetMapping(ctx, sType)
 	if err != nil {
 		return nil, err
 	}
@@ -248,18 +308,18 @@ func (s *ServiceImpl) Enqueue(ctx context.Context, req TriggerRequest) (*Trigger
 	}
 	// Refuse a second trigger while a job is actively syncing (40901). A
 	// terminal same-version trigger is still accepted and absorbed as skipped.
-	if existing, err := s.store.GetState(ctx, req.SourceType, req.SourceID); err == nil &&
+	if existing, err := s.store.GetState(ctx, sType, sourceID); err == nil &&
 		existing.State == StateSyncing {
-		return nil, fmt.Errorf("%w: %s/%s", ErrInFlight, req.SourceType, req.SourceID)
+		return nil, fmt.Errorf("%w: %s/%s", ErrInFlight, sType, sourceID)
 	}
 	rid := requestID(ctx)
 	job := &SyncJob{
-		JobID: newJobID(), SourceType: req.SourceType, SourceID: req.SourceID,
-		SourceVersion: strings.TrimSpace(req.SourceVersion), MappingID: target.MappingID,
+		JobID: newJobID(), SourceType: sType, SourceID: sourceID,
+		SourceVersion: strings.TrimSpace(rawVersion), MappingID: target.MappingID,
 		Action: "create", Trigger: TriggerReplay, State: StatePending,
 		Attempt: 1, RequestID: rid, CreatedAt: time.Now().UTC(),
 	}
-	if _, err := s.store.UpsertPending(ctx, req.SourceType, req.SourceID, job.SourceVersion,
+	if _, err := s.store.UpsertPending(ctx, sType, sourceID, job.SourceVersion,
 		*target, TriggerReplay, rid); err != nil {
 		return nil, err
 	}
@@ -268,8 +328,102 @@ func (s *ServiceImpl) Enqueue(ctx context.Context, req TriggerRequest) (*Trigger
 	}
 	// The ticker-driven worker picks this row up; no in-request work.
 	return &TriggerResult{
-		Accepted: true, JobID: job.JobID, State: StatePending, RequestID: rid,
+		Accepted: true, JobID: job.JobID, JobIDs: []string{job.JobID},
+		AcceptedCount: 1, State: StatePending, RequestID: rid,
 	}, nil
+}
+
+// findKBMapping locates the enabled mapping that claims a KB. It returns
+// (nil, nil) when no mapping claims it so a legacy source_id can remain a
+// document id. Two claims for the same KB are a conflict and fail closed.
+func (s *ServiceImpl) findKBMapping(ctx context.Context, kbID string, sType SourceType) (*SyncTarget, error) {
+	extended, ok := s.store.(ExtendedStore)
+	if !ok || strings.TrimSpace(kbID) == "" {
+		return nil, nil
+	}
+	mappings, err := extended.ListMappings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var found *SyncTarget
+	for i := range mappings {
+		m := &mappings[i]
+		if strings.TrimSpace(m.KBID) != kbID {
+			continue
+		}
+		if m.SourceType != "" && m.SourceType != sType {
+			continue
+		}
+		if found != nil {
+			return nil, fmt.Errorf("%w: kb=%s has multiple enabled mappings", ErrMappingConflict, kbID)
+		}
+		cp := *m
+		found = &cp
+	}
+	return found, nil
+}
+
+// enqueueKnowledgeBase expands one KB into one pending job per visible
+// document. Content compliance (mapping confirmation, PUBLIC classification,
+// controlled markers) is still decided later by ProcessOne, so this path only
+// creates durable work and never touches the writer.
+func (s *ServiceImpl) enqueueKnowledgeBase(ctx context.Context, kbID, rawVersion string) (*TriggerResult, error) {
+	lister, ok := s.source.(KnowledgeLister)
+	if !ok {
+		return nil, fmt.Errorf("%w: kb trigger requires a source with ListKnowledgeIDs", ErrInvalidParam)
+	}
+	target, err := s.findKBMapping(ctx, kbID, SourceKBDocument)
+	if err != nil {
+		return nil, err
+	}
+	if target == nil {
+		return nil, fmt.Errorf("%w: kb=%s", ErrMappingNotFound, kbID)
+	}
+	tenantID := target.TenantID
+	if tenantID == 0 {
+		if provider, ok := s.source.(SourceTenantProvider); ok {
+			tenantID = provider.SourceTenantID()
+		}
+	}
+	if tenantID == 0 {
+		return nil, fmt.Errorf("%w: cannot resolve tenant for kb=%s", ErrInvalidParam, kbID)
+	}
+	ids, err := lister.ListKnowledgeIDs(ctx, tenantID, kbID)
+	if err != nil {
+		return nil, err
+	}
+	version := strings.TrimSpace(rawVersion)
+	rid := requestID(ctx)
+	out := &TriggerResult{Accepted: true, State: StatePending, RequestID: rid, JobIDs: []string{}}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if existing, err := s.store.GetState(ctx, SourceKBDocument, id); err == nil &&
+			existing.State == StateSyncing {
+			continue
+		}
+		job := &SyncJob{
+			JobID: newJobID(), SourceType: SourceKBDocument, SourceID: id,
+			SourceVersion: version, MappingID: target.MappingID, KBID: kbID,
+			Action: "create", Trigger: TriggerReplay, State: StatePending,
+			Attempt: 1, RequestID: rid, CreatedAt: time.Now().UTC(),
+		}
+		if _, err := s.store.UpsertPending(ctx, SourceKBDocument, id, version,
+			*target, TriggerReplay, rid); err != nil {
+			return nil, err
+		}
+		if err := s.store.InsertJob(ctx, job); err != nil {
+			return nil, err
+		}
+		out.JobIDs = append(out.JobIDs, job.JobID)
+		out.AcceptedCount++
+		if out.JobID == "" {
+			out.JobID = job.JobID
+		}
+	}
+	return out, nil
 }
 
 // Status returns the current terminal/intermediate projection.
@@ -399,8 +553,8 @@ func (s *ServiceImpl) Retry(ctx context.Context, jobID string) (*TriggerResult, 
 		}, TriggerReplay, requestID(ctx)); err != nil {
 		return nil, err
 	}
-	return &TriggerResult{Accepted: true, JobID: jobID, State: StatePending,
-		RequestID: requestID(ctx)}, nil
+	return &TriggerResult{Accepted: true, JobID: jobID, JobIDs: []string{jobID},
+		AcceptedCount: 1, State: StatePending, RequestID: requestID(ctx)}, nil
 }
 
 // Second line of defence for persisted errors. Even if a future adapter

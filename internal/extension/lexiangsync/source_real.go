@@ -19,6 +19,7 @@ import (
 const (
 	EnvSourceMode         = "LEXIANG_SYNC_SOURCE_MODE"
 	EnvRealSourceIDs      = "LEXIANG_REAL_SOURCE_IDS"
+	EnvRealSourceKBIDs    = "LEXIANG_REAL_SOURCE_KB_IDS"
 	EnvRealSourceTenantID = "LEXIANG_REAL_SOURCE_TENANT_ID"
 
 	SourceModeFake = "fake"
@@ -30,11 +31,13 @@ const (
 )
 
 // RealSourceConfig is the fully validated configuration of the real source
-// reader. SourceIDs is the explicit operator whitelist: an ID outside it is
-// never queried, regardless of what the database contains.
+// reader. SourceIDs is the explicit document whitelist and KBIDs the explicit
+// whole-library whitelist. A knowledge row is readable only when its ID is in
+// SourceIDs or its KB is in KBIDs, regardless of what the database contains.
 type RealSourceConfig struct {
 	TenantID  uint64
 	SourceIDs map[string]struct{}
+	KBIDs     map[string]struct{}
 }
 
 // ParseRealSourceIDs splits a comma-separated whitelist, trims spaces around
@@ -63,15 +66,18 @@ func SourceModeFromEnv() string {
 }
 
 // LoadRealSourceConfigFromEnv reads and validates the real-mode settings.
-// Both the whitelist and the tenant id are mandatory: there is no default
-// tenant and no "read everything" fallback.
+// At least one whitelist (document IDs or KB IDs) and the tenant id are
+// mandatory: there is no default tenant and no "read everything" fallback.
 func LoadRealSourceConfigFromEnv() (RealSourceConfig, error) {
 	var cfg RealSourceConfig
 	ids := ParseRealSourceIDs(os.Getenv(EnvRealSourceIDs))
-	if len(ids) == 0 {
-		return cfg, fmt.Errorf("lexiangsync: %s is required in %s mode", EnvRealSourceIDs, SourceModeReal)
+	kbIDs := ParseRealSourceIDs(os.Getenv(EnvRealSourceKBIDs))
+	if len(ids) == 0 && len(kbIDs) == 0 {
+		return cfg, fmt.Errorf("lexiangsync: %s or %s is required in %s mode",
+			EnvRealSourceIDs, EnvRealSourceKBIDs, SourceModeReal)
 	}
 	cfg.SourceIDs = ids
+	cfg.KBIDs = kbIDs
 
 	rawTenant := strings.TrimSpace(os.Getenv(EnvRealSourceTenantID))
 	if rawTenant == "" {
@@ -114,9 +120,12 @@ type RealSourceReader struct {
 	db        *gorm.DB
 	tenantID  uint64
 	sourceIDs map[string]struct{}
+	kbIDs     map[string]struct{}
 }
 
 var _ SourceReader = (*RealSourceReader)(nil)
+var _ KnowledgeLister = (*RealSourceReader)(nil)
+var _ SourceTenantProvider = (*RealSourceReader)(nil)
 
 // NewRealSourceReader builds a real reader with an already validated config.
 // It is also the seam used by unit tests with an in-memory SQLite database.
@@ -125,13 +134,23 @@ func NewRealSourceReader(db *gorm.DB, cfg RealSourceConfig) *RealSourceReader {
 	for id := range cfg.SourceIDs {
 		ids[id] = struct{}{}
 	}
-	return &RealSourceReader{db: db, tenantID: cfg.TenantID, sourceIDs: ids}
+	kbs := make(map[string]struct{}, len(cfg.KBIDs))
+	for id := range cfg.KBIDs {
+		kbs[id] = struct{}{}
+	}
+	return &RealSourceReader{db: db, tenantID: cfg.TenantID, sourceIDs: ids, kbIDs: kbs}
 }
 
-// validate enforces the source-type and whitelist preconditions before any
+// SourceTenantID implements SourceTenantProvider. It lets a KB trigger use the
+// configured real-source tenant when an operator mapping omits tenant_id.
+func (r *RealSourceReader) SourceTenantID() uint64 { return r.tenantID }
+
+// validate enforces the source-type and non-empty-id preconditions before any
 // database access. Only kb_document is supported by the real source; an
 // artifact request is rejected with a reason instead of being served from a
-// fixture or silently mapped onto a knowledge row.
+// fixture or silently mapped onto a knowledge row. The whitelist decision is
+// deliberately deferred to loadKnowledgeAndVersion, where the row's KB id is
+// known and a KB-wide allow can be applied as well as a document-level one.
 func (r *RealSourceReader) validate(sType SourceType, sourceID string) error {
 	if sType != SourceKBDocument {
 		return fmt.Errorf("%w: real source mode only supports %s, got %s", ErrInvalidParam, SourceKBDocument, sType)
@@ -139,10 +158,25 @@ func (r *RealSourceReader) validate(sType SourceType, sourceID string) error {
 	if strings.TrimSpace(sourceID) == "" {
 		return fmt.Errorf("%w: empty source_id", ErrInvalidParam)
 	}
-	if _, ok := r.sourceIDs[sourceID]; !ok {
-		return fmt.Errorf("%w: source_id %q is not in the %s whitelist", ErrSourceNotFound, sourceID, EnvRealSourceIDs)
-	}
 	return nil
+}
+
+// allowed applies the two whitelists to a loaded row. A row is readable when
+// its own ID is listed in SourceIDs or its knowledge base is listed in KBIDs;
+// everything else stays fail-closed.
+func (r *RealSourceReader) allowed(knowledge *types.Knowledge) bool {
+	if knowledge == nil {
+		return false
+	}
+	if _, ok := r.sourceIDs[knowledge.ID]; ok {
+		return true
+	}
+	if knowledge.KnowledgeBaseID != "" {
+		if _, ok := r.kbIDs[knowledge.KnowledgeBaseID]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // loadKnowledgeAndVersion applies the full visibility filter in one query and
@@ -200,6 +234,13 @@ func (r *RealSourceReader) loadKnowledgeAndVersion(ctx context.Context, sType So
 		}
 		return nil, 0, fmt.Errorf("lexiangsync: query knowledge %q: %w", sourceID, err)
 	}
+	// Fail-closed allow decision: the row is readable only when its ID or its
+	// whole KB is explicitly whitelisted. This runs after the query because
+	// the KB dimension is only available on the loaded row.
+	if !r.allowed(&knowledge) {
+		return nil, 0, fmt.Errorf("%w: knowledge %q (kb=%q) is not in the %s or %s whitelist",
+			ErrSourceNotFound, sourceID, knowledge.KnowledgeBaseID, EnvRealSourceIDs, EnvRealSourceKBIDs)
+	}
 	version := knowledge.UpdatedAt.Unix()
 	if revision := r.maxContentRevision(ctx, sourceID); revision > 0 {
 		version = revision
@@ -215,6 +256,46 @@ func (r *RealSourceReader) loadKnowledgeAndVersion(ctx context.Context, sType So
 func (r *RealSourceReader) LatestVersion(ctx context.Context, sType SourceType, sourceID string) (int64, error) {
 	_, version, err := r.loadKnowledgeAndVersion(ctx, sType, sourceID)
 	return version, err
+}
+
+// ListKnowledgeIDs implements KnowledgeLister. It enumerates only enabled,
+// completed, non-deleted rows of one knowledge base in one tenant, ordered by
+// created_at then id so an entire-library trigger is deterministic. A KB
+// outside the KB whitelist is refused up front: it cannot be expanded into
+// jobs that real reads would deny anyway.
+func (r *RealSourceReader) ListKnowledgeIDs(ctx context.Context, tenantID uint64, kbID string) ([]string, error) {
+	if tenantID == 0 || strings.TrimSpace(kbID) == "" {
+		return nil, fmt.Errorf("%w: kb listing requires tenant_id and kb_id", ErrInvalidParam)
+	}
+	if tenantID != r.tenantID {
+		return nil, fmt.Errorf("%w: kb listing tenant=%d does not match real source tenant=%d",
+			ErrInvalidParam, tenantID, r.tenantID)
+	}
+	if _, ok := r.kbIDs[kbID]; !ok {
+		return nil, fmt.Errorf("%w: kb %q is not in the %s whitelist", ErrSourceNotFound, kbID, EnvRealSourceKBIDs)
+	}
+	if r.db == nil {
+		return nil, fmt.Errorf("lexiangsync: nil *gorm.DB in real source mode")
+	}
+	type idRow struct {
+		ID string `gorm:"column:id"`
+	}
+	var rows []idRow
+	err := r.db.WithContext(ctx).Table("knowledges").
+		Where("tenant_id = ? AND knowledge_base_id = ? AND deleted_at IS NULL AND enable_status = ? AND parse_status = ?",
+			tenantID, kbID, knowledgeEnableStatusEnabled, types.ParseStatusCompleted).
+		Order("created_at ASC, id ASC").
+		Select("id").Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("lexiangsync: list knowledge ids for kb %q: %w", kbID, err)
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if id := strings.TrimSpace(row.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // loadBody concatenates enabled, non-deleted text chunks in document order.

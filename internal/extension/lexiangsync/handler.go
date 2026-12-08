@@ -154,14 +154,20 @@ func (h *Handler) Trigger(c *gin.Context) {
 		h.writeServiceError(c, err)
 		return
 	}
+	jobIDs := result.JobIDs
+	if jobIDs == nil {
+		jobIDs = []string{}
+	}
 	c.JSON(http.StatusAccepted, gin.H{
 		"success": true,
 		"data": gin.H{
-			"accepted":   result.Accepted,
-			"job_id":     result.JobID,
-			"dedup":      result.Dedup,
-			"state":      string(result.State),
-			"request_id": h.requestID(c),
+			"accepted":       result.Accepted,
+			"job_id":         result.JobID,
+			"job_ids":        jobIDs,
+			"accepted_count": result.AcceptedCount,
+			"dedup":          result.Dedup,
+			"state":          string(result.State),
+			"request_id":     h.requestID(c),
 		},
 	})
 }

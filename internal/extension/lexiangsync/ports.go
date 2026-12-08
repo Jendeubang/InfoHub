@@ -15,6 +15,21 @@ type SourceReader interface {
 	LatestVersion(ctx context.Context, sType SourceType, sourceID string) (int64, error)
 }
 
+// KnowledgeLister is an OPTIONAL SourceReader capability used by whole-KB
+// triggers: it enumerates the visible document IDs of one knowledge base.
+// Readers that cannot enumerate (fixtures, narrow test doubles) simply do not
+// implement it, so a kb trigger fails closed instead of guessing document IDs.
+type KnowledgeLister interface {
+	ListKnowledgeIDs(ctx context.Context, tenantID uint64, kbID string) ([]string, error)
+}
+
+// SourceTenantProvider is an OPTIONAL SourceReader capability exposing the
+// tenant scope of real reads. A KB trigger uses it when the operator mapping
+// does not carry a tenant_id, which is the case for UI-created mappings.
+type SourceTenantProvider interface {
+	SourceTenantID() uint64
+}
+
 // Normalizer produces the normalized Markdown payload and its semantic hash.
 type Normalizer interface {
 	Normalize(ctx context.Context, rec *SourceRecord, target SyncTarget) (*SyncPayload, string, error)

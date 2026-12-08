@@ -42,6 +42,7 @@ func openRealSourceSQLite(t *testing.T) *gorm.DB {
 			parse_status TEXT,
 			enable_status TEXT,
 			updated_at DATETIME,
+			created_at DATETIME,
 			deleted_at DATETIME
 		)`,
 		`CREATE TABLE chunks (
@@ -431,5 +432,37 @@ func TestClassificationFromKnowledgeAcceptsFlatCustomMetadataColumn(t *testing.T
 				t.Fatalf("classification = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRealSourceReaderKBWhitelistAndListing(t *testing.T) {
+	ctx := context.Background()
+	db := openRealSourceSQLite(t)
+	ts := time.Unix(1700000400, 0).UTC()
+	insertKnowledgeRow(t, db, defaultKnowledge("kb-allowed-1", ts))
+	insertKnowledgeRow(t, db, defaultKnowledge("kb-allowed-2", ts.Add(time.Second)))
+	blocked := defaultKnowledge("kb-blocked-1", ts)
+	blocked.KBID = "kb-other"
+	insertKnowledgeRow(t, db, blocked)
+
+	reader := NewRealSourceReader(db, RealSourceConfig{
+		TenantID: 10000,
+		KBIDs:    map[string]struct{}{"kb-real-1": {}},
+	})
+	if _, err := reader.Read(ctx, SourceKBDocument, "kb-allowed-1", 0); err != nil {
+		t.Fatalf("KB whitelist must allow same-KB document: %v", err)
+	}
+	if _, err := reader.LatestVersion(ctx, SourceKBDocument, "kb-blocked-1"); !errors.Is(err, ErrSourceNotFound) {
+		t.Fatalf("other KB must stay denied: %v", err)
+	}
+	ids, err := reader.ListKnowledgeIDs(ctx, 10000, "kb-real-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 2 || ids[0] != "kb-allowed-1" || ids[1] != "kb-allowed-2" {
+		t.Fatalf("listed IDs = %v, want two ordered KB documents", ids)
+	}
+	if _, err := reader.ListKnowledgeIDs(ctx, 10000, "kb-other"); !errors.Is(err, ErrSourceNotFound) {
+		t.Fatalf("non-whitelisted KB listing must be denied: %v", err)
 	}
 }

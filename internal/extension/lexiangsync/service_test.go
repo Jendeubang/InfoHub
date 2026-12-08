@@ -316,3 +316,51 @@ func TestWorkerPollsPendingToTerminal(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestServiceKBTriggerExpandsAllDocuments(t *testing.T) {
+	ctx := context.Background()
+	db := openRealSourceSQLite(t)
+	ts := time.Unix(1700000500, 0).UTC()
+	insertKnowledgeRow(t, db, defaultKnowledge("kb-doc-a", ts))
+	insertKnowledgeRow(t, db, defaultKnowledge("kb-doc-b", ts.Add(time.Second)))
+	reader := NewRealSourceReader(db, RealSourceConfig{
+		TenantID: 10000,
+		KBIDs:    map[string]struct{}{"kb-real-1": {}},
+	})
+
+	store := NewMemoryStore()
+	target := v2Target(SourceKBDocument)
+	target.MappingID = "kb-trigger-map"
+	target.TenantID = 10000
+	target.KBID = "kb-real-1"
+	target.SyncConfirmed = true
+	if err := store.UpsertMapping(ctx, &target, 0); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, reader, NewNormalizer(), NewStaticGate(),
+		NewFakeWriter(), NewMemoryAuditSink())
+	svc.Stop()
+
+	result, err := svc.Enqueue(ctx, TriggerRequest{
+		SourceType: SourceKBDocument,
+		SourceID:   "kb-real-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.AcceptedCount != 2 || len(result.JobIDs) != 2 || result.JobID == "" {
+		t.Fatalf("KB trigger result = %+v, want 2 expanded jobs", result)
+	}
+	jobs := store.SnapshotJobs()
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %d, want 2", len(jobs))
+	}
+	for _, job := range jobs {
+		if job.SourceID != "kb-doc-a" && job.SourceID != "kb-doc-b" {
+			t.Fatalf("unexpected expanded source id %q", job.SourceID)
+		}
+		if job.MappingID != "kb-trigger-map" || job.KBID != "kb-real-1" {
+			t.Fatalf("expanded job lacks KB mapping: %+v", job)
+		}
+	}
+}

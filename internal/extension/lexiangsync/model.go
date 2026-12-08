@@ -408,11 +408,16 @@ func CompareVersion(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// TriggerRequest is the POST /api/v1/sync/trigger body. SourceVersion may be
-// omitted; the fake SourceReader then resolves the latest version.
+// TriggerRequest is the POST /api/v1/sync/trigger body. A trigger addresses
+// either one document (source_id) or a whole knowledge base (kb_id); at least
+// one of them must be present. SourceVersion may be omitted; the fake
+// SourceReader then resolves the latest version. The UI mapping page still
+// sends the KB id in source_id, which the service expands when a mapping
+// claims that KB (see ServiceImpl.Enqueue).
 type TriggerRequest struct {
 	SourceType    SourceType `json:"source_type" binding:"required"`
-	SourceID      string     `json:"source_id" binding:"required"`
+	SourceID      string     `json:"source_id,omitempty"`
+	KBID          string     `json:"kb_id,omitempty"`
 	SourceVersion string     `json:"source_version,omitempty"`
 }
 
@@ -431,12 +436,16 @@ type MappingResult struct {
 }
 
 // TriggerResult is returned immediately after enqueue (before processing).
+// A whole-KB trigger expands into many jobs: JobIDs/AcceptedCount carry the
+// full set while JobID keeps the first one for backward compatibility.
 type TriggerResult struct {
-	Accepted  bool   `json:"accepted"`
-	JobID     string `json:"job_id"`
-	Dedup     bool   `json:"dedup"`
-	State     State  `json:"state"`
-	RequestID string `json:"request_id"`
+	Accepted      bool     `json:"accepted"`
+	JobID         string   `json:"job_id"`
+	JobIDs        []string `json:"job_ids,omitempty"`
+	AcceptedCount int      `json:"accepted_count"`
+	Dedup         bool     `json:"dedup"`
+	State         State    `json:"state"`
+	RequestID     string   `json:"request_id"`
 }
 
 // StatusResult is the terminal-state projection exposed by GET /sync/status.
