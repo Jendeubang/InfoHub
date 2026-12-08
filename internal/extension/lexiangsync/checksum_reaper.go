@@ -99,6 +99,14 @@ func (r *ChecksumReaper) RunOnce(ctx context.Context, limit int) (int, error) {
 	enqueued := 0
 	for i := range states {
 		st := states[i]
+		// A failed/denied/blocked/dead row is an operator decision or an
+		// explicit retry item. Automatically re-enqueueing it on every sweep
+		// floods the worker and can reopen an upstream circuit. Checksum
+		// reconciliation is only for healthy terminal rows.
+		if st.State == StateFailed || st.State == StateDead ||
+			st.State == StateDenied || st.State == StateBlocked {
+			continue
+		}
 		if st.LastCheckedAt != nil && now.Sub(*st.LastCheckedAt) < r.tick {
 			continue
 		}
