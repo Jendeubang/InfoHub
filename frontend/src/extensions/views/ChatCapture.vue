@@ -58,8 +58,8 @@
       >
         <template #content="{ row }">
           <div class="content-cell">
-            <span>{{ row.content || row.text || '—' }}</span>
-            <span v-if="row.asr_text" class="asr">语音：{{ row.asr_text }}</span>
+            <span>{{ row.content || row.text || (row.asr_text ? '语音消息' : '—') }}</span>
+            <span v-if="row.asr_text" class="asr">转写：{{ row.asr_text }}</span>
           </div>
         </template>
         <template #status="{ row }">
