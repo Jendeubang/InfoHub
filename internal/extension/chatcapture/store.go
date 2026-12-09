@@ -25,11 +25,12 @@ func NewStore(db *gorm.DB) *Store {
 	return s
 }
 
-func (s *Store) UpsertCandidates(ctx context.Context, tenantID uint64, kbID string, in []Candidate) (int, error) {
+func (s *Store) UpsertCandidates(ctx context.Context, tenantID uint64, kbID string, in []Candidate) (int, []string, error) {
 	if s.db == nil {
-		return 0, fmt.Errorf("chatcapture: nil database")
+		return 0, nil, fmt.Errorf("chatcapture: nil database")
 	}
 	created := 0
+	createdIDs := make([]string, 0, len(in))
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now()
 		for i := range in {
@@ -55,6 +56,7 @@ func (s *Store) UpsertCandidates(ctx context.Context, tenantID uint64, kbID stri
 				return err
 			}
 			created++
+			createdIDs = append(createdIDs, c.ID)
 		}
 		var cursor Cursor
 		err := tx.Where("tenant_id = ? AND group_id = ?", tenantID, in[0].GroupID).First(&cursor).Error
@@ -68,7 +70,7 @@ func (s *Store) UpsertCandidates(ctx context.Context, tenantID uint64, kbID stri
 			Where("tenant_id = ? AND group_id = ?", tenantID, in[0].GroupID).
 			Update("last_seq", cursor.LastSeq+1).Error
 	})
-	return created, err
+	return created, createdIDs, err
 }
 
 func (s *Store) List(ctx context.Context, tenantID uint64, status CandidateStatus, groupID string, limit int) ([]Candidate, error) {

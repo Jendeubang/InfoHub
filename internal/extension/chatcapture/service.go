@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
 )
@@ -44,7 +45,42 @@ func NewService(store *Store, knowledge interfaces.KnowledgeService, source Sour
 	if source == nil {
 		source = NewFixtureProvider()
 	}
-	return &Service{store: store, knowledge: knowledge, source: source, config: cfg}
+	s := &Service{store: store, knowledge: knowledge, source: source, config: cfg}
+	if cfg.PollEnabled {
+		go s.runPollLoop(context.Background(), DefaultTenantID)
+	}
+	return s
+}
+
+func (s *Service) runPollLoop(ctx context.Context, tenantID uint64) {
+	interval := s.config.PollInterval
+	if interval <= 0 {
+		interval = 5 * time.Minute
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.pollAutoGroups(ctx, tenantID)
+		}
+	}
+}
+
+func (s *Service) pollAutoGroups(ctx context.Context, tenantID uint64) {
+	groups := make([]string, 0, len(s.config.AutoPublishGroups))
+	for groupID := range s.config.AutoPublishGroups {
+		if s.config.GroupAllowed(groupID) && !s.config.GroupControlled(groupID) {
+			groups = append(groups, groupID)
+		}
+	}
+	for _, groupID := range groups {
+		if _, err := s.Import(ctx, tenantID, ImportRequest{GroupID: groupID, Hours: 24}); err != nil {
+			logger.Warnf(ctx, "[ChatCapture] auto poll failed: group=%s err=%v", groupID, err)
+		}
+	}
 }
 
 // Import fetches messages, applies the fail-closed gate, and persists candidates.
@@ -89,7 +125,41 @@ func (s *Service) Import(ctx context.Context, tenantID uint64, req ImportRequest
 	if len(clean) == 0 {
 		return 0, nil
 	}
-	return s.store.UpsertCandidates(ctx, tenantID, kbID, clean)
+	created, createdIDs, err := s.store.UpsertCandidates(ctx, tenantID, kbID, clean)
+	if err != nil {
+		return 0, err
+	}
+	if created > 0 && s.config.AutoPublishAllowed(groupID) {
+		publishable := make([]string, 0, len(createdIDs))
+		rows, err := s.store.GetForReview(ctx, tenantID, createdIDs)
+		if err != nil {
+			return created, err
+		}
+		for _, row := range rows {
+			if row.Blocked || row.Status == CandidateBlocked {
+				continue
+			}
+			if row.MessageType == MessageVoice && strings.TrimSpace(row.ASRText) == "" {
+				continue
+			}
+			if strings.TrimSpace(row.Text) == "" && strings.TrimSpace(row.ASRText) == "" {
+				continue
+			}
+			publishable = append(publishable, row.ID)
+		}
+		if len(publishable) > 0 {
+			_, err := s.Review(ctx, tenantID, ReviewRequest{
+				CandidateIDs: publishable,
+				Decision:     DecisionApprove,
+				Reviewer:     "system:auto_publish",
+				Reason:       "auto_publish",
+			})
+			if err != nil {
+				return created, err
+			}
+		}
+	}
+	return created, nil
 }
 
 // Review approves or rejects candidates. Approval creates one Markdown document

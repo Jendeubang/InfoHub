@@ -127,3 +127,72 @@ func TestReviewVoiceWithoutASRIsBlocked(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, knowledge.calls)
 	}
 }
+
+func autoConfig() Config {
+	return Config{
+		KBID:               DefaultKnowledgeBaseID,
+		AllowedGroups:      map[string]struct{}{"group-1": {}},
+		AutoPublishGroups:  map[string]struct{}{"group-1": {}},
+		AutoPublishEnabled: true,
+	}
+}
+
+func newAutoTestService(t *testing.T, source SourceProvider) (*Service, *fakeKnowledge) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	knowledge := &fakeKnowledge{}
+	return NewService(NewStore(db), knowledge, source, autoConfig()), knowledge
+}
+
+func TestImportAutoPublishesTextAndTranscribedVoice(t *testing.T) {
+	svc, knowledge := newAutoTestService(t, sourceFunc(func(_ context.Context, _ uint64, group string, _ int) ([]Candidate, error) {
+		return []Candidate{
+			{GroupID: group, MsgID: "auto-text", MessageType: MessageText, Text: "auto text"},
+			{GroupID: group, MsgID: "auto-voice", MessageType: MessageVoice, ASRText: "auto voice transcript"},
+		}, nil
+	}))
+	ctx := context.Background()
+	n, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "group-1"})
+	if err != nil || n != 2 || knowledge.calls != 1 {
+		t.Fatalf("auto publish n=%d calls=%d err=%v", n, knowledge.calls, err)
+	}
+	items, _ := svc.store.List(ctx, DefaultTenantID, "", "", 0)
+	for _, item := range items {
+		if item.Status != CandidateApproved || item.Reviewer != "system:auto_publish" {
+			t.Fatalf("candidate status=%s reviewer=%s", item.Status, item.Reviewer)
+		}
+	}
+}
+
+func TestImportAutoSkipsVoiceWithoutASR(t *testing.T) {
+	svc, knowledge := newAutoTestService(t, sourceFunc(func(_ context.Context, _ uint64, group string, _ int) ([]Candidate, error) {
+		return []Candidate{
+			{GroupID: group, MsgID: "auto-text", MessageType: MessageText, Text: "auto text"},
+			{GroupID: group, MsgID: "pending-voice", MessageType: MessageVoice},
+		}, nil
+	}))
+	ctx := context.Background()
+	_, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "group-1"})
+	if err != nil || knowledge.calls != 1 {
+		t.Fatalf("calls=%d err=%v", knowledge.calls, err)
+	}
+	voice, err := svc.store.List(ctx, DefaultTenantID, CandidatePending, "group-1", 0)
+	if err != nil || len(voice) != 1 || voice[0].MsgID != "pending-voice" {
+		t.Fatalf("pending voice=%+v err=%v", voice, err)
+	}
+}
+
+func TestImportNonAutoGroupStaysPending(t *testing.T) {
+	svc, knowledge := newAutoTestService(t, sourceFunc(func(_ context.Context, _ uint64, group string, _ int) ([]Candidate, error) {
+		return []Candidate{{GroupID: group, MsgID: "manual", MessageType: MessageText, Text: "manual"}}, nil
+	}))
+	svc.config.AutoPublishGroups = map[string]struct{}{"other-group": {}}
+	ctx := context.Background()
+	_, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "group-1"})
+	if err != nil || knowledge.calls != 0 {
+		t.Fatalf("calls=%d err=%v", knowledge.calls, err)
+	}
+}
