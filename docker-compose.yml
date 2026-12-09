@@ -417,6 +417,8 @@ services:
       # ========== 二期能力开关（首期默认关闭）==========
       - FEATURE_LEXIANG_SYNC_ENABLED=${FEATURE_LEXIANG_SYNC_ENABLED:-false}
       - FEATURE_IMAGE_SEARCH_ENABLED=${FEATURE_IMAGE_SEARCH_ENABLED:-false}
+      # ========== 混合部署云通道部署级总门禁（默认关闭，仅合规签字后可设为 true）==========
+      - HYBRID_CLOUD_EGRESS_ENABLED=${HYBRID_CLOUD_EGRESS_ENABLED:-false}
       # ========== 乐享知识库同步 → 真实 MCP 适配器（二期，需 FEATURE_LEXIANG_SYNC_ENABLED=true）==========
       # writer 模式：fake（默认，行为与现状一致，不发真实出站调用、不读凭证）
       # / real（走真实乐享 MCP；必填 LEXIANG_MCP_TOKEN 与 COMPANY_FROM）。

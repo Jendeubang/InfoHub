@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/Tencent/WeKnora/internal/common"
+	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
@@ -34,12 +35,55 @@ func pipelineError(ctx context.Context, stage, action string, fields map[string]
 	common.PipelineError(ctx, stage, action, fields)
 }
 
+// collectHitTargets 提取命中片段对应的去重 KB ID 与文档 ID，供 Phase B 密级单调抬升使用。
+func collectHitTargets(results ...[]*types.SearchResult) ([]string, []string) {
+	kbSet := make(map[string]struct{})
+	docSet := make(map[string]struct{})
+	var kbs, docs []string
+	for _, list := range results {
+		for _, r := range list {
+			if r == nil {
+				continue
+			}
+			if r.KnowledgeBaseID != "" {
+				if _, ok := kbSet[r.KnowledgeBaseID]; !ok {
+					kbSet[r.KnowledgeBaseID] = struct{}{}
+					kbs = append(kbs, r.KnowledgeBaseID)
+				}
+			}
+			if r.KnowledgeID != "" {
+				if _, ok := docSet[r.KnowledgeID]; !ok {
+					docSet[r.KnowledgeID] = struct{}{}
+					docs = append(docs, r.KnowledgeID)
+				}
+			}
+		}
+	}
+	return kbs, docs
+}
+
 // prepareChatModel shared logic to prepare chat model and options
 // it gets the chat model and sets up the chat options based on the chat manage.
 func prepareChatModel(ctx context.Context, modelService interfaces.ModelService,
 	chatManage *types.ChatManage,
 ) (chat.Chat, *chat.ChatOptions, error) {
-	chatModel, err := modelService.GetChatModel(chatManage.ChatModelContext(ctx), chatManage.ChatModelID)
+	modelCtx := chatManage.ChatModelContext(ctx)
+	effectiveModelID := chatManage.ChatModelID
+	// Stage 2 二次守卫：拼装 prompt 调 LLM 前基于实际命中片段完成 Phase B 抬升与池校验。
+	if router := modelrouter.GetGlobalRouter(); router != nil {
+		hitKBs, hitDocs := collectHitTargets(chatManage.SearchResult, chatManage.RerankResult)
+		if len(hitKBs) > 0 || len(hitDocs) > 0 {
+			router.ElevatePhaseB(ctx, hitKBs, hitDocs)
+		}
+		enforcedID, _, rErr := router.EnforceStageModel(modelCtx, modelService, modelrouter.StageLLM, types.ModelTypeKnowledgeQA, effectiveModelID)
+		if rErr != nil {
+			logger.Errorf(ctx, "[ModelRouter] prepareChatModel guard rejected: %v", rErr)
+			return nil, nil, rErr
+		}
+		effectiveModelID = enforcedID
+	}
+
+	chatModel, err := modelService.GetChatModel(modelCtx, effectiveModelID)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get chat model: %v", err)
 		return nil, nil, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/reranking"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -72,10 +73,31 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 		return next()
 	}
 
+	// Stage 2 Phase B 守卫：Rerank payload 已接触候选文档片段，必须按命中文档
+	// 单调抬升密级并校验 Rerank 端点。若命中敏感片段但无本地 Rerank 模型，则跳过
+	// 远程 Rerank 直接沿用检索顺序，绝不将敏感片段送出企业边界。
+	effectiveRerankModelID := chatManage.RerankModelID
+	if router := modelrouter.GetGlobalRouter(); router != nil {
+		hitKBs, hitDocs := collectHitTargets(chatManage.SearchResult)
+		router.ElevatePhaseB(ctx, hitKBs, hitDocs)
+		enforcedID, _, rErr := router.EnforceStageModel(ctx, p.modelService, modelrouter.StageRerank, types.ModelTypeRerank, effectiveRerankModelID)
+		if rErr != nil {
+			diag.Outcome = types.RerankOutcomeModelUnavailable
+			diag.Error = rErr.Error()
+			pipelineWarn(ctx, "Rerank", "hybrid_local_guard_skip", map[string]interface{}{
+				"model_id": effectiveRerankModelID,
+				"error":    rErr.Error(),
+			})
+			return next()
+		}
+		effectiveRerankModelID = enforcedID
+		diag.ModelID = effectiveRerankModelID
+	}
+
 	// Get rerank model from service. A model that cannot be loaded (deleted,
 	// misconfigured) degrades to retrieval order like a failed rerank call,
 	// as the search APIs do, rather than failing every turn of the session.
-	rerankModel, err := p.modelService.GetRerankModel(ctx, chatManage.RerankModelID)
+	rerankModel, err := p.modelService.GetRerankModel(ctx, effectiveRerankModelID)
 	if err != nil {
 		diag.Outcome = types.RerankOutcomeModelUnavailable
 		diag.Error = err.Error()

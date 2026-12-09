@@ -22,6 +22,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
+	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
@@ -55,6 +56,7 @@ type RouterParams struct {
 	ChatCaptureHandler           *chatcapture.Handler
 	AdmissionHandler             *uploadadm.Handler
 	AuditGuardStore              *auditguard.Store `optional:"true"`
+	HybridRouterHandler          *modelrouter.Handler `optional:"true"`
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -378,6 +380,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		lexiangsync.RegisterRoutes(v1, params.LexiangSyncHandler, rbacGuards)
 		observability.RegisterRoutes(v1, params.ObservabilityHandler, rbacGuards)
 		auditguard.RegisterRoutes(v1, rbacGuards, params.AuditGuardStore, params.UserService, params.AuditLogService)
+		modelrouter.RegisterRoutes(v1, params.HybridRouterHandler, rbacGuards)
 		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
 		chatcapture.RegisterRoutes(v1, params.ChatCaptureHandler, rbacGuards)
 		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)

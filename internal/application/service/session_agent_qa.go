@@ -129,6 +129,9 @@ func (s *sessionService) AgentQA(
 		agentConfig.VLMModelID = req.CustomAgent.Config.VLMModelID
 	}
 
+	// 挂载单次请求级混合部署路由状态（Phase A → Phase B 单调不减）。
+	ctx, _ = types.WithHybridRoutingState(ctx)
+
 	// Resolve model ID using shared helper (AgentQA requires a model, so error if not found)
 	effectiveModelID, modelTenantID, err := s.resolveChatModelID(
 		ctx, req, agentConfig.KnowledgeBases, agentConfig.KnowledgeIDs,

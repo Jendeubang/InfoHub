@@ -90,6 +90,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
+	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
@@ -289,6 +290,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(docreview.NewLifecycleRule))
 	must(container.Provide(docreview.NewHandler))
 	must(container.Provide(auditguard.NewStore))
+	// Stage 2：敏感本地 / 非敏感云端混合部署确定性路由守卫。
+	must(container.Provide(func(db *gorm.DB) modelrouter.Store {
+		return modelrouter.NewSQLStore(db)
+	}))
+	must(container.Provide(modelrouter.NewRouter))
+	must(container.Provide(modelrouter.NewHandler))
+	must(container.Invoke(func(r *modelrouter.Router) {
+		modelrouter.SetGlobalRouter(r)
+	}))
 	// T-27 (SPEC-DG-05): upload admission + dead-letter queue.
 	must(container.Provide(uploadadm.NewDLQRepository))
 	must(container.Provide(uploadadm.NewHandler))

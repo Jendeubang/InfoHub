@@ -26,6 +26,13 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/AuditConsole.vue'),
     meta: { requiresInit: true, requiresAuth: true, requiresAuditReader: true },
   },
+  // 混合部署敏感级别与模型路由配置（Stage 2）——系统管理员可配，审计员只读核查。
+  {
+    path: 'hybrid-routing',
+    name: 'hybridRouting',
+    component: () => import('./views/HybridRouting.vue'),
+    meta: { requiresInit: true, requiresAuth: true, requiresAuditReader: true },
+  },
   // 乐享同步映射配置与任务看板（二期能力，受 FEATURE_LEXIANG_SYNC_ENABLED 控制）——仅 systemAdmin 可见。
   {
     path: 'lexiang-sync',

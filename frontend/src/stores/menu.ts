@@ -43,6 +43,7 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'menu.chatCapture', icon: 'file', path: 'chat-capture' },
     { title: '', titleKey: 'menu.observability', icon: 'file', path: 'observability' },
     { title: '', titleKey: 'menu.auditConsole', icon: 'file', path: 'audit-console' },
+    { title: '', titleKey: 'menu.hybridRouting', icon: 'file', path: 'hybrid-routing' },
     // 以图搜图：代码保留，暂不在菜单展示（2026-12-02 决定，暂不做复杂搜索）
     // { title: '', titleKey: 'menu.imageSearch', icon: 'file', path: 'image-search' },
     { title: '', titleKey: 'menu.settings', icon: 'setting', path: 'settings' },
@@ -101,7 +102,7 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (item.path === 'observability' && !authStore.hasRole('admin') && !authStore.isSystemAdmin) {
         return false
       }
-      if (item.path === 'audit-console' && !authStore.isSystemAdmin && !authStore.isSystemAuditor) {
+      if ((item.path === 'audit-console' || item.path === 'hybrid-routing') && !authStore.isSystemAdmin && !authStore.isSystemAuditor) {
         return false
       }
       if ((item.path === 'lexiang-sync' || item.path === 'chat-capture') && !authStore.isSystemAdmin) {

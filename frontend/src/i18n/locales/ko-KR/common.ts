@@ -641,6 +641,7 @@ export default {
     docGovernance: '문서 거버넌스',
     observability: '운영 대시보드',
     auditConsole: '감사 로그',
+    hybridRouting: '하이브리드 라우팅',
     lexiangSync: 'Lexiang 동기화',
     chatCapture: '채팅 수집',
     imageSearch: '이미지 검색',

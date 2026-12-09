@@ -51,6 +51,7 @@ export default {
     docGovernance: 'Document Governance',
     observability: 'System Monitor',
     auditConsole: 'Log Audit',
+    hybridRouting: 'Hybrid Routing',
     lexiangSync: 'Lexiang Sync',
     chatCapture: 'Chat Capture',
     imageSearch: 'Image Search',

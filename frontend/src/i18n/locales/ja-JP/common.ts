@@ -51,6 +51,7 @@ export default {
     docGovernance: 'ドキュメント管理',
     observability: '運用ダッシュボード',
     auditConsole: 'ログ監査',
+    hybridRouting: 'ハイブリッドルーティング',
     lexiangSync: 'Lexiang 同期',
     chatCapture: 'チャット取り込み',
     imageSearch: '画像検索',

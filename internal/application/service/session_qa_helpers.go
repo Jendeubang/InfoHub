@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -174,6 +175,27 @@ func (s *sessionService) resolveChatModelID(
 	}
 
 	summaryModelID = strings.TrimSpace(summaryModelID)
+	// Stage 2 混合部署主拦截点：优先经确定性路由守卫校验密级与 override，
+	// 防止敏感/未定级请求被客户端伪造 SummaryModelID 或远端默认模型导流至云端。
+	if router := modelrouter.GetGlobalRouter(); router != nil {
+		preferred := make([]string, 0, 2)
+		if configuredAgentModelID != "" {
+			preferred = append(preferred, configuredAgentModelID)
+		}
+		if fallbackID, fallbackTenant, fbErr := s.selectChatModelID(ctx, knowledgeBaseIDs, knowledgeIDs); fbErr == nil && fallbackID != "" {
+			preferred = append(preferred, fallbackID)
+			if fallbackTenant != 0 && configuredAgentModelID == "" && summaryModelID == "" {
+				tenantID = fallbackTenant
+			}
+		}
+		modelCtx := types.WithExecutionTenant(ctx, tenantID)
+		chosenID, _, rErr := router.ResolveChatModel(modelCtx, s.modelService, knowledgeBaseIDs, summaryModelID, preferred...)
+		if rErr != nil {
+			return "", 0, rErr
+		}
+		return chosenID, tenantID, nil
+	}
+
 	if summaryModelID != "" {
 		if model, err := s.modelService.GetModelByID(ctx, summaryModelID); err == nil && model != nil &&
 			model.Type == types.ModelTypeKnowledgeQA {

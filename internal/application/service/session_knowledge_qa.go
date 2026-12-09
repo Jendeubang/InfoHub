@@ -71,6 +71,9 @@ func (s *sessionService) KnowledgeQA(
 		return err
 	}
 
+	// 挂载单次请求级混合部署路由状态（Phase A → Phase B 单调不减，绝不跨请求共享）。
+	ctx, _ = types.WithHybridRoutingState(ctx)
+
 	// Resolve chat model ID using shared helper
 	chatModelID, chatModelTenantID, err := s.resolveChatModelID(ctx, req, knowledgeBaseIDs, knowledgeIDs)
 	if err != nil {
@@ -312,7 +315,8 @@ func (s *sessionService) selectChatModelID(
 		}
 		modelCtx := types.WithExecutionTenant(ctx, kb.TenantID)
 		model, err := s.modelService.GetModelByID(modelCtx, kb.SummaryModelID)
-		if err == nil && model != nil && model.Source == types.ModelSourceRemote {
+		// 安全红线（Stage 2）：拆除旧 prefers-remote，优先选择本地模型（source=local）。
+		if err == nil && types.IsLocalModel(model) {
 			return kb.SummaryModelID, kb.TenantID, nil
 		}
 	}
