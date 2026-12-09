@@ -38,8 +38,8 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'toolbox.title', icon: 'toolbox', path: 'toolbox' },
     { title: '', titleKey: 'menu.organizations', icon: 'organization', path: 'organizations', requiredCapability: 'organizations' },
     { title: '', titleKey: 'menu.docGovernance', icon: 'file', path: 'doc-governance' },
-    // 乐享同步：平台级配置，仅 systemAdmin 暴露入口（路由侧同时做 requiresSystemAdmin 守卫）。
-    { title: '', titleKey: 'menu.lexiangSync', icon: 'file', path: 'lexiang-sync' },
+    // 乐享同步：二期能力（FEATURE_LEXIANG_SYNC_ENABLED=true 且 systemAdmin 时暴露入口）。
+    { title: '', titleKey: 'menu.lexiangSync', icon: 'file', path: 'lexiang-sync', requiredCapability: 'extension.lexiang_sync' },
     { title: '', titleKey: 'menu.chatCapture', icon: 'file', path: 'chat-capture' },
     { title: '', titleKey: 'menu.observability', icon: 'file', path: 'observability' },
     { title: '', titleKey: 'menu.auditConsole', icon: 'file', path: 'audit-console' },

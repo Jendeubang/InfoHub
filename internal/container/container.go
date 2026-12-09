@@ -340,75 +340,76 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return chatcapture.NewService(store, knowledge, cfg.Source(), cfg)
 	}))
 	must(container.Provide(chatcapture.NewHandler))
-	// WeKnora → 乐享单向同步：GORM 薄仓储 + 可注入端口。
-	// SourceReader 由 LEXIANG_SYNC_SOURCE_MODE 选择：fake（默认，行为完全不变）
-	// 或 real（直查 knowledges/chunks，受白名单与 tenant 约束）。real 模式缺
-	// 白名单/tenant 时构造返回 error，经 must(Invoke) 直接终止容器启动。
-	// LexiangWriter 由 LEXIANG_SYNC_WRITER_MODE 选择：fake（默认，行为不变）或
-	// 真实 MCP Streamable HTTP 适配器。real 模式缺凭证时构造返回 error，
-	// 经 must(Invoke) 直接终止容器启动，绝不静默回退到 fake。
-	must(container.Provide(func(db *gorm.DB) lexiangsync.Store {
-		return lexiangsync.NewSQLStore(db)
-	}))
-	must(container.Provide(func(db *gorm.DB) (lexiangsync.SourceReader, error) {
-		return lexiangsync.NewSourceReaderFromEnv(db)
-	}))
-	// Force construction during BuildContainer so a misconfigured real source
-	// fails fast instead of surfacing on the first sync job.
-	must(container.Invoke(func(lexiangsync.SourceReader) {}))
-	must(container.Provide(func() lexiangsync.Normalizer { return lexiangsync.NewNormalizer() }))
-	must(container.Provide(func() lexiangsync.ComplianceGate { return lexiangsync.NewStaticGate() }))
-	must(container.Provide(func() (lexiangsync.LexiangWriter, error) {
-		return lexiangadapter.NewWriterFromEnv()
-	}))
-	// Force construction during BuildContainer so a misconfigured real writer
-	// fails fast instead of surfacing lazily on the first sync job.
-	must(container.Invoke(func(lexiangsync.LexiangWriter) {}))
-	must(container.Provide(func(db *gorm.DB) lexiangsync.AuditSink {
-		return lexiangsync.NewGormAuditSink(db)
-	}))
-	// M1-M4: runtime mode and feature flags are validated once at startup.
-	// In real source+writer mode any disabled guard is a fail-fast error, so
-	// production can never silently lose WAL/hook/reaper/attachment checks.
-	must(container.Provide(func() (lexiangsync.RuntimeMode, error) {
-		mode := lexiangsync.LoadRuntimeMode()
-		if _, err := lexiangsync.LoadFeatureFlags(mode); err != nil {
-			return lexiangsync.RuntimeMode{}, err
-		}
-		return mode, nil
-	}))
-	must(container.Provide(func(mode lexiangsync.RuntimeMode) (lexiangsync.FeatureFlags, error) {
-		return lexiangsync.LoadFeatureFlags(mode)
-	}))
-	must(container.Invoke(func(lexiangsync.RuntimeMode, lexiangsync.FeatureFlags) {}))
-	// M5 attachment ports. The byte reader delegates to the catalog-wrapped
-	// FileService so resource:// handles are resolved, never hardcoded. The
-	// uploader is only wired in effective-real mode: fake mode keeps the
-	// metadata-only legacy path and performs no remote file writes.
-	must(container.Provide(func(fs interfaces.FileService) lexiangsync.AttachmentReader {
-		return lexiangsync.NewFileServiceAttachmentReader(fs)
-	}))
-	must(container.Provide(func(mode lexiangsync.RuntimeMode) (lexiangsync.AttachmentUploader, error) {
-		if mode.Effective != lexiangsync.ModeReal {
-			return nil, nil
-		}
-		return lexiangadapter.NewUploaderFromEnv()
-	}))
-	must(container.Provide(func(store lexiangsync.Store, source lexiangsync.SourceReader,
-		normalizer lexiangsync.Normalizer, gate lexiangsync.ComplianceGate,
-		writer lexiangsync.LexiangWriter, audit lexiangsync.AuditSink,
-		mode lexiangsync.RuntimeMode, flags lexiangsync.FeatureFlags,
-		uploader lexiangsync.AttachmentUploader, reader lexiangsync.AttachmentReader) lexiangsync.Service {
-		opts := []lexiangsync.ServiceOption{lexiangsync.WithRuntimeMode(mode)}
-		if !flags.WAL {
-			opts = append(opts, lexiangsync.WithWALDisabled())
-		}
-		if uploader != nil && reader != nil {
-			opts = append(opts, lexiangsync.WithAttachments(uploader, reader))
-		}
-		return lexiangsync.NewService(store, source, normalizer, gate, writer, audit, opts...)
-	}))
-	must(container.Provide(lexiangsync.NewHandler))
+	// WeKnora → 乐享单向同步已降级为二期能力，默认通过 FEATURE_LEXIANG_SYNC_ENABLED=false 关闭，
+	// 避免首期启动多余的适配器、路由与后台 Reaper 协程；启用时仍保持原有 fail-fast 校验。
+	lexiangSyncEnabled := isFeatureFlagEnabled("FEATURE_LEXIANG_SYNC_ENABLED")
+	if lexiangSyncEnabled {
+		must(container.Provide(func(db *gorm.DB) lexiangsync.Store {
+			return lexiangsync.NewSQLStore(db)
+		}))
+		must(container.Provide(func(db *gorm.DB) (lexiangsync.SourceReader, error) {
+			return lexiangsync.NewSourceReaderFromEnv(db)
+		}))
+		// Force construction during BuildContainer so a misconfigured real source
+		// fails fast instead of surfacing on the first sync job.
+		must(container.Invoke(func(lexiangsync.SourceReader) {}))
+		must(container.Provide(func() lexiangsync.Normalizer { return lexiangsync.NewNormalizer() }))
+		must(container.Provide(func() lexiangsync.ComplianceGate { return lexiangsync.NewStaticGate() }))
+		must(container.Provide(func() (lexiangsync.LexiangWriter, error) {
+			return lexiangadapter.NewWriterFromEnv()
+		}))
+		// Force construction during BuildContainer so a misconfigured real writer
+		// fails fast instead of surfacing lazily on the first sync job.
+		must(container.Invoke(func(lexiangsync.LexiangWriter) {}))
+		must(container.Provide(func(db *gorm.DB) lexiangsync.AuditSink {
+			return lexiangsync.NewGormAuditSink(db)
+		}))
+		// M1-M4: runtime mode and feature flags are validated once at startup.
+		// In real source+writer mode any disabled guard is a fail-fast error, so
+		// production can never silently lose WAL/hook/reaper/attachment checks.
+		must(container.Provide(func() (lexiangsync.RuntimeMode, error) {
+			mode := lexiangsync.LoadRuntimeMode()
+			if _, err := lexiangsync.LoadFeatureFlags(mode); err != nil {
+				return lexiangsync.RuntimeMode{}, err
+			}
+			return mode, nil
+		}))
+		must(container.Provide(func(mode lexiangsync.RuntimeMode) (lexiangsync.FeatureFlags, error) {
+			return lexiangsync.LoadFeatureFlags(mode)
+		}))
+		must(container.Invoke(func(lexiangsync.RuntimeMode, lexiangsync.FeatureFlags) {}))
+		// M5 attachment ports. The byte reader delegates to the catalog-wrapped
+		// FileService so resource:// handles are resolved, never hardcoded. The
+		// uploader is only wired in effective-real mode: fake mode keeps the
+		// metadata-only legacy path and performs no remote file writes.
+		must(container.Provide(func(fs interfaces.FileService) lexiangsync.AttachmentReader {
+			return lexiangsync.NewFileServiceAttachmentReader(fs)
+		}))
+		must(container.Provide(func(mode lexiangsync.RuntimeMode) (lexiangsync.AttachmentUploader, error) {
+			if mode.Effective != lexiangsync.ModeReal {
+				return nil, nil
+			}
+			return lexiangadapter.NewUploaderFromEnv()
+		}))
+		must(container.Provide(func(store lexiangsync.Store, source lexiangsync.SourceReader,
+			normalizer lexiangsync.Normalizer, gate lexiangsync.ComplianceGate,
+			writer lexiangsync.LexiangWriter, audit lexiangsync.AuditSink,
+			mode lexiangsync.RuntimeMode, flags lexiangsync.FeatureFlags,
+			uploader lexiangsync.AttachmentUploader, reader lexiangsync.AttachmentReader) lexiangsync.Service {
+			opts := []lexiangsync.ServiceOption{lexiangsync.WithRuntimeMode(mode)}
+			if !flags.WAL {
+				opts = append(opts, lexiangsync.WithWALDisabled())
+			}
+			if uploader != nil && reader != nil {
+				opts = append(opts, lexiangsync.WithAttachments(uploader, reader))
+			}
+			return lexiangsync.NewService(store, source, normalizer, gate, writer, audit, opts...)
+		}))
+		must(container.Provide(lexiangsync.NewHandler))
+	} else {
+		logger.Infof(ctx, "[FeatureFlag] lexiangsync disabled (set FEATURE_LEXIANG_SYNC_ENABLED=true to enable)")
+		must(container.Provide(func() *lexiangsync.Handler { return nil }))
+	}
 	must(container.Provide(service.NewSpanTracker))
 	must(container.Provide(service.NewChunkService))
 	must(container.Provide(service.NewKnowledgeTagService))
@@ -471,18 +472,26 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// Hook/reaper registration resolves lexiangsync.Service, which now pulls in
 	// the M5 AttachmentReader (via interfaces.FileService -> ResourceCatalog).
 	// Keep this Invoke after all providers are registered so the graph is whole.
-	must(container.Invoke(func(s lexiangsync.Service, store lexiangsync.Store,
-		source lexiangsync.SourceReader, flags lexiangsync.FeatureFlags, mode lexiangsync.RuntimeMode) {
-		if flags.Hook && mode.Effective == lexiangsync.ModeReal {
-			lexiangsync.RegisterCompletionHook(lexiangsync.NewCompletionHook(s))
-		}
-		if flags.Reaper && mode.Effective == lexiangsync.ModeReal {
-			if extended, ok := store.(lexiangsync.ExtendedStore); ok {
-				reaper := lexiangsync.NewChecksumReaper(extended, source, s)
-				reaper.Start(context.Background())
+	if lexiangSyncEnabled {
+		must(container.Invoke(func(s lexiangsync.Service, store lexiangsync.Store,
+			source lexiangsync.SourceReader, flags lexiangsync.FeatureFlags, mode lexiangsync.RuntimeMode,
+			cleaner interfaces.ResourceCleaner) {
+			if flags.Hook && mode.Effective == lexiangsync.ModeReal {
+				lexiangsync.RegisterCompletionHook(lexiangsync.NewCompletionHook(s))
 			}
-		}
-	}))
+			if flags.Reaper && mode.Effective == lexiangsync.ModeReal {
+				if extended, ok := store.(lexiangsync.ExtendedStore); ok {
+					reaperCtx, reaperCancel := context.WithCancel(context.Background())
+					reaper := lexiangsync.NewChecksumReaper(extended, source, s)
+					reaper.Start(reaperCtx)
+					cleaner.RegisterWithName("LexiangChecksumReaper", func() error {
+						reaperCancel()
+						return nil
+					})
+				}
+			}
+		}))
+	}
 	// TenantStoreOwnership adapter used by the retriever factory functions
 	// to verify that a resolved VectorStore belongs to the caller's tenant.
 	must(container.Provide(retriever.NewVectorStoreRepoOwnership))
@@ -1185,12 +1194,21 @@ func initRedisClient() (*redis.Client, error) {
 // Returns:
 //   - Configured database connection
 //   - Error if connection fails
+func isFeatureFlagEnabled(envKey string) bool {
+	v := strings.TrimSpace(os.Getenv(envKey))
+	return strings.EqualFold(v, "true") || v == "1"
+}
+
 func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 	var dialector gorm.Dialector
 	var migrateDSN string
 	var sqliteDBPath string
 	switch os.Getenv("DB_DRIVER") {
 	case "postgres":
+		dbSSLMode := strings.TrimSpace(os.Getenv("DB_SSLMODE"))
+		if dbSSLMode == "" {
+			dbSSLMode = "disable"
+		}
 		// DSN for GORM (key-value format)
 		gormDSN := fmt.Sprintf(
 			"host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=UTC",
@@ -1199,7 +1217,7 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 			os.Getenv("DB_USER"),
 			os.Getenv("DB_PASSWORD"),
 			os.Getenv("DB_NAME"),
-			"disable",
+			dbSSLMode,
 		)
 		dialector = postgres.Open(gormDSN)
 
@@ -1217,21 +1235,23 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		logger.Infof(context.Background(), "Skip embedding: %s", skipEmbedding)
 
 		migrateDSN = fmt.Sprintf(
-			"postgres://%s:%s@%s:%s/%s?sslmode=disable&options=-c%%20app.skip_embedding=%s",
+			"postgres://%s:%s@%s:%s/%s?sslmode=%s&options=-c%%20app.skip_embedding=%s",
 			os.Getenv("DB_USER"),
 			encodedPassword, // Use encoded password
 			os.Getenv("DB_HOST"),
 			os.Getenv("DB_PORT"),
 			os.Getenv("DB_NAME"),
+			url.QueryEscape(dbSSLMode),
 			skipEmbedding,
 		)
 
 		// Debug log (don't log password)
-		logger.Infof(context.Background(), "DB Config: user=%s host=%s port=%s dbname=%s",
+		logger.Infof(context.Background(), "DB Config: user=%s host=%s port=%s dbname=%s sslmode=%s",
 			os.Getenv("DB_USER"),
 			os.Getenv("DB_HOST"),
 			os.Getenv("DB_PORT"),
 			os.Getenv("DB_NAME"),
+			dbSSLMode,
 		)
 	case "sqlite":
 		dbPath := os.Getenv("DB_PATH")
@@ -1299,12 +1319,11 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		// Run base migrations (all versioned migrations including embeddings)
 		// The embeddings migration will be conditionally executed based on skip_embedding parameter in DSN
 		if err := database.RunMigrationsWithOptions(migrateDSN, migrationOpts); err != nil {
-			// Log warning but don't fail startup - migrations might be handled externally
-			logger.Warnf(context.Background(), "Database migration failed: %v", err)
-			logger.Warnf(
-				context.Background(),
-				"Continuing with application startup. Please run migrations manually if needed.",
-			)
+			if isFeatureFlagEnabled("ALLOW_MIGRATION_FAILURE") {
+				logger.Warnf(context.Background(), "Database migration failed (ignored by ALLOW_MIGRATION_FAILURE=true): %v", err)
+			} else {
+				return nil, fmt.Errorf("database migration failed (fail-fast; set AUTO_MIGRATE=false to manage externally): %w", err)
+			}
 		}
 
 		// Post-migration: resolve __pending_env__ storage provider markers for historical KBs.

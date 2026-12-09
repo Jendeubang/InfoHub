@@ -26,6 +26,8 @@ var DeploymentCapabilityKeys = []string{
 	"settings.sandbox.host",
 	"settings.sandbox.remote",
 	"settings.sandbox.user_allocation",
+	"extension.lexiang_sync",
+	"extension.image_search",
 }
 
 // DeploymentCapability describes whether a deployment exposes a feature route.
@@ -57,6 +59,8 @@ type DeploymentFeatureAvailability struct {
 	SandboxHost           bool
 	SandboxRemote         bool
 	SandboxUserAllocation bool
+	LexiangSync           bool
+	ImageSearch           bool
 }
 
 func supportedDeploymentCapability(supported bool) DeploymentCapability {
@@ -113,6 +117,13 @@ func BuildDeploymentCapabilities(
 		}
 	}
 
+	featureGatedCapability := func(enabled bool) DeploymentCapability {
+		if enabled {
+			return DeploymentCapability{Supported: true}
+		}
+		return DeploymentCapability{Supported: false, Reason: "feature_flag_off"}
+	}
+
 	return DeploymentCapabilitiesData{
 		Edition: edition,
 		Capabilities: map[string]DeploymentCapability{
@@ -131,6 +142,8 @@ func BuildDeploymentCapabilities(
 			"settings.sandbox.host":            sandboxHost,
 			"settings.sandbox.remote":          sandboxRemote,
 			"settings.sandbox.user_allocation": sandboxUserAllocation,
+			"extension.lexiang_sync":           featureGatedCapability(available.LexiangSync),
+			"extension.image_search":           featureGatedCapability(available.ImageSearch),
 		},
 	}
 }

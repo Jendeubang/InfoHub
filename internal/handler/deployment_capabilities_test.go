@@ -139,3 +139,18 @@ func TestBuildDeploymentCapabilitiesUserAllocation(t *testing.T) {
 	})
 	require.True(t, on.Capabilities["settings.sandbox.user_allocation"].Supported)
 }
+
+func TestBuildDeploymentCapabilitiesPhase2FeatureFlagsDefaultOff(t *testing.T) {
+	off := BuildDeploymentCapabilities("standard", DeploymentFeatureAvailability{})
+	require.False(t, off.Capabilities["extension.lexiang_sync"].Supported)
+	require.Equal(t, "feature_flag_off", off.Capabilities["extension.lexiang_sync"].Reason)
+	require.False(t, off.Capabilities["extension.image_search"].Supported)
+	require.Equal(t, "feature_flag_off", off.Capabilities["extension.image_search"].Reason)
+
+	on := BuildDeploymentCapabilities("standard", DeploymentFeatureAvailability{
+		LexiangSync: true,
+		ImageSearch: true,
+	})
+	require.True(t, on.Capabilities["extension.lexiang_sync"].Supported)
+	require.True(t, on.Capabilities["extension.image_search"].Supported)
+}

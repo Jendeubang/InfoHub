@@ -1,10 +1,18 @@
 package router
 
 import (
+	"os"
+	"strings"
+
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/sandbox/allocation"
 )
+
+func isFeatureEnvEnabled(key string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	return strings.EqualFold(v, "true") || v == "1"
+}
 
 func deploymentCapabilitiesFromRouter(params RouterParams) handler.DeploymentCapabilitiesData {
 	return handler.BuildDeploymentCapabilities(handler.Edition, handler.DeploymentFeatureAvailability{
@@ -29,5 +37,7 @@ func deploymentCapabilitiesFromRouter(params RouterParams) handler.DeploymentCap
 		SandboxHost:           params.HostSandbox.Manager != nil,
 		SandboxRemote:         params.SandboxConfigHandler != nil && !params.HostSandbox.Desktop,
 		SandboxUserAllocation: allocation.UserModeAvailable(),
+		LexiangSync:           params.LexiangSyncHandler != nil,
+		ImageSearch:           isFeatureEnvEnabled("FEATURE_IMAGE_SEARCH_ENABLED"),
 	})
 }

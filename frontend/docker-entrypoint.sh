@@ -36,6 +36,9 @@ export MAX_SKILL_BUNDLE_SIZE=${SKILL_MB}M
 export APP_HOST=${APP_HOST:-app}
 export APP_PORT=${APP_PORT:-8080}
 export APP_SCHEME=${APP_SCHEME:-http}
+export NGINX_DNS_RESOLVER=${NGINX_DNS_RESOLVER:-"127.0.0.11 valid=10s ipv6=off"}
+envsubst '${NGINX_DNS_RESOLVER}' \
+  < /etc/nginx/templates/00-weknora-http.conf.template > /etc/nginx/conf.d/00-weknora-http.conf
 envsubst '${MAX_FILE_SIZE} ${MAX_SKILL_BUNDLE_SIZE} ${APP_HOST} ${APP_PORT} ${APP_SCHEME}' \
   < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
 

@@ -14,6 +14,8 @@ export const DEPLOYMENT_CAPABILITY_KEYS = [
   'settings.sandbox.host',
   'settings.sandbox.remote',
   'settings.sandbox.user_allocation',
+  'extension.lexiang_sync',
+  'extension.image_search',
 ] as const
 
 export type DeploymentCapabilityKey = typeof DEPLOYMENT_CAPABILITY_KEYS[number]
@@ -53,6 +55,8 @@ export function isDeploymentCapabilitySupported(
     || key === 'settings.sandbox.host'
     || key === 'settings.sandbox.remote'
     || key === 'settings.sandbox.user_allocation'
+    || key === 'extension.lexiang_sync'
+    || key === 'extension.image_search'
   ) {
     return capabilities[key]?.supported === true
   }

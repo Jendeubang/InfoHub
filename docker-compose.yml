@@ -24,6 +24,7 @@ services:
       # For remote deployment, set this to the remote App's service port.
       - APP_PORT=${APP_BACKEND_PORT:-8080}
       - APP_SCHEME=${APP_SCHEME:-http}
+      - NGINX_DNS_RESOLVER=${NGINX_DNS_RESOLVER:-127.0.0.11 valid=10s ipv6=off}
     # NOTE: If using a remote App backend, comment out or remove the depends_on
     # block below and set APP_HOST/APP_BACKEND_PORT/APP_SCHEME in your .env file.
     depends_on:
@@ -54,7 +55,7 @@ services:
         - BUILD_TIME_ARG=${BUILD_TIME_ARG:-}
     container_name: WeKnora-app
     ports:
-      - "${APP_PORT:-8080}:8080"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
     volumes:
       - data-files:/data/files
       - docreader-tmp:/tmp/docreader:ro
@@ -90,8 +91,8 @@ services:
       - .env
     environment:
       # ========== 日志 ==========
-      # 日志级别，默认debug
-      - LOG_LEVEL=${LOG_LEVEL:-debug}
+      # 日志级别，默认 info（开发排障可设 debug）
+      - LOG_LEVEL=${LOG_LEVEL:-info}
       # 日志文件路径（留空则只输出 stdout）；LLM_DEBUG_LOG 开启时同目录写 llm_debug.log
       - LOG_PATH=${LOG_PATH:-}
       # 自定义日志格式模板，必须包含 %msg；显式留空用默认格式，未设置时兼容旧变量
@@ -134,10 +135,10 @@ services:
       - COS_TEMP_REGION=${COS_TEMP_REGION:-}
 
       # 认证 / 空间 / RBAC / 审计
-      # 禁止新用户注册（生产建议 true）
-      - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-false}
+      # 禁止新用户公开注册（生产默认 true，仅由管理员/企微开通）
+      - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-true}
       # 开启后密码必须包含大小写字母、数字和特殊字符，特殊字符包含：!@#$%^&*()_+-=[]{}|;:,.<>?
-      - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-false}
+      - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-true}
       # 公开注册后的默认空间策略：create_personal（默认，自动创建个人空间）/ tenantless
       - WEKNORA_AUTH_DEFAULT_TENANT_MODE=${WEKNORA_AUTH_DEFAULT_TENANT_MODE:-create_personal}
       # 是否允许普通用户登录后主动创建空间（默认 true；false 仅能邀请加入，超管不受影响）
@@ -149,8 +150,8 @@ services:
       - WEKNORA_TENANT_DEFAULT_STORAGE_QUOTA_MB=${WEKNORA_TENANT_DEFAULT_STORAGE_QUOTA_MB:-0}
       # 空间邀请链接 TTL（Go duration，默认 168h=7 天）
       - WEKNORA_INVITATION_TTL=${WEKNORA_INVITATION_TTL:-168h}
-      # 审计日志保留天数（0 禁用清理，默认 90）
-      - WEKNORA_AUDIT_RETENTION_DAYS=${WEKNORA_AUDIT_RETENTION_DAYS:-90}
+      # 审计日志保留天数（0 禁用清理，合规默认 180 天）
+      - WEKNORA_AUDIT_RETENTION_DAYS=${WEKNORA_AUDIT_RETENTION_DAYS:-180}
       # 数据库设置
       - DB_DRIVER=${DB_DRIVER:-postgres}
       - DB_HOST=${DB_HOST:-postgres}
@@ -158,6 +159,7 @@ services:
       - DB_USER=${DB_USER:-}
       - DB_PASSWORD=${DB_PASSWORD:-}
       - DB_NAME=${DB_NAME:-}
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
       - DB_MAX_OPEN_CONNS=${DB_MAX_OPEN_CONNS:-}
       # SQLite 驱动时使用（DB_DRIVER=sqlite）；postgres 驱动忽略
       # - DB_PATH=${DB_PATH:-}
@@ -412,7 +414,10 @@ services:
       # 已废弃：解析模式改在数据源编辑页按数据源配置（默认 blocks）。此变量仅在
       # 数据源未配置 parse_mode 时回退读取并打印弃用警告，后续版本将移除。
       - FEISHU_DOCX_PARSE_MODE=${FEISHU_DOCX_PARSE_MODE:-}
-      # ========== 乐享知识库同步 → 真实 MCP 适配器（可选）==========
+      # ========== 二期能力开关（首期默认关闭）==========
+      - FEATURE_LEXIANG_SYNC_ENABLED=${FEATURE_LEXIANG_SYNC_ENABLED:-false}
+      - FEATURE_IMAGE_SEARCH_ENABLED=${FEATURE_IMAGE_SEARCH_ENABLED:-false}
+      # ========== 乐享知识库同步 → 真实 MCP 适配器（二期，需 FEATURE_LEXIANG_SYNC_ENABLED=true）==========
       # writer 模式：fake（默认，行为与现状一致，不发真实出站调用、不读凭证）
       # / real（走真实乐享 MCP；必填 LEXIANG_MCP_TOKEN 与 COMPANY_FROM）。
       # 凭证只从进程环境读取——Go 适配器不读 .env 文件，本处由 compose 的
@@ -444,7 +449,7 @@ services:
       - LEXIANG_REAL_SOURCE_TENANT_ID=${LEXIANG_REAL_SOURCE_TENANT_ID:-}
     depends_on:
       redis:
-        condition: service_started
+        condition: service_healthy
       postgres:
         condition: service_healthy
       docreader:
@@ -652,6 +657,15 @@ services:
     image: redis:7.0-alpine
     container_name: WeKnora-redis
     command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping; else redis-cli ping; fi | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: always
     networks:
       - WeKnora-network
@@ -712,8 +726,8 @@ services:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: WeKnora-minio
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "${MINIO_BIND:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      - "${MINIO_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
     environment:
       - MINIO_ROOT_USER=${MINIO_ACCESS_KEY_ID:-minioadmin}
       - MINIO_ROOT_PASSWORD=${MINIO_SECRET_ACCESS_KEY:-minioadmin}
@@ -743,8 +757,8 @@ services:
       - NEO4J_apoc_import_file_use__neo4j__config=true
       - NEO4JLABS_PLUGINS=["apoc"]
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "${NEO4J_BIND:-127.0.0.1}:7474:7474"
+      - "${NEO4J_BIND:-127.0.0.1}:7687:7687"
     restart: always
     networks:
       - WeKnora-network
@@ -756,8 +770,8 @@ services:
     image: qdrant/qdrant:v1.16.2
     container_name: WeKnora-qdrant
     ports:
-      - "${QDRANT_REST_PORT:-6333}:6333"
-      - "${QDRANT_PORT:-6334}:6334"
+      - "${QDRANT_BIND:-127.0.0.1}:${QDRANT_REST_PORT:-6333}:6333"
+      - "${QDRANT_BIND:-127.0.0.1}:${QDRANT_PORT:-6334}:6334"
     volumes:
       - qdrant_data:/qdrant/storage
     networks:
@@ -1136,6 +1150,7 @@ networks:
 
 volumes:
   postgres-data:
+  redis_data:
   data-files:
   docreader-tmp:
   minio_data:

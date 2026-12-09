@@ -18,7 +18,7 @@ export const extensionRoutes: RouteRecordRaw[] = [
     path: 'image-search',
     name: 'imageSearch',
     component: () => import('./views/ImageSearch.vue'),
-    meta: { requiresInit: true, requiresAuth: true },
+    meta: { requiresInit: true, requiresAuth: true, requiredCapability: 'extension.image_search' },
   },
   {
     path: 'audit-console',
@@ -26,12 +26,12 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/AuditConsole.vue'),
     meta: { requiresInit: true, requiresAuth: true },
   },
-  // 乐享同步映射配置与任务看板（M6）——仅 systemAdmin 可见。
+  // 乐享同步映射配置与任务看板（二期能力，受 FEATURE_LEXIANG_SYNC_ENABLED 控制）——仅 systemAdmin 可见。
   {
     path: 'lexiang-sync',
     name: 'lexiangSync',
     component: () => import('./views/LexiangSync.vue'),
-    meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true },
+    meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true, requiredCapability: 'extension.lexiang_sync' },
   },
   // 群聊沉淀：白名单群聊内容候选审核与发布到专用知识库。
   {
