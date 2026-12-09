@@ -58,7 +58,7 @@
       >
         <template #content="{ row }">
           <div class="content-cell">
-            <span>{{ row.text || '—' }}</span>
+            <span>{{ row.content || row.text || '—' }}</span>
             <span v-if="row.asr_text" class="asr">语音：{{ row.asr_text }}</span>
           </div>
         </template>
@@ -100,7 +100,7 @@ const columns = computed(() => [
   { colKey: 'msgid', title: 'msgid', width: 220, ellipsis: true },
   { colKey: 'group_id', title: '群', width: 140, ellipsis: true },
   { colKey: 'sender', title: '发言人', width: 120 },
-  { colKey: 'message_type', title: '类型', width: 90 },
+  { colKey: 'msg_type', title: '类型', width: 90 },
   { colKey: 'content', title: '内容', cell: 'content' },
   { colKey: 'status', title: '状态', width: 100, cell: 'status' },
   { colKey: 'created_at', title: '采集时间', width: 180 },
