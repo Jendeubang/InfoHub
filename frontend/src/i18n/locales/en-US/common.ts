@@ -52,6 +52,7 @@ export default {
     observability: 'System Monitor',
     auditConsole: 'Log Audit',
     lexiangSync: 'Lexiang Sync',
+    chatCapture: 'Chat Capture',
     imageSearch: 'Image Search',
     agents: 'Agents',
     automations: 'Automations',

@@ -81,6 +81,7 @@ import (
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
+	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
 	"github.com/Tencent/WeKnora/internal/extension/chatdigest"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/fallback"
@@ -329,6 +330,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(batchimport.NewService))
 	must(container.Provide(batchimport.NewHandler))
+	// 群聊沉淀：候选与游标入库；provider 默认使用安全 fixture，只有显式配置
+	// WEKNORA_CHAT_CAPTURE_BRIDGE_URL 才走宿主侧 wecom-cli JSON 桥接。
+	must(container.Provide(func(db *gorm.DB) *chatcapture.Store {
+		return chatcapture.NewStore(db)
+	}))
+	must(container.Provide(func(store *chatcapture.Store, knowledge interfaces.KnowledgeService) *chatcapture.Service {
+		cfg := chatcapture.DefaultConfig()
+		return chatcapture.NewService(store, knowledge, cfg.Source(), cfg)
+	}))
+	must(container.Provide(chatcapture.NewHandler))
 	// WeKnora → 乐享单向同步：GORM 薄仓储 + 可注入端口。
 	// SourceReader 由 LEXIANG_SYNC_SOURCE_MODE 选择：fake（默认，行为完全不变）
 	// 或 real（直查 knowledges/chunks，受白名单与 tenant 约束）。real 模式缺

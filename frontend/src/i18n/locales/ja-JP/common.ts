@@ -52,6 +52,7 @@ export default {
     observability: '運用ダッシュボード',
     auditConsole: 'ログ監査',
     lexiangSync: 'Lexiang 同期',
+    chatCapture: 'チャット取り込み',
     imageSearch: '画像検索',
     agents: 'エージェント',
     automations: 'オートメーション',

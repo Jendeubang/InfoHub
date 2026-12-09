@@ -17,8 +17,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
-	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/auditguard"
+	"github.com/Tencent/WeKnora/internal/extension/batchimport"
+	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
@@ -51,6 +52,7 @@ type RouterParams struct {
 	LexiangSyncHandler           *lexiangsync.Handler
 	ObservabilityHandler         *observability.Handler
 	BatchImportHandler           *batchimport.Handler
+	ChatCaptureHandler           *chatcapture.Handler
 	AdmissionHandler             *uploadadm.Handler
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
@@ -376,6 +378,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		observability.RegisterRoutes(v1, params.ObservabilityHandler, rbacGuards)
 		auditguard.RegisterRoutes(v1, rbacGuards.AuditReader(), params.UserService, params.AuditLogService)
 		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
+		chatcapture.RegisterRoutes(v1, params.ChatCaptureHandler, rbacGuards)
 		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

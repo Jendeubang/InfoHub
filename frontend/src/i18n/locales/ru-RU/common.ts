@@ -642,6 +642,7 @@ export default {
     observability: 'Панель мониторинга',
     auditConsole: 'Журнал аудита',
     lexiangSync: 'Синхронизация Lexiang',
+    chatCapture: 'Захват чата',
     imageSearch: 'Поиск по изображению',
     agents: 'Агенты',
     automations: 'Автоматизации',

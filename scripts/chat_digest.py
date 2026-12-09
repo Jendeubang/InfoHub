@@ -299,6 +299,8 @@ def main():
     parser.add_argument("--no-send", action="store_true", help="do not send via wecom-cli")
     parser.add_argument("--report", default="", help="override report output path")
     parser.add_argument("--reuse", action="store_true", help="reuse collected.json")
+    parser.add_argument("--emit-json", action="store_true",
+                        help="emit structured candidates for chat capture instead of a Markdown summary")
     args = parser.parse_args()
 
     config_path = Path(args.config)
@@ -414,7 +416,37 @@ def main():
                 })
 
         if not collected:
+            if args.emit_json:
+                print(json.dumps({"messages": [], "window": f"{begin_s} ~ {end_s}"}, ensure_ascii=False))
+                return
             print("NO_ALLOWED_MESSAGES")
+            return
+
+        if args.emit_json:
+            candidates = []
+            for idx, item in enumerate(collected, start=1):
+                media = item.get("media") or []
+                asr = ""
+                for entry in media:
+                    if str(entry).startswith("语音转写："):
+                        asr = str(entry)[len("语音转写："):].strip()
+                        break
+                candidates.append({
+                    "msgid": f"{group.get('chat_id', targets[0].get('chat_id', 'group'))}-{item.get('time', '')}-{idx}",
+                    "group_id": group.get("chat_id", ""),
+                    "group_name": item.get("group", ""),
+                    "sender": item.get("sender", ""),
+                    "department": item.get("department", ""),
+                    "send_time": item.get("time", ""),
+                    "message_type": "voice" if asr or any(str(x).startswith("语音") for x in media) else "text",
+                    "text": item.get("text", ""),
+                    "asr_text": asr,
+                })
+            print(json.dumps({
+                "window": f"{begin_s} ~ {end_s}",
+                "groups": [g.get("chat_name", "") for g in targets],
+                "messages": candidates,
+            }, ensure_ascii=False))
             return
 
         payload = {

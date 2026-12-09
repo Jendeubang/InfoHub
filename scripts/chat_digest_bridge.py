@@ -5,8 +5,10 @@ The Go service runs inside Docker and cannot reach the host's wecom-cli/Python
 environment directly. This bridge runs on the host and exposes one endpoint:
 
   POST /summarize  {"chat_id": "...", "group_name": "...", "sender": "...", "hours": 24}
+  POST /capture    {"chat_id": "...", "hours": 24}
 
-It executes scripts/chat_digest.py and returns the generated Markdown summary.
+/summarize returns the generated Markdown summary. /capture runs the same
+authorized collector in --emit-json mode and returns structured candidates.
 """
 import json
 import socket
@@ -29,6 +31,11 @@ class SummarizeRequest(BaseModel):
     chat_id: str = ""
     group_name: str = ""
     sender: str = ""
+    hours: int = 24
+
+
+class CaptureRequest(BaseModel):
+    chat_id: str
     hours: int = 24
 
 
@@ -82,6 +89,35 @@ def summarize(req: SummarizeRequest):
                 "detail": (proc.stderr or stdout)[-800:],
             }
         return {"ok": True, "summary": report.read_text(encoding="utf-8").strip()}
+
+
+@app.post("/capture")
+def capture(req: CaptureRequest):
+    """Return structured, department-filtered chat candidates (no LLM summary)."""
+    hours = max(1, min(int(req.hours or 24), 168))
+    chat_id = req.chat_id.strip()
+    if not chat_id:
+        return {"ok": False, "error": "missing_chat_id"}
+    cmd = [
+        str(PYTHON), str(SCRIPT), str(CONFIG),
+        "--chat-id", chat_id,
+        "--hours", str(hours),
+        "--no-send",
+        "--emit-json",
+    ]
+    proc = subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", timeout=600
+    )
+    stdout = proc.stdout.strip()
+    if "GROUP_NOT_ALLOWED" in stdout or "NO_TARGET_GROUPS" in stdout:
+        return {"ok": False, "error": "group_not_allowed"}
+    if proc.returncode != 0:
+        return {"ok": False, "error": "capture_failed", "detail": (proc.stderr or stdout)[-800:]}
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError:
+        return {"ok": False, "error": "invalid_capture_json", "detail": stdout[-800:]}
+    return {"ok": True, **payload}
 
 
 if __name__ == "__main__":

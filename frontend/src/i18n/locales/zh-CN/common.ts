@@ -642,6 +642,7 @@ export default {
     observability: '系统监控',
     auditConsole: '日志审计',
     lexiangSync: '乐享同步',
+    chatCapture: '群聊沉淀',
     imageSearch: '以图搜图',
     agents: '智能体',
     automations: '自动化',

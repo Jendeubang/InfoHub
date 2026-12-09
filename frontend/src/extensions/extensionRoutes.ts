@@ -33,4 +33,11 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/LexiangSync.vue'),
     meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true },
   },
+  // 群聊沉淀：白名单群聊内容候选审核与发布到专用知识库。
+  {
+    path: 'chat-capture',
+    name: 'chatCapture',
+    component: () => import('./views/ChatCapture.vue'),
+    meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true },
+  },
 ]
