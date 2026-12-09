@@ -92,6 +92,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
+	"github.com/Tencent/WeKnora/internal/extension/openapi"
+	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
@@ -364,9 +366,25 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return svc
 	}))
 	must(container.Provide(chatcapture.NewHandler))
+	// 数据中台开放网关（/api/open/v1/*）：默认开启，可通过 WEKNORA_EDITION / FEATURE_OPEN_API_ENABLED 控制。
+	must(container.Provide(func(db *gorm.DB) *openapi.Store {
+		return openapi.NewStore(db)
+	}))
+	must(container.Provide(func(
+		store *openapi.Store,
+		kbSvc interfaces.KnowledgeBaseService,
+		knowledgeSvc interfaces.KnowledgeService,
+		sessionSvc interfaces.SessionService,
+		auditSvc interfaces.AuditLogService,
+	) *openapi.Handler {
+		if !registry.ModuleEnabled(registry.ModOpenAPI) {
+			return nil
+		}
+		return openapi.NewHandler(store, kbSvc, knowledgeSvc, sessionSvc, auditSvc)
+	}))
 	// WeKnora → 乐享单向同步已降级为二期能力，默认通过 FEATURE_LEXIANG_SYNC_ENABLED=false 关闭，
 	// 避免首期启动多余的适配器、路由与后台 Reaper 协程；启用时仍保持原有 fail-fast 校验。
-	lexiangSyncEnabled := isFeatureFlagEnabled("FEATURE_LEXIANG_SYNC_ENABLED")
+	lexiangSyncEnabled := registry.ModuleEnabled(registry.ModLexiangSync)
 	if lexiangSyncEnabled {
 		must(container.Provide(func(db *gorm.DB) lexiangsync.Store {
 			return lexiangsync.NewSQLStore(db)

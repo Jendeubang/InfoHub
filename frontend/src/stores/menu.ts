@@ -37,13 +37,13 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'menu.automations', icon: 'automation', path: 'automations' },
     { title: '', titleKey: 'toolbox.title', icon: 'toolbox', path: 'toolbox' },
     { title: '', titleKey: 'menu.organizations', icon: 'organization', path: 'organizations', requiredCapability: 'organizations' },
-    { title: '', titleKey: 'menu.docGovernance', icon: 'file', path: 'doc-governance' },
+    { title: '', titleKey: 'menu.docGovernance', icon: 'file', path: 'doc-governance', requiredCapability: 'extension.doc_governance' },
     // 乐享同步：二期能力（FEATURE_LEXIANG_SYNC_ENABLED=true 且 systemAdmin 时暴露入口）。
     { title: '', titleKey: 'menu.lexiangSync', icon: 'file', path: 'lexiang-sync', requiredCapability: 'extension.lexiang_sync' },
-    { title: '', titleKey: 'menu.chatCapture', icon: 'file', path: 'chat-capture' },
-    { title: '', titleKey: 'menu.observability', icon: 'file', path: 'observability' },
+    { title: '', titleKey: 'menu.chatCapture', icon: 'file', path: 'chat-capture', requiredCapability: 'extension.chat_capture' },
+    { title: '', titleKey: 'menu.observability', icon: 'file', path: 'observability', requiredCapability: 'extension.observability' },
     { title: '', titleKey: 'menu.auditConsole', icon: 'file', path: 'audit-console' },
-    { title: '', titleKey: 'menu.hybridRouting', icon: 'file', path: 'hybrid-routing' },
+    { title: '', titleKey: 'menu.hybridRouting', icon: 'file', path: 'hybrid-routing', requiredCapability: 'extension.hybrid_routing' },
     // 以图搜图：代码保留，暂不在菜单展示（2026-12-02 决定，暂不做复杂搜索）
     // { title: '', titleKey: 'menu.imageSearch', icon: 'file', path: 'image-search' },
     { title: '', titleKey: 'menu.settings', icon: 'setting', path: 'settings' },

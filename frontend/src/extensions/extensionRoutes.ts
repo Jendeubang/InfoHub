@@ -1,18 +1,18 @@
 import type { RouteRecordRaw } from 'vue-router'
 
-// 文档治理页面（T-14/T-25/T-26）—— 增量合并到 /platform 的子路由。
+// 企业知识中台可插拔扩展子路由 —— 全部绑定 requiredCapability，由后端 /system/capabilities 统一驱动显隐。
 export const extensionRoutes: RouteRecordRaw[] = [
   {
     path: 'doc-governance',
     name: 'docGovernance',
     component: () => import('./views/DocGovernance.vue'),
-    meta: { requiresInit: true, requiresAuth: true, requiresContributor: true },
+    meta: { requiresInit: true, requiresAuth: true, requiresContributor: true, requiredCapability: 'extension.doc_governance' },
   },
   {
     path: 'observability',
     name: 'observability',
     component: () => import('./views/ObservabilityDashboard.vue'),
-    meta: { requiresInit: true, requiresAuth: true, requiresAdmin: true },
+    meta: { requiresInit: true, requiresAuth: true, requiresAdmin: true, requiredCapability: 'extension.observability' },
   },
   {
     path: 'image-search',
@@ -31,7 +31,7 @@ export const extensionRoutes: RouteRecordRaw[] = [
     path: 'hybrid-routing',
     name: 'hybridRouting',
     component: () => import('./views/HybridRouting.vue'),
-    meta: { requiresInit: true, requiresAuth: true, requiresAuditReader: true },
+    meta: { requiresInit: true, requiresAuth: true, requiresAuditReader: true, requiredCapability: 'extension.hybrid_routing' },
   },
   // 乐享同步映射配置与任务看板（二期能力，受 FEATURE_LEXIANG_SYNC_ENABLED 控制）——仅 systemAdmin 可见。
   {
@@ -40,11 +40,11 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/LexiangSync.vue'),
     meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true, requiredCapability: 'extension.lexiang_sync' },
   },
-  // 群聊沉淀：白名单群聊内容候选审核与发布到专用知识库。
+  // 群聊沉淀：白名单群聊内容候选审核与双模式策略配置。
   {
     path: 'chat-capture',
     name: 'chatCapture',
     component: () => import('./views/ChatCapture.vue'),
-    meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true },
+    meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true, requiredCapability: 'extension.chat_capture' },
   },
 ]

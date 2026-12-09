@@ -1,20 +1,17 @@
 package router
 
 import (
-	"os"
-	"strings"
-
+	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/sandbox/allocation"
 )
 
-func isFeatureEnvEnabled(key string) bool {
-	v := strings.TrimSpace(os.Getenv(key))
-	return strings.EqualFold(v, "true") || v == "1"
-}
-
-func deploymentCapabilitiesFromRouter(params RouterParams) handler.DeploymentCapabilitiesData {
+func deploymentCapabilitiesFromRouter(params RouterParams, extRegs ...*registry.Registry) handler.DeploymentCapabilitiesData {
+	var extReg *registry.Registry
+	if len(extRegs) > 0 {
+		extReg = extRegs[0]
+	}
 	return handler.BuildDeploymentCapabilities(handler.Edition, handler.DeploymentFeatureAvailability{
 		Organizations: params.OrganizationHandler != nil,
 		Agents:        params.CustomAgentHandler != nil,
@@ -37,7 +34,13 @@ func deploymentCapabilitiesFromRouter(params RouterParams) handler.DeploymentCap
 		SandboxHost:           params.HostSandbox.Manager != nil,
 		SandboxRemote:         params.SandboxConfigHandler != nil && !params.HostSandbox.Desktop,
 		SandboxUserAllocation: allocation.UserModeAvailable(),
-		LexiangSync:           params.LexiangSyncHandler != nil,
-		ImageSearch:           isFeatureEnvEnabled("FEATURE_IMAGE_SEARCH_ENABLED"),
+		DocGovernance:         extReg.IsEnabled(registry.ModDocGovernance) && params.DocReviewHandler != nil,
+		ChatCapture:           extReg.IsEnabled(registry.ModChatCapture) && params.ChatCaptureHandler != nil,
+		Observability:         extReg.IsEnabled(registry.ModObservability) && params.ObservabilityHandler != nil,
+		HybridRouting:         extReg.IsEnabled(registry.ModHybridRouting) && params.HybridRouterHandler != nil,
+		BatchImport:           extReg.IsEnabled(registry.ModBatchImport) && params.BatchImportHandler != nil,
+		OpenAPI:               extReg.IsEnabled(registry.ModOpenAPI),
+		LexiangSync:           extReg.IsEnabled(registry.ModLexiangSync) && params.LexiangSyncHandler != nil,
+		ImageSearch:           extReg.IsEnabled(registry.ModImageSearch),
 	})
 }

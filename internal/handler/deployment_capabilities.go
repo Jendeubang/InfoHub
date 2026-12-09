@@ -26,6 +26,12 @@ var DeploymentCapabilityKeys = []string{
 	"settings.sandbox.host",
 	"settings.sandbox.remote",
 	"settings.sandbox.user_allocation",
+	"extension.doc_governance",
+	"extension.chat_capture",
+	"extension.observability",
+	"extension.hybrid_routing",
+	"extension.batch_import",
+	"extension.open_api",
 	"extension.lexiang_sync",
 	"extension.image_search",
 }
@@ -59,6 +65,12 @@ type DeploymentFeatureAvailability struct {
 	SandboxHost           bool
 	SandboxRemote         bool
 	SandboxUserAllocation bool
+	DocGovernance         bool
+	ChatCapture           bool
+	Observability         bool
+	HybridRouting         bool
+	BatchImport           bool
+	OpenAPI               bool
 	LexiangSync           bool
 	ImageSearch           bool
 }
@@ -142,6 +154,12 @@ func BuildDeploymentCapabilities(
 			"settings.sandbox.host":            sandboxHost,
 			"settings.sandbox.remote":          sandboxRemote,
 			"settings.sandbox.user_allocation": sandboxUserAllocation,
+			"extension.doc_governance":         featureGatedCapability(available.DocGovernance),
+			"extension.chat_capture":           featureGatedCapability(available.ChatCapture),
+			"extension.observability":          featureGatedCapability(available.Observability),
+			"extension.hybrid_routing":         featureGatedCapability(available.HybridRouting),
+			"extension.batch_import":           featureGatedCapability(available.BatchImport),
+			"extension.open_api":               featureGatedCapability(available.OpenAPI),
 			"extension.lexiang_sync":           featureGatedCapability(available.LexiangSync),
 			"extension.image_search":           featureGatedCapability(available.ImageSearch),
 		},

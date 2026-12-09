@@ -89,6 +89,10 @@ const (
 	// bases or agents, nor destructive KB clears, and the key's
 	// knowledge_base_ids allow-list still bounds every write.
 	APIKeyCapabilityIngest APIKeyCapability = "ingest"
+	// APIKeyCapabilityImpersonate lets a trusted external service key pass
+	// X-Acting-User-ID on /api/open/v1/* so downstream department/whitelist/offboarding
+	// guards evaluate permissions on behalf of the target enterprise user.
+	APIKeyCapabilityImpersonate APIKeyCapability = "impersonate"
 	// APIKeyCapabilityManageKnowledgeBases lets a scoped key manage the full
 	// knowledge-base lifecycle: create, copy, duplicate, rename/reconfigure,
 	// and delete. For operations that target an existing KB (copy/duplicate
@@ -176,6 +180,8 @@ func NormalizeAPIKeyCapability(c APIKeyCapability) APIKeyCapability {
 		return APIKeyCapabilityReadAgents
 	case APIKeyCapabilityIngest:
 		return APIKeyCapabilityIngest
+	case APIKeyCapabilityImpersonate:
+		return APIKeyCapabilityImpersonate
 	case APIKeyCapabilityManageKnowledgeBases:
 		return APIKeyCapabilityManageKnowledgeBases
 	case APIKeyCapabilityManageAgents:

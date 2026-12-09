@@ -14,6 +14,12 @@ export const DEPLOYMENT_CAPABILITY_KEYS = [
   'settings.sandbox.host',
   'settings.sandbox.remote',
   'settings.sandbox.user_allocation',
+  'extension.doc_governance',
+  'extension.chat_capture',
+  'extension.observability',
+  'extension.hybrid_routing',
+  'extension.batch_import',
+  'extension.open_api',
   'extension.lexiang_sync',
   'extension.image_search',
 ] as const

@@ -24,6 +24,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
+	"github.com/Tencent/WeKnora/internal/extension/openapi"
+	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
 	"github.com/Tencent/WeKnora/internal/handler"
@@ -55,8 +57,9 @@ type RouterParams struct {
 	BatchImportHandler           *batchimport.Handler
 	ChatCaptureHandler           *chatcapture.Handler
 	AdmissionHandler             *uploadadm.Handler
-	AuditGuardStore              *auditguard.Store `optional:"true"`
+	AuditGuardStore              *auditguard.Store    `optional:"true"`
 	HybridRouterHandler          *modelrouter.Handler `optional:"true"`
+	OpenAPIHandler               *openapi.Handler     `optional:"true"`
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -162,6 +165,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders: []string{
 			"Origin", "Content-Type", "Accept", "Authorization", "X-API-Key", "X-Request-ID", "X-Tenant-ID", "X-Approval-ID",
+			"X-Acting-User-ID", "X-Idempotency-Key",
 			"X-Embed-Session", "X-External-User-ID", "X-External-User-Token", "X-WeKnora-Desktop-Token",
 			// Streamable HTTP MCP clients running in a browser send these on
 			// the /mcp/:endpoint_id surface.
@@ -247,6 +251,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.GET("/api/v1/local-browser/extension", params.SessionHandler.BrowserSkillExtension)
 	r.POST("/api/v1/local-browser/extension/authorize", params.SessionHandler.BrowserSkillAuthorize)
 	r.POST("/api/v1/local-browser/internal", params.SessionHandler.BrowserSkillInternal)
+
+	// 运行时白标配置（公开只读端点，登录前即可拉取，不经 Auth/APIKeyGate）。
+	if params.SystemHandler != nil {
+		r.GET("/api/v1/system/branding", params.SystemHandler.GetBranding)
+	}
 
 	// 认证中间件
 	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config))
@@ -355,7 +364,71 @@ func NewRouter(params RouterParams) *gin.Engine {
 		v1.POST("/me/browser", params.SessionHandler.BrowserSkillAccount)
 		RegisterEvaluationRoutes(v1, params.EvaluationHandler, rbacGuards)
 		RegisterInitializationRoutes(v1, params.InitializationHandler, rbacGuards)
-		params.SystemHandler.BindDeploymentCapabilities(deploymentCapabilitiesFromRouter(params))
+		// 可插拔扩展模块统一装配：由 WEKNORA_EDITION 档位 + FEATURE_*_ENABLED 开关共同驱动，
+		// 未启用的模块不注册路由，并与 GET /api/v1/system/capabilities 严格保持一致。
+		extRegistry := registry.NewRegistry(
+			registry.FuncModule{
+				ModuleName: registry.ModDocGovernance,
+				Capability: "extension.doc_governance",
+				IsEnabled:  registry.ModuleEnabled(registry.ModDocGovernance),
+				RouteRegistrar: func(g *gin.RouterGroup) {
+					docreview.RegisterRoutes(g, params.DocReviewHandler, rbacGuards)
+					uploadadm.RegisterRoutes(g, params.AdmissionHandler, rbacGuards)
+				},
+			},
+			registry.FuncModule{
+				ModuleName: registry.ModObservability,
+				Capability: "extension.observability",
+				IsEnabled:  registry.ModuleEnabled(registry.ModObservability),
+				RouteRegistrar: func(g *gin.RouterGroup) {
+					observability.RegisterRoutes(g, params.ObservabilityHandler, rbacGuards)
+				},
+			},
+			registry.FuncModule{
+				ModuleName: registry.ModHybridRouting,
+				Capability: "extension.hybrid_routing",
+				IsEnabled:  registry.ModuleEnabled(registry.ModHybridRouting),
+				RouteRegistrar: func(g *gin.RouterGroup) {
+					modelrouter.RegisterRoutes(g, params.HybridRouterHandler, rbacGuards)
+				},
+			},
+			registry.FuncModule{
+				ModuleName: registry.ModBatchImport,
+				Capability: "extension.batch_import",
+				IsEnabled:  registry.ModuleEnabled(registry.ModBatchImport),
+				RouteRegistrar: func(g *gin.RouterGroup) {
+					batchimport.RegisterRoutes(g, params.BatchImportHandler, rbacGuards)
+				},
+			},
+			registry.FuncModule{
+				ModuleName: registry.ModChatCapture,
+				Capability: "extension.chat_capture",
+				IsEnabled:  registry.ModuleEnabled(registry.ModChatCapture),
+				RouteRegistrar: func(g *gin.RouterGroup) {
+					chatcapture.RegisterRoutes(g, params.ChatCaptureHandler, rbacGuards)
+				},
+			},
+			registry.FuncModule{
+				ModuleName: registry.ModLexiangSync,
+				Capability: "extension.lexiang_sync",
+				IsEnabled:  registry.ModuleEnabled(registry.ModLexiangSync) && params.LexiangSyncHandler != nil,
+				RouteRegistrar: func(g *gin.RouterGroup) {
+					lexiangsync.RegisterRoutes(g, params.LexiangSyncHandler, rbacGuards)
+				},
+			},
+			registry.FuncModule{
+				ModuleName: registry.ModImageSearch,
+				Capability: "extension.image_search",
+				IsEnabled:  registry.ModuleEnabled(registry.ModImageSearch),
+			},
+			registry.FuncModule{
+				ModuleName: registry.ModOpenAPI,
+				Capability: "extension.open_api",
+				IsEnabled:  registry.ModuleEnabled(registry.ModOpenAPI) && params.OpenAPIHandler != nil,
+			},
+		)
+
+		params.SystemHandler.BindDeploymentCapabilities(deploymentCapabilitiesFromRouter(params, extRegistry))
 		RegisterSystemRoutes(v1, params.SystemHandler, rbacGuards)
 		RegisterSystemAdminRoutes(v1, params.SystemHandler, params.AuditLogHandler, rbacGuards)
 		RegisterMCPServiceRoutes(v1, params.MCPServiceHandler, params.MCPCredentialsHandler, params.MCPOAuthHandler, rbacGuards)
@@ -376,15 +449,14 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
-		docreview.RegisterRoutes(v1, params.DocReviewHandler, rbacGuards)
-		lexiangsync.RegisterRoutes(v1, params.LexiangSyncHandler, rbacGuards)
-		observability.RegisterRoutes(v1, params.ObservabilityHandler, rbacGuards)
 		auditguard.RegisterRoutes(v1, rbacGuards, params.AuditGuardStore, params.UserService, params.AuditLogService)
-		modelrouter.RegisterRoutes(v1, params.HybridRouterHandler, rbacGuards)
-		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
-		chatcapture.RegisterRoutes(v1, params.ChatCaptureHandler, rbacGuards)
-		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)
+		extRegistry.RegisterAllRoutes(v1)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
+
+		// 独立版本化数据中台开放网关 /api/open/v1/*（复用全局 Auth，不走 /api/v1 的内部前端契约）。
+		if extRegistry.IsEnabled(registry.ModOpenAPI) {
+			openapi.RegisterRoutes(r, params.OpenAPIHandler)
+		}
 
 		// Fail fast if any declared API-key policy points at a route
 		// template that does not actually exist (typo / path drift). A

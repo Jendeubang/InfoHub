@@ -64,6 +64,9 @@ var noAuthAPI = map[string][]string{
 	// before GET to validate Content-Type / Content-Length when rendering
 	// image previews — both verbs must be allowed for image links to work.
 	"/api/v1/files/presigned": {"GET", "HEAD"},
+	// Runtime white-label branding & Open API 3.0 specification are public read-only metadata.
+	"/api/v1/system/branding": {"GET"},
+	"/api/open/v1/spec":       {"GET"},
 }
 
 // 检查请求是否在无需认证的API列表中

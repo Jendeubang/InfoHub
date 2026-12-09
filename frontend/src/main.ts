@@ -19,6 +19,7 @@ import { initTheme } from "@/composables/useTheme";
 import { initFont } from "@/composables/useFont";
 import { installTDesignIconOfflineGuard } from "@/utils/tdesign-icon-offline";
 import { installAutofillGuard } from "@/utils/disable-autofill";
+import { loadRuntimeBranding } from "@/config/brand";
 import { useAuthStore } from "@/stores/auth";
 
 // 必须在 Vue 组件挂载之前执行，避免 tdesign-icons 运行时请求 tdesign.gtimg.com
@@ -44,6 +45,9 @@ async function bootstrap() {
   } catch (err) {
     console.error("[WeKnora] Failed to load initial locale bundle:", err);
   }
+
+  // 拉取运行时白标品牌（不阻塞失败，超时 3s 自动回退默认品牌）
+  void loadRuntimeBranding();
 
   // Capabilities (can_create_tenant, auto_accept_invitation) are not cached
   // in localStorage — reconcile once before first paint when a session exists.

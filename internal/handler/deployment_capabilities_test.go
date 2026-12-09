@@ -154,3 +154,17 @@ func TestBuildDeploymentCapabilitiesPhase2FeatureFlagsDefaultOff(t *testing.T) {
 	require.True(t, on.Capabilities["extension.lexiang_sync"].Supported)
 	require.True(t, on.Capabilities["extension.image_search"].Supported)
 }
+
+func TestResolveRuntimeBranding(t *testing.T) {
+	t.Setenv("WEKNORA_BRAND_NAME", "星辰知识中台")
+	t.Setenv("WEKNORA_BRAND_KB_NAME", "星辰文档库")
+	t.Setenv("WEKNORA_BRAND_SUPPORT_CONTACT", "集团IT服务台")
+	t.Setenv("WEKNORA_EDITION", "standard")
+
+	b := ResolveRuntimeBranding()
+	require.Equal(t, "星辰知识中台", b.Name)
+	require.Equal(t, "星辰文档库", b.KnowledgeBase)
+	require.Equal(t, "星辰知识中台", b.PageTitle)
+	require.Equal(t, "集团IT服务台", b.SupportContact)
+	require.Equal(t, "standard", b.Edition)
+}
