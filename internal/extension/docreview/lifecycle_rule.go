@@ -42,8 +42,12 @@ func (r *LifecycleRule) Filter(ctx context.Context, kbID string, params *types.S
 		EffectiveFrom *time.Time
 		EffectiveTo   *time.Time
 	}
-	if err := r.db.WithContext(ctx).Table("doc_lifecycle").
-		Where("knowledge_base_id = ?", kbID).
+	query := r.db.WithContext(ctx).Table("doc_lifecycle").
+		Where("knowledge_base_id = ?", kbID)
+	if len(params.KnowledgeIDs) > 0 {
+		query = query.Where("knowledge_id IN ?", params.KnowledgeIDs)
+	}
+	if err := query.
 		Select("knowledge_id, status, effective_from, effective_to").
 		Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("lifecycle lookup: %w", err)

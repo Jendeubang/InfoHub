@@ -95,6 +95,15 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (item.path === 'organizations' && !authStore.hasRole('admin')) {
         return false
       }
+      if (item.path === 'doc-governance' && !authStore.hasRole('contributor') && !authStore.isSystemAdmin) {
+        return false
+      }
+      if (item.path === 'observability' && !authStore.hasRole('admin') && !authStore.isSystemAdmin) {
+        return false
+      }
+      if (item.path === 'audit-console' && !authStore.isSystemAdmin && !authStore.isSystemAuditor) {
+        return false
+      }
       if ((item.path === 'lexiang-sync' || item.path === 'chat-capture') && !authStore.isSystemAdmin) {
         return false
       }

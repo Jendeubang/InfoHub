@@ -29,9 +29,15 @@ type whitelistBody struct {
 
 // List handles GET /api/ext/wecom/whitelist?kb_id=...
 func (h *WhitelistHandler) List(c *gin.Context) {
+	ctx := c.Request.Context()
+	kbID := c.Query("kb_id")
+	if err := EnsureKBOwnedByCaller(ctx, h.db, kbID); err != nil {
+		c.JSON(visibilityErrStatus(err), gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	var rows []whitelistEntryJSON
-	err := h.db.WithContext(c.Request.Context()).Table("kb_whitelist_entry").
-		Where("kb_id = ?", c.Query("kb_id")).
+	err := h.db.WithContext(ctx).Table("kb_whitelist_entry").
+		Where("kb_id = ?", kbID).
 		Select("subject_type, subject_id").Scan(&rows).Error
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
@@ -47,10 +53,15 @@ func (h *WhitelistHandler) Set(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "kb_id is required"})
 		return
 	}
+	ctx := c.Request.Context()
+	if err := EnsureKBOwnedByCaller(ctx, h.db, body.KBID); err != nil {
+		c.JSON(visibilityErrStatus(err), gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	actorID, _ := c.Get(types.UserIDContextKey.String())
 	actor, _ := actorID.(string)
 
-	txErr := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+	txErr := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Table("kb_whitelist_entry").Where("kb_id = ?", body.KBID).
 			Delete(&map[string]any{}).Error; err != nil {
 			return err

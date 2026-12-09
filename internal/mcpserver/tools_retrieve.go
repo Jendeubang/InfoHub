@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -318,6 +319,12 @@ func (s *Server) handleListDocuments(ctx context.Context, req mcp.CallToolReques
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	kb := kbs[0]
+	docGuard := retrieval.GetGlobalDocumentGuard()
+	if docGuard != nil {
+		if err := docGuard.CheckKB(ctx, kb.ID); err != nil {
+			return mcp.NewToolResultError("permission denied to access this knowledge base"), nil
+		}
+	}
 	// Documents live under the knowledge base owner; run the listing there.
 	ctx, err = s.scopedKBContext(ctx, kb, types.OrgRoleViewer)
 	if err != nil {
@@ -343,14 +350,26 @@ func (s *Server) handleListDocuments(ctx context.Context, req mcp.CallToolReques
 		return mcp.NewToolResultErrorFromErr("failed to list documents", err), nil
 	}
 	docs := []documentSummary{}
+	total := result.Total
 	if rows, ok := result.Data.([]*types.Knowledge); ok {
+		if docGuard != nil {
+			filtered, fErr := docGuard.FilterKnowledgeList(ctx, kb.ID, rows)
+			if fErr != nil {
+				return mcp.NewToolResultError("permission denied to access this knowledge base"), nil
+			}
+			total -= int64(len(rows) - len(filtered))
+			if total < int64(len(filtered)) {
+				total = int64(len(filtered))
+			}
+			rows = filtered
+		}
 		for _, k := range rows {
 			docs = append(docs, summarizeKnowledge(k))
 		}
 	}
 	return jsonResult(map[string]any{
 		"knowledge_base_id": kb.ID,
-		"total":             result.Total,
+		"total":             total,
 		"page":              result.Page,
 		"page_size":         result.PageSize,
 		"documents":         docs,
@@ -369,6 +388,11 @@ func (s *Server) handleReadDocument(ctx context.Context, req mcp.CallToolRequest
 	k, kb, err := s.knowledgeInScope(ctx, ep, knowledgeID)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if docGuard := retrieval.GetGlobalDocumentGuard(); docGuard != nil {
+		if err := docGuard.Check(ctx, kb.ID, k.ID); err != nil {
+			return mcp.NewToolResultError("permission denied to read this document"), nil
+		}
 	}
 	ctx, err = s.scopedKBContext(ctx, kb, types.OrgRoleViewer)
 	if err != nil {

@@ -406,6 +406,24 @@ router.beforeEach(async (to, from, next) => {
       return
     }
   }
+  if (to.meta.requiresAuditReader === true) {
+    if (!authStore.isSystemAdmin && !authStore.isSystemAuditor) {
+      next('/platform/knowledge-bases')
+      return
+    }
+  }
+  if (to.meta.requiresAdmin === true) {
+    if (!authStore.hasRole('admin') && !authStore.isSystemAdmin) {
+      next('/platform/knowledge-bases')
+      return
+    }
+  }
+  if (to.meta.requiresContributor === true) {
+    if (!authStore.hasRole('contributor') && !authStore.isSystemAdmin) {
+      next('/platform/knowledge-bases')
+      return
+    }
+  }
 
   next()
 })

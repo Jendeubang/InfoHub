@@ -125,6 +125,10 @@ export const useAuthStore = defineStore('auth', () => {
     return user.value?.is_system_admin === true
   })
 
+  const isSystemAuditor = computed(() => {
+    return Boolean((user.value as any)?.is_system_auditor)
+  })
+
   // currentTenantRole returns the user's role in the active tenant
   // (defaulting to '' when memberships have not been loaded). Used by
   // role-aware UI gating; PR 2 wires backend enforcement, PR 3 uses
@@ -601,6 +605,7 @@ export const useAuthStore = defineStore('auth', () => {
     currentUserId,
     canAccessAllTenants,
     isSystemAdmin,
+    isSystemAuditor,
     currentTenantRole,
     hasRole,
     effectiveTenantId,

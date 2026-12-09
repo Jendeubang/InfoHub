@@ -32,9 +32,39 @@ func validLevel(level string) bool {
 	return false
 }
 
+// EnsureKBOwnedByCaller 校验 kbID 属于当前调用者的租户（系统管理员放行）。
+func EnsureKBOwnedByCaller(ctx context.Context, db *gorm.DB, kbID string) error {
+	if kbID == "" {
+		return fmt.Errorf("kb_id is required")
+	}
+	var row struct {
+		TenantID uint64
+	}
+	err := db.WithContext(ctx).Table("knowledge_bases").
+		Where("id = ? AND deleted_at IS NULL", kbID).
+		Select("tenant_id").Scan(&row).Error
+	if err != nil {
+		return fmt.Errorf("check kb ownership: %w", err)
+	}
+	if row.TenantID == 0 {
+		return fmt.Errorf("knowledge base %s not found", kbID)
+	}
+	if types.IsSystemAdminFromContext(ctx) {
+		return nil
+	}
+	callerTenant, ok := types.TenantIDFromContext(ctx)
+	if !ok || callerTenant == 0 || row.TenantID != callerTenant {
+		return fmt.Errorf("forbidden: knowledge base %s does not belong to current tenant", kbID)
+	}
+	return nil
+}
+
 // Get returns the effective visibility level for a KB.
 // Unconfigured KBs default to "dept" (conservative by design, SPEC-AU-01).
 func (r *VisibilityRepository) Get(ctx context.Context, kbID string) (string, error) {
+	if err := EnsureKBOwnedByCaller(ctx, r.db, kbID); err != nil {
+		return "", err
+	}
 	var level string
 	err := r.db.WithContext(ctx).Table("kb_visibility").
 		Where("kb_id = ?", kbID).Select("level").Scan(&level).Error
@@ -53,14 +83,9 @@ func (r *VisibilityRepository) Upsert(ctx context.Context, kbID, level string) (
 	if !validLevel(level) {
 		return "", fmt.Errorf("invalid visibility level %q (want public/dept/whitelist)", level)
 	}
-	// Verify the KB exists (FK would catch it, but this gives a clear message).
-	var n int64
-	if err := r.db.WithContext(ctx).Table("knowledge_bases").
-		Where("id = ? AND deleted_at IS NULL", kbID).Count(&n).Error; err != nil {
-		return "", fmt.Errorf("check kb %s: %w", kbID, err)
-	}
-	if n == 0 {
-		return "", fmt.Errorf("knowledge base %s not found", kbID)
+	// Verify the KB exists and belongs to the caller's tenant.
+	if err := EnsureKBOwnedByCaller(ctx, r.db, kbID); err != nil {
+		return "", err
 	}
 
 	now := time.Now()

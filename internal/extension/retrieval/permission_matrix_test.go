@@ -197,6 +197,13 @@ func TestPermissionMatrixScopeVisibility(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "whitelist 空白名单严格 fail-closed（绝不 warning 放行）",
+			level:     matrixVisibility{"kb": "whitelist"},
+			grant:     matrixGrant{allowed: map[string]bool{}, configured: map[string]bool{"kb": false}},
+			userID:    "alice",
+			wantError: true,
+		},
+		{
 			name:     "未配置授权 warning 放行",
 			level:    matrixVisibility{"kb": "dept"},
 			grant:    matrixGrant{allowed: map[string]bool{}, configured: map[string]bool{"kb": false}},

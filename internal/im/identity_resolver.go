@@ -2,9 +2,13 @@ package im
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
+
+// ErrIdentityDisabled 表示该 IM 成员已离职或本地账号已停用，IM 管线必须立即中止并拒答（AC-04）。
+var ErrIdentityDisabled = errors.New("im identity is disabled or terminated")
 
 // IdentityResolver optionally maps an IM-platform user to a local WeKnora user.
 //

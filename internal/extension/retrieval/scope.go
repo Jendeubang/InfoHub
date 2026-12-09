@@ -64,21 +64,27 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 		return nil
 	}
 
+	// 系统管理员跳过部门可见性收窄（仍受文档生命周期约束）。
+	if types.IsSystemAdminFromContext(ctx) {
+		return nil
+	}
+
 	uid, _ := types.BoundLocalUserIDFromContext(ctx)
 	if uid == "" {
 		uid, _ = types.UserIDFromContext(ctx)
 	}
 
-	// 渐进式上线：若知识库完全没有授权记录，说明授权尚未配置。
-	// 此时无论身份如何都放行，但发出警告让 guard 记录审计。
-	// 仅在未配置时 fail-open；一旦存在授权且不包含该用户，必定拒绝。
-	if probe, ok := g.grants.(GrantConfigured); ok {
-		configured, err := probe.HasAnyGrant(ctx, kbID)
-		if err != nil {
-			return fmt.Errorf("grant-configured lookup: %w", err)
-		}
-		if !configured {
-			return warnUnconfigured(kbID, uid)
+	// whitelist 模式永远严格 fail-closed（空白名单意味着禁止任何人访问，绝不放行）。
+	// 仅 dept 模式在完全未配置授权记录时保留渐进式上线 warning 放行。
+	if level == "dept" {
+		if probe, ok := g.grants.(GrantConfigured); ok {
+			configured, err := probe.HasAnyGrant(ctx, kbID)
+			if err != nil {
+				return fmt.Errorf("grant-configured lookup: %w", err)
+			}
+			if !configured {
+				return warnUnconfigured(kbID, uid)
+			}
 		}
 	}
 

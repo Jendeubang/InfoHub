@@ -24,10 +24,11 @@ func SetService(svc interfaces.AuditLogService) { mu.Lock(); service = svc; mu.U
 func currentService() interfaces.AuditLogService { mu.RLock(); defer mu.RUnlock(); return service }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	runes := []rune(s)
+	if len(runes) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return string(runes[:n]) + "…"
 }
 
 type citationView struct {
@@ -131,10 +132,17 @@ func EmitEvent(ctx context.Context, action types.AuditAction, targetType, target
 			payload = b
 		}
 	}
+	outcome := types.AuditOutcomeSuccess
+	actionStr := strings.ToLower(string(action))
+	if strings.Contains(actionStr, "denied") {
+		outcome = types.AuditOutcomeDenied
+	} else if action == types.AuditActionUserLoginFailed || strings.Contains(actionStr, "failed") {
+		outcome = types.AuditOutcomeFailed
+	}
 	entry := &types.AuditLog{
 		TenantID: tenantID, ActorUserID: actorID, Action: action,
 		TargetType: targetType, TargetID: targetID,
-		Outcome: types.AuditOutcomeSuccess, Details: types.JSON(payload),
+		Outcome: outcome, Details: types.JSON(payload),
 	}
 	if err := svc.Log(ctx, entry); err != nil {
 		logger.GetLogger(ctx).Warnf("[chataudit] %s audit write failed: %v", action, err)

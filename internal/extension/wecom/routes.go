@@ -9,6 +9,7 @@ import (
 type guards interface {
 	Admin() gin.HandlerFunc
 	Viewer() gin.HandlerFunc
+	SystemAdmin() gin.HandlerFunc
 }
 
 // RegisterRoutes 把通讯录同步接口挂载到 /api/ext/wecom。
@@ -17,7 +18,7 @@ func RegisterRoutes(
 	r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, oh *OAuthHandler,
 	dh *DepartmentsHandler, gh *GrantHandler, wh *WhitelistHandler, g guards,
 ) {
-	if h == nil && vh == nil && oh == nil && dh == nil && gh == nil {
+	if h == nil && vh == nil && oh == nil && dh == nil && gh == nil && wh == nil {
 		return
 	}
 	// OAuth 端点必须公开：浏览器此时尚未登录。
@@ -38,11 +39,12 @@ func RegisterRoutes(
 			ext.GET("/users", g.Viewer(), dh.Users)
 			ext.GET("/kb-list", g.Viewer(), dh.KnowledgeBases)
 		}
-		// 会修改数据的接口保持 Admin 权限。
-		admin := ext.Group("", g.Admin())
+		// 全局通讯录同步收归平台系统管理员。
 		if h != nil {
-			admin.POST("/contacts/sync", h.TriggerSync)
+			ext.POST("/contacts/sync", g.SystemAdmin(), h.TriggerSync)
 		}
+		// 知识库可见性/部门授权/白名单按租户 Admin 管控（handler 内强校验 KB 租户归属）。
+		admin := ext.Group("", g.Admin())
 		if vh != nil {
 			admin.GET("/visibility/:kb_id", vh.GetVisibility)
 			admin.PUT("/visibility/:kb_id", vh.SetVisibility)

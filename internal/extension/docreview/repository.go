@@ -8,6 +8,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository struct{ db *gorm.DB }
@@ -34,7 +35,7 @@ func (r *Repository) ActorDeptIDsFromContext(ctx context.Context) []int64 {
 	// wecom_user.id，三种身份都要能解析到部门（SPEC-ID-03 账号绑定）。
 	err := r.db.WithContext(ctx).Table("user_dept_map m").
 		Joins("JOIN wecom_user u ON u.id = m.user_id").
-		Where("(u.userid = ? OR u.id = ? OR u.local_user_id = ?) AND u.status = ?",
+		Where("(u.userid = ? OR u.id = ? OR u.local_user_id = ?) AND u.status = ? AND u.deleted_at IS NULL",
 			userID, userID, userID, "active").
 		Pluck("m.dept_id", &ids).Error
 	if err != nil {
@@ -63,13 +64,15 @@ func (r *Repository) CreateInitial(
 	}).Error
 }
 
-// Get 按文档 ID 读取生命周期记录。
-func (r *Repository) Get(ctx context.Context, knowledgeID string) (*LifecycleRow, error) {
+// Get 按文档 ID（带租户隔离）读取生命周期记录。
+func (r *Repository) Get(ctx context.Context, tenantID uint64, knowledgeID string) (*LifecycleRow, error) {
 	var row LifecycleRow
-	err := r.db.WithContext(ctx).Table("doc_lifecycle").
-		Where("knowledge_id = ?", knowledgeID).
-		Scan(&row).Error
-	if err != nil {
+	q := r.db.WithContext(ctx).Table("doc_lifecycle").
+		Where("knowledge_id = ?", knowledgeID)
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	if err := q.Scan(&row).Error; err != nil {
 		return nil, err
 	}
 	if row.KnowledgeID == "" {
@@ -80,12 +83,17 @@ func (r *Repository) Get(ctx context.Context, knowledgeID string) (*LifecycleRow
 
 // Transition 在单个事务内执行带守卫的状态转换及副作用。
 // 批准发布的副作用：同 doc_no 的旧发布版本自动置为 superseded。
-func (r *Repository) Transition(ctx context.Context, req TransitionRequest) (*LifecycleRow, error) {
+func (r *Repository) Transition(ctx context.Context, tenantID uint64, req TransitionRequest) (*LifecycleRow, error) {
 	var out *LifecycleRow
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row LifecycleRow
-		if e := tx.Table("doc_lifecycle").
-			Where("knowledge_id = ? FOR UPDATE", req.KnowledgeID).Scan(&row).Error; e != nil {
+		q := tx.Table("doc_lifecycle").
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("knowledge_id = ?", req.KnowledgeID)
+		if tenantID > 0 {
+			q = q.Where("tenant_id = ?", tenantID)
+		}
+		if e := q.Scan(&row).Error; e != nil {
 			return e
 		}
 		if row.KnowledgeID == "" {
@@ -123,7 +131,11 @@ func (r *Repository) Transition(ctx context.Context, req TransitionRequest) (*Li
 			updates["deactivate_reason"] = req.Reason
 		}
 
-		if e := tx.Table("doc_lifecycle").Where("knowledge_id = ?", req.KnowledgeID).Updates(updates).Error; e != nil {
+		upd := tx.Table("doc_lifecycle").Where("knowledge_id = ?", req.KnowledgeID)
+		if tenantID > 0 {
+			upd = upd.Where("tenant_id = ?", tenantID)
+		}
+		if e := upd.Updates(updates).Error; e != nil {
 			return e
 		}
 		row.Status = to
@@ -133,10 +145,14 @@ func (r *Repository) Transition(ctx context.Context, req TransitionRequest) (*Li
 	return out, err
 }
 
-// ListByStatus 支撑文档台账（DG-04）与到期扫描。
-func (r *Repository) ListByStatus(ctx context.Context, status string) ([]LifecycleRow, error) {
+// ListByStatus 支撑文档台账（DG-04）与到期扫描（按租户隔离）。
+func (r *Repository) ListByStatus(ctx context.Context, tenantID uint64, status string) ([]LifecycleRow, error) {
 	var rows []LifecycleRow
-	err := r.db.WithContext(ctx).Table("doc_lifecycle").
-		Where("status = ?", status).Scan(&rows).Error
+	q := r.db.WithContext(ctx).Table("doc_lifecycle").
+		Where("status = ?", status)
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	err := q.Order("updated_at DESC").Scan(&rows).Error
 	return rows, err
 }

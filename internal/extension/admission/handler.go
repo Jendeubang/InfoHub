@@ -32,8 +32,17 @@ func (h *Handler) ListDLQ(c *gin.Context) {
 
 // ResolveDLQ 处理 POST /api/ext/admission/dlq/:id/resolve
 func (h *Handler) ResolveDLQ(c *gin.Context) {
-	if err := h.repo.Resolve(c.Request.Context(), c.Param("id")); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+	tenantID, ok := types.TenantIDFromContext(c.Request.Context())
+	if !ok || tenantID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+		return
+	}
+	if err := h.repo.Resolve(c.Request.Context(), tenantID, c.Param("id")); err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		c.JSON(status, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})

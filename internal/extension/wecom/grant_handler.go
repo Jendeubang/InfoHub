@@ -24,10 +24,26 @@ type grantBody struct {
 
 // ListGrants 处理 GET /api/ext/wecom/grants?kb_id=...
 func (h *GrantHandler) ListGrants(c *gin.Context) {
+	ctx := c.Request.Context()
 	kbID := c.Query("kb_id")
-	q := h.db.WithContext(c.Request.Context()).Table("kb_dept_grant").Select("dept_id, include_children")
 	if kbID != "" {
-		q = q.Where("kb_id = ?", kbID)
+		if err := EnsureKBOwnedByCaller(ctx, h.db, kbID); err != nil {
+			c.JSON(visibilityErrStatus(err), gin.H{"success": false, "error": err.Error()})
+			return
+		}
+	}
+	q := h.db.WithContext(ctx).Table("kb_dept_grant g").
+		Joins("JOIN knowledge_bases kb ON kb.id = g.kb_id AND kb.deleted_at IS NULL").
+		Select("g.dept_id, g.include_children")
+	if kbID != "" {
+		q = q.Where("g.kb_id = ?", kbID)
+	} else if !types.IsSystemAdminFromContext(ctx) {
+		tenantID, ok := types.TenantIDFromContext(ctx)
+		if !ok || tenantID == 0 {
+			c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+			return
+		}
+		q = q.Where("kb.tenant_id = ?", tenantID)
 	}
 	var rows []struct {
 		DeptID          int64 `json:"dept_id"`
@@ -47,10 +63,15 @@ func (h *GrantHandler) SetGrants(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "kb_id is required"})
 		return
 	}
+	ctx := c.Request.Context()
+	if err := EnsureKBOwnedByCaller(ctx, h.db, body.KBID); err != nil {
+		c.JSON(visibilityErrStatus(err), gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	actorID, _ := c.Get(types.UserIDContextKey.String())
 	actor, _ := actorID.(string)
 
-	db := h.db.WithContext(c.Request.Context())
+	db := h.db.WithContext(ctx)
 	txErr := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Table("kb_dept_grant").Where("kb_id = ?", body.KBID).
 			Delete(&map[string]any{}).Error; err != nil {

@@ -53,18 +53,64 @@ export async function listAuditConsole(params: AuditQuery = {}): Promise<AuditLi
   return response as unknown as AuditListResponse
 }
 
-export interface ApprovalRequest {
+export interface ApprovalRequestItem {
+  id: string
+  tenant_id: number
   operation: string
-  target_ref?: string
-  approver_ids: [string, string]
+  target_ref: string
+  reason: string
+  initiator_id: string
+  approver1_id: string
+  approver1_at?: string
+  approver2_id: string
+  approver2_at?: string
+  status: 'pending' | 'approved' | 'consumed' | 'rejected' | 'expired'
+  expires_at: string
+  created_at: string
 }
 
-export async function issueApproval(req: ApprovalRequest): Promise<{ approval_id: string; expires_at: string }> {
-  const response = await post<{ approval_id: string; expires_at: string }>(
-    '/api/v1/ext/auditguard/approvals',
+export async function createApprovalRequest(req: {
+  operation: string
+  target_ref?: string
+  reason?: string
+}): Promise<ApprovalRequestItem> {
+  const response = await post<{ success: boolean; data: ApprovalRequestItem }>(
+    '/api/v1/ext/auditguard/requests',
     req,
   )
-  return response as unknown as { approval_id: string; expires_at: string }
+  return (response as any)?.data ?? (response as any)
+}
+
+export async function listApprovalRequests(status?: string): Promise<ApprovalRequestItem[]> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : ''
+  const response = await get<{ success: boolean; data: ApprovalRequestItem[] }>(
+    `/api/v1/ext/auditguard/requests${qs}`,
+  )
+  return (response as any)?.data ?? []
+}
+
+export async function approveApprovalRequest(id: string): Promise<ApprovalRequestItem> {
+  const response = await post<{ success: boolean; data: ApprovalRequestItem }>(
+    `/api/v1/ext/auditguard/requests/${encodeURIComponent(id)}/approve`,
+    {},
+  )
+  return (response as any)?.data ?? (response as any)
+}
+
+export async function rejectApprovalRequest(id: string): Promise<ApprovalRequestItem> {
+  const response = await post<{ success: boolean; data: ApprovalRequestItem }>(
+    `/api/v1/ext/auditguard/requests/${encodeURIComponent(id)}/reject`,
+    {},
+  )
+  return (response as any)?.data ?? (response as any)
+}
+
+export async function claimApprovalToken(id: string): Promise<{ approval_id: string; expires_at: string; request_id: string }> {
+  const response = await post<{ approval_id: string; expires_at: string; request_id: string }>(
+    `/api/v1/ext/auditguard/requests/${encodeURIComponent(id)}/token`,
+    {},
+  )
+  return response as unknown as { approval_id: string; expires_at: string; request_id: string }
 }
 
 export async function exportAuditConsole(params: AuditQuery, approvalID: string): Promise<Blob> {

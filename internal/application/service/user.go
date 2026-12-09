@@ -662,6 +662,7 @@ var (
 	ErrCannotDisableSelf      = apprepo.ErrCannotDisableSelf
 	ErrCannotDisableLastAdmin = apprepo.ErrCannotDisableLastAdmin
 	ErrUserNotFound           = apprepo.ErrUserNotFound
+	ErrRoleSeparationConflict = errors.New("system admin and system auditor roles are mutually exclusive")
 )
 
 // SetUserActive changes status and revokes sessions atomically with the
@@ -671,11 +672,14 @@ func (s *userService) SetUserActive(ctx context.Context, userID, actorID string,
 }
 
 // SetSystemAuditor grants or revokes the read-only cross-tenant audit role.
-// It never changes account status or business roles.
+// Enforces separation of duties: a SystemAdmin cannot also be a SystemAuditor.
 func (s *userService) SetSystemAuditor(ctx context.Context, userID string, enabled bool) (*types.User, error) {
 	user, err := s.userRepo.GetUserByID(ctx, userID)
 	if err != nil {
 		return nil, err
+	}
+	if enabled && user.IsSystemAdmin {
+		return nil, ErrRoleSeparationConflict
 	}
 	user.IsSystemAuditor = enabled
 	user.UpdatedAt = time.Now()

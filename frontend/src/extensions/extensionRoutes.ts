@@ -6,13 +6,13 @@ export const extensionRoutes: RouteRecordRaw[] = [
     path: 'doc-governance',
     name: 'docGovernance',
     component: () => import('./views/DocGovernance.vue'),
-    meta: { requiresInit: true, requiresAuth: true },
+    meta: { requiresInit: true, requiresAuth: true, requiresContributor: true },
   },
   {
     path: 'observability',
     name: 'observability',
     component: () => import('./views/ObservabilityDashboard.vue'),
-    meta: { requiresInit: true, requiresAuth: true },
+    meta: { requiresInit: true, requiresAuth: true, requiresAdmin: true },
   },
   {
     path: 'image-search',
@@ -24,7 +24,7 @@ export const extensionRoutes: RouteRecordRaw[] = [
     path: 'audit-console',
     name: 'auditConsole',
     component: () => import('./views/AuditConsole.vue'),
-    meta: { requiresInit: true, requiresAuth: true },
+    meta: { requiresInit: true, requiresAuth: true, requiresAuditReader: true },
   },
   // 乐享同步映射配置与任务看板（二期能力，受 FEATURE_LEXIANG_SYNC_ENABLED 控制）——仅 systemAdmin 可见。
   {

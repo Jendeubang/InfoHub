@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -193,6 +194,12 @@ const listDocumentsScopeCap = 1000
 func (t *ListDocumentsTool) listScoped(
 	ctx context.Context, kbID, keyword string, page, pageSize int,
 ) ([]*types.Knowledge, int64, error) {
+	docGuard := retrieval.GetGlobalDocumentGuard()
+	if docGuard != nil {
+		if err := docGuard.CheckKB(ctx, kbID); err != nil {
+			return nil, 0, fmt.Errorf("knowledge base is not accessible: %w", err)
+		}
+	}
 	tenantID := t.searchTargets.GetTenantIDForKB(kbID)
 	// Documents live under the knowledge base owner, which may differ from the
 	// caller's tenant for organization-shared bases.
@@ -209,6 +216,18 @@ func (t *ListDocumentsTool) listScoped(
 			return nil, 0, err
 		}
 		rows, _ := result.Data.([]*types.Knowledge)
+		if docGuard != nil && len(rows) > 0 {
+			filtered, fErr := docGuard.FilterKnowledgeList(ctx, kbID, rows)
+			if fErr != nil {
+				return nil, 0, fErr
+			}
+			removed := int64(len(rows) - len(filtered))
+			total := result.Total - removed
+			if total < int64(len(filtered)) {
+				total = int64(len(filtered))
+			}
+			return filtered, total, nil
+		}
 		return rows, result.Total, nil
 	}
 
@@ -259,6 +278,11 @@ func (t *ListDocumentsTool) listScoped(
 	}
 	all := make([]*types.Knowledge, 0, len(union))
 	for _, k := range union {
+		if docGuard != nil {
+			if err := docGuard.Check(ctx, kbID, k.ID); err != nil {
+				continue
+			}
+		}
 		all = append(all, k)
 	}
 	sort.Slice(all, func(i, j int) bool {

@@ -1,7 +1,7 @@
-// Package auditguard implements stateless dual-control approval tokens for
-// sensitive operations (ADR-012 / CL-11). Tokens are HMAC-signed and carry the
-// two approver IDs; issuing the token writes a durable approval.dual_granted
-// audit row, so the approval itself is auditable.
+// Package auditguard implements dual-control approval tokens for sensitive
+// operations (ADR-012 / CL-11). Tokens are HMAC-signed, bound to an explicit
+// initiator, operation, target and single-use JTI, and backed by persistent
+// two-admin approval requests.
 package auditguard
 
 import (
@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/utils"
+	"github.com/google/uuid"
 )
 
 type approvalPayload struct {
+	JTI       string   `json:"jti"`
 	Operation string   `json:"op"`
 	Target    string   `json:"target"`
 	Initiator string   `json:"initiator"`
@@ -28,19 +30,29 @@ type approvalPayload struct {
 
 const approvalTTL = 30 * time.Minute
 
-// IssueApproval returns a signed approval token for a sensitive operation.
+// IssueApproval returns a signed single-use approval token with a fresh JTI.
 func IssueApproval(operation, target, initiator string, approvers []string) (string, time.Time, error) {
+	return IssueApprovalWithJTI(uuid.New().String(), operation, target, initiator, approvers, time.Now().Add(approvalTTL))
+}
+
+// IssueApprovalWithJTI signs a token bound to a persisted approval request JTI and expiry.
+func IssueApprovalWithJTI(jti, operation, target, initiator string, approvers []string, expires time.Time) (string, time.Time, error) {
 	key := utils.SystemHMACKey()
 	if len(key) < 16 {
 		return "", time.Time{}, errors.New("approval signing key is not configured")
+	}
+	if strings.TrimSpace(jti) == "" {
+		return "", time.Time{}, errors.New("approval jti is required")
+	}
+	if strings.TrimSpace(initiator) == "" {
+		return "", time.Time{}, errors.New("approval initiator is required")
 	}
 	if len(approvers) != 2 || approvers[0] == "" || approvers[1] == "" ||
 		approvers[0] == approvers[1] || approvers[0] == initiator || approvers[1] == initiator {
 		return "", time.Time{}, errors.New("two distinct approvers other than the initiator are required")
 	}
-	expires := time.Now().Add(approvalTTL)
 	payload := approvalPayload{
-		Operation: operation, Target: target, Initiator: initiator,
+		JTI: jti, Operation: operation, Target: target, Initiator: initiator,
 		Approvers: approvers, ExpiresAt: expires.Unix(),
 	}
 	raw, err := json.Marshal(payload)
@@ -78,11 +90,26 @@ func VerifyApproval(token, operation string) (approvalPayload, error) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return approvalPayload{}, err
 	}
+	if payload.JTI == "" {
+		return approvalPayload{}, errors.New("approval token missing jti")
+	}
 	if time.Now().Unix() > payload.ExpiresAt {
 		return approvalPayload{}, errors.New("approval token expired")
 	}
 	if payload.Operation != operation {
 		return approvalPayload{}, fmt.Errorf("approval operation mismatch: got %s, need %s", payload.Operation, operation)
+	}
+	return payload, nil
+}
+
+// VerifyApprovalForActor additionally verifies that the caller matches the token's initiator.
+func VerifyApprovalForActor(token, operation, actorID string) (approvalPayload, error) {
+	payload, err := VerifyApproval(token, operation)
+	if err != nil {
+		return approvalPayload{}, err
+	}
+	if actorID == "" || payload.Initiator != actorID {
+		return approvalPayload{}, errors.New("approval token does not belong to current user")
 	}
 	return payload, nil
 }

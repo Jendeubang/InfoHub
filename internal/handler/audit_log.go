@@ -333,10 +333,40 @@ func auditDetailString(entry *types.AuditLog) string {
 		return ""
 	}
 	s := entry.Details.ToString()
-	if len(s) > 600 {
-		return s[:600] + "…"
+	runes := []rune(s)
+	if len(runes) > 600 {
+		return string(runes[:600]) + "…"
 	}
 	return s
+}
+
+// sanitizeCSVCell neutralizes spreadsheet formula injection (=, +, -, @, tab, CR).
+func sanitizeCSVCell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
+
+func sanitizeAuditScope(raw string) string {
+	clean := strings.TrimSpace(raw)
+	clean = strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == ':' {
+			return r
+		}
+		return -1
+	}, clean)
+	if clean == "" {
+		return "all-tenants"
+	}
+	if len(clean) > 64 {
+		clean = clean[:64]
+	}
+	return clean
 }
 
 func auditIP(entry *types.AuditLog) string {
@@ -389,10 +419,7 @@ func (h *AuditLogHandler) ExportAllTenantsAuditLog(c *gin.Context) {
 
 	operator, _ := types.UserIDFromContext(ctx)
 	exportedAt := time.Now().UTC().Format(time.RFC3339)
-	scope := c.Query("scope")
-	if scope == "" {
-		scope = "all-tenants"
-	}
+	scope := sanitizeAuditScope(c.Query("scope"))
 
 	var buf bytes.Buffer
 	buf.Write([]byte{0xEF, 0xBB, 0xBF})
@@ -402,10 +429,10 @@ func (h *AuditLogHandler) ExportAllTenantsAuditLog(c *gin.Context) {
 	for _, e := range entries {
 		_ = w.Write([]string{
 			strconv.FormatUint(e.ID, 10), e.CreatedAt.Format(time.RFC3339),
-			strconv.FormatUint(e.TenantID, 10), e.ActorUserID, e.ActorRole,
-			string(e.Action), string(e.Outcome), e.TargetType, e.TargetID,
-			auditIP(e), string(e.Action) + ":" + e.TargetType, auditDetailString(e),
-			e.SessionID, e.RequestID,
+			strconv.FormatUint(e.TenantID, 10), sanitizeCSVCell(e.ActorUserID), sanitizeCSVCell(e.ActorRole),
+			sanitizeCSVCell(string(e.Action)), sanitizeCSVCell(string(e.Outcome)), sanitizeCSVCell(e.TargetType), sanitizeCSVCell(e.TargetID),
+			sanitizeCSVCell(auditIP(e)), sanitizeCSVCell(string(e.Action) + ":" + e.TargetType), sanitizeCSVCell(auditDetailString(e)),
+			sanitizeCSVCell(e.SessionID), sanitizeCSVCell(e.RequestID),
 		})
 	}
 	w.Flush()

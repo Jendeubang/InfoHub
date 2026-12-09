@@ -121,13 +121,31 @@ func (g *GuardService) scopedSearch(
 	blocked := make(map[string]bool)
 	denied := make(map[string]bool)
 	for _, kbID := range toCheck {
-		kbBlocked, err := g.apply(ctx, kbID, &scoped)
+		// 每个 KB 使用独立副本，防止多 KB 循环中 lifecycle.Filter 原地覆盖共享的 KnowledgeIDs。
+		kbParams := scoped
+		if len(scoped.KnowledgeIDs) > 0 {
+			kbParams.KnowledgeIDs = append([]string(nil), scoped.KnowledgeIDs...)
+		}
+		kbBlocked, err := g.apply(ctx, kbID, &kbParams)
 		if err != nil {
 			denied[kbID] = true
 			continue
 		}
 		for id := range kbBlocked {
 			blocked[id] = true
+		}
+	}
+
+	if len(scoped.KnowledgeIDs) > 0 && len(blocked) > 0 {
+		kept := make([]string, 0, len(scoped.KnowledgeIDs))
+		for _, id := range scoped.KnowledgeIDs {
+			if !blocked[id] {
+				kept = append(kept, id)
+			}
+		}
+		scoped.KnowledgeIDs = kept
+		if len(kept) == 0 {
+			return blocked, "", nil, false
 		}
 	}
 

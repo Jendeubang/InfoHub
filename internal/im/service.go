@@ -1842,6 +1842,14 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	// we only stamp the bound local user id into context for downstream guards.
 	if s.identityResolver != nil {
 		if localUser, e := s.identityResolver.Resolve(sessionCtx, msg, channel); e != nil {
+			if errors.Is(e, ErrIdentityDisabled) {
+				logger.Warnf(ctx, "[IM] disabled/terminated user %s blocked (AC-04): %v", msg.UserID, e)
+				_ = adapter.SendReply(ctx, msg, &ReplyMessage{
+					Content: "您的账号已停用或已离职，无法继续使用企业知识助手。如有疑问请联系管理员。",
+					IsFinal: true,
+				})
+				return nil
+			}
 			logger.Warnf(ctx, "[IM] identity binding failed (continuing with synthetic): %v", e)
 		} else if localUser != nil {
 			sessionCtx = types.WithBoundLocalUserID(sessionCtx, localUser.ID)

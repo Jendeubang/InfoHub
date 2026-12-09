@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -14,15 +15,14 @@ type sensitiveRoute struct {
 	operation string
 }
 
-// The five operation classes requiring two-person approval (CL-11).
+// 真正受平台双人复核保护的高危管理与审计导出操作（CL-11）。
+// 不拦截普通租户日常修改 KB 名称/描述或成员管理的接口，避免锁死租户业务。
 var sensitiveRoutes = []sensitiveRoute{
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/system/admin/users/status$`), "system.user.status"},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/system/admin/users/reset-password$`), "system.password.reset"},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/system/admin/promote$`), "system.admin.grant"},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/system/admin/revoke$`), "system.admin.revoke"},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/system/admin/auditors/set$`), "system.auditor.set"},
-	{http.MethodPut, regexp.MustCompile(`^/api/v1/tenants/[^/]+/members/[^/]+$`), "tenant.member.role"},
-	{http.MethodPut, regexp.MustCompile(`^/api/v1/knowledge-bases/[^/]+$`), "kb.visibility"},
-	{http.MethodPatch, regexp.MustCompile(`^/api/v1/knowledge-bases/[^/]+$`), "kb.visibility"},
 	{http.MethodGet, regexp.MustCompile(`^/api/v1/system/admin/audit-log/all/export$`), "audit.export"},
 }
 
@@ -36,9 +36,12 @@ func OperationFor(method, path string) string {
 	return ""
 }
 
-// DualApprovalMiddleware blocks sensitive operations unless a valid, unexpired
-// X-Approval-ID token bound to the same operation is present.
-func DualApprovalMiddleware() gin.HandlerFunc {
+// DualApprovalMiddleware blocks sensitive operations unless a valid, unexpired,
+// actor-bound, single-use X-Approval-ID token is present and atomically consumed.
+func DualApprovalMiddleware(store *Store) gin.HandlerFunc {
+	if store == nil {
+		store = NewStore(nil)
+	}
 	return func(c *gin.Context) {
 		operation := OperationFor(c.Request.Method, c.Request.URL.Path)
 		if operation == "" {
@@ -55,9 +58,17 @@ func DualApprovalMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if _, err := VerifyApproval(token, operation); err != nil {
+		actorID, _ := types.UserIDFromContext(c.Request.Context())
+		payload, err := VerifyApprovalForActor(token, operation, actorID)
+		if err != nil {
 			logger.Warnf(c.Request.Context(), "[auditguard] invalid approval for %s: %v", operation, err)
 			c.JSON(http.StatusLocked, gin.H{"error": "Invalid or expired approval", "operation": operation})
+			c.Abort()
+			return
+		}
+		if err := store.ConsumeTokenJTI(c.Request.Context(), payload.JTI, actorID); err != nil {
+			logger.Warnf(c.Request.Context(), "[auditguard] approval token replay/consume failed for %s: %v", operation, err)
+			c.JSON(http.StatusLocked, gin.H{"error": "Approval token already used or invalid", "operation": operation})
 			c.Abort()
 			return
 		}

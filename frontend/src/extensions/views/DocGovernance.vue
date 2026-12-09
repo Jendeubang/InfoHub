@@ -21,7 +21,7 @@
         </div>
         <t-table
           row-key="id"
-          :data="ledger"
+          :data="pagedLedger"
           :columns="ledgerColumns"
           :loading="loading"
           hover
@@ -88,13 +88,13 @@
         <div v-if="visibility === 'whitelist'" class="whitelist-wrap">
           <div class="dept-hint">{{ t("docGovernance.whitelistHint") }}</div>
           <div class="toolbar">
-            <t-select v-model="wlSubjectType" :placeholder="t('docGovernance.subjectType')" style="width: 120px">
+            <t-select v-model="wlSubjectType" :placeholder="t('docGovernance.subjectType')" style="width: 120px" @change="wlSubjectId = ''">
               <t-option value="user" :label="t('docGovernance.user')" />
               <t-option value="dept" :label="t('docGovernance.dept')" />
             </t-select>
             <t-select v-model="wlSubjectId" :placeholder="t('docGovernance.selectSubject')" filterable style="width: 280px">
               <t-option
-                v-for="o in whitelistOptions"
+                v-for="o in filteredWhitelistOptions"
                 :key="`${o.subject_type}:${o.subject_id}`"
                 :value="o.subject_id"
                 :label="o.label"
@@ -133,23 +133,29 @@ const page = ref(1)
 const selected = ref<LifecycleRow | null>(null)
 const submitting = ref(false)
 
-const statuses = [
+const pageSize = 20
+const pagedLedger = computed(() => {
+  const start = (page.value - 1) * pageSize
+  return ledger.value.slice(start, start + pageSize)
+})
+
+const statuses = computed(() => [
   { value: 'published', label: t('docGovernance.published') },
   { value: 'draft', label: t('docGovernance.draft') },
   { value: 'in_review', label: t('docGovernance.in_review') },
   { value: 'superseded', label: t('docGovernance.superseded') },
   { value: 'expired', label: t('docGovernance.expired') },
   { value: 'archived', label: t('docGovernance.archived') },
-]
+])
 
-const ledgerColumns = [
+const ledgerColumns = computed(() => [
   { colKey: 'doc_no', title: t('docGovernance.docNo'), width: 140 },
   { colKey: 'doc_version', title: t('docGovernance.version'), width: 90 },
   { colKey: 'status', title: t('docGovernance.status'), width: 120 },
   { colKey: 'effective_from', title: t('docGovernance.effective'), width: 130 },
   { colKey: 'effective_to', title: t('docGovernance.expiry'), width: 130 },
   { colKey: 'op', title: t('docGovernance.op'), width: 90 },
-]
+])
 
 const transitionForm = ref({ event: '', effective_from: '', reason: '' })
 
@@ -170,11 +176,11 @@ const allowedEvents = computed(() => {
 })
 
 function statusLabel(s: string) {
-  const hit = statuses.find(x => x.value === s)
+  const hit = statuses.value.find(x => x.value === s)
   return hit ? hit.label : s
 }
 
-function statusTheme(s: string) {
+function statusTheme(s: string): 'success' | 'warning' | 'default' | 'danger' {
   if (s === 'published') return 'success'
   if (s === 'in_review') return 'warning'
   if (s === 'draft') return 'default'
@@ -189,6 +195,7 @@ async function loadLedger() {
       expiring_days: expiringDays.value,
     })
     ledger.value = res.data || []
+    page.value = 1
   } catch (e: any) {
     MessagePlugin.error(e?.message || t('docGovernance.loadFailed'))
   } finally {
@@ -239,17 +246,21 @@ interface WhitelistRow {
 const wlSubjectType = ref<'user' | 'dept'>('user')
 const wlSubjectId = ref('')
 const whitelistRows = ref<WhitelistRow[]>([])
-const whitelistColumns = [
+const whitelistColumns = computed(() => [
   { colKey: 'subject_type', title: t('docGovernance.subjectType'), width: 100 },
   { colKey: 'label', title: t('docGovernance.subject') },
   { colKey: 'subject_id', title: 'ID', width: 220 },
   { colKey: 'op', title: t('docGovernance.op'), width: 80 },
-]
+])
 
 const whitelistOptions = computed(() => [
   ...users.value.map(u => ({ subject_type: 'user' as const, subject_id: u.userid, label: t('docGovernance.member', { id: u.userid }) + ` (${u.name})` })),
   ...depts.value.map(d => ({ subject_type: 'dept' as const, subject_id: String(d.id), label: t('docGovernance.department', { name: d.name, id: d.id }) })),
 ])
+
+const filteredWhitelistOptions = computed(() =>
+  whitelistOptions.value.filter(o => o.subject_type === wlSubjectType.value),
+)
 
 const deptTree = computed(() => buildTree(depts.value))
 
@@ -303,7 +314,11 @@ async function loadVisibility() {
       subject_id: e.subject_id,
       label: whitelistLabel(e.subject_type, e.subject_id),
     }))
-  } catch { visibility.value = 'dept' }
+  } catch {
+    visibility.value = 'dept'
+    checkedDepts.value = []
+    whitelistRows.value = []
+  }
 }
 
 async function saveVisibility() {

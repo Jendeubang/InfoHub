@@ -2273,6 +2273,20 @@ func (h *KnowledgeHandler) GetKnowledgeBatch(c *gin.Context) {
 		knowledges = filterKnowledgesByKBAllowSet(knowledges, allowedKBSet)
 	}
 
+	// 按部门可见性与文档生命周期过滤批量查询结果，防止通过 /knowledge/batch 绕过单文档守卫。
+	if docGuard := GetDocumentGuard(); docGuard != nil && len(knowledges) > 0 {
+		filtered := make([]*types.Knowledge, 0, len(knowledges))
+		for _, item := range knowledges {
+			if item == nil {
+				continue
+			}
+			if err := docGuard.Check(ctx, item.KnowledgeBaseID, item.ID); err == nil {
+				filtered = append(filtered, item)
+			}
+		}
+		knowledges = filtered
+	}
+
 	h.attachLastActivity(ctx, knowledges)
 
 	logger.Infof(ctx, "Batch knowledge retrieval successful, requested count: %d, returned count: %d",

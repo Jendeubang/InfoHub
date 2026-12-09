@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -38,8 +39,6 @@ func NewHandler(repo *Repository) *Handler { return &Handler{repo: repo} }
 
 type transitionBody struct {
 	Event         string `json:"event" binding:"required"`
-	ActorID       string `json:"actor_id"`
-	ActorDeptIDs  []int64 `json:"actor_dept_ids"`
 	EffectiveFrom string `json:"effective_from"`
 	Reason        string `json:"reason"`
 }
@@ -51,17 +50,22 @@ func (h *Handler) Transition(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "event is required"})
 		return
 	}
-	// 审批人部门由服务端从登录用户解析，前端/IM 不需要也不应传部门信息。
-	actorDepts := body.ActorDeptIDs
-	if len(actorDepts) == 0 {
-		actorDepts = h.repo.ActorDeptIDsFromContext(c.Request.Context())
-	}
-	actorID := body.ActorID
+	ctx := c.Request.Context()
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	// 安全红线：审批人身份与部门必须 100% 由服务端从当前认证上下文解析，严禁信任请求体传入的 ActorID / ActorDeptIDs。
+	actorID, _ := types.UserIDFromContext(ctx)
 	if actorID == "" {
 		if uid, ok := c.Get(types.UserIDContextKey.String()); ok {
 			actorID, _ = uid.(string)
 		}
 	}
+	if actorID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "authenticated user required"})
+		return
+	}
+	actorDepts := h.repo.ActorDeptIDsFromContext(ctx)
+	isAdmin := types.IsSystemAdminFromContext(ctx)
+
 	req := TransitionRequest{
 		KnowledgeID:  c.Param("knowledge_id"),
 		Event:        body.Event,
@@ -77,17 +81,30 @@ func (h *Handler) Transition(c *gin.Context) {
 			return
 		}
 	}
-	row, err := h.repo.Transition(c.Request.Context(), req)
+	if isAdmin {
+		if existing, gErr := h.repo.Get(ctx, tenantID, req.KnowledgeID); gErr == nil && existing != nil && existing.OwnerDeptID != nil {
+			req.ActorDeptIDs = append(req.ActorDeptIDs, *existing.OwnerDeptID)
+		}
+	}
+	row, err := h.repo.Transition(ctx, tenantID, req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	chataudit.EmitEvent(ctx, types.AuditAction("doc.lifecycle."+body.Event), "knowledge", req.KnowledgeID, map[string]any{
+		"event":  body.Event,
+		"status": row.Status,
+		"doc_no": row.DocNo,
+		"reason": body.Reason,
+	})
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }
 
 // Get 处理 GET /api/ext/doc/:knowledge_id
 func (h *Handler) Get(c *gin.Context) {
-	row, err := h.repo.Get(c.Request.Context(), c.Param("knowledge_id"))
+	ctx := c.Request.Context()
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	row, err := h.repo.Get(ctx, tenantID, c.Param("knowledge_id"))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
 		return
@@ -97,11 +114,13 @@ func (h *Handler) Get(c *gin.Context) {
 
 // Ledger 处理 GET /api/ext/doc/ledger?status=&expiring_days=30
 func (h *Handler) Ledger(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, _ := types.TenantIDFromContext(ctx)
 	status := strings.TrimSpace(c.Query("status"))
 	if status == "" {
 		status = StatusPublished
 	}
-	rows, err := h.repo.ListByStatus(c.Request.Context(), status)
+	rows, err := h.repo.ListByStatus(ctx, tenantID, status)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return

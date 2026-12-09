@@ -92,12 +92,20 @@ func (h *KnowledgeHandler) BatchDownloadKnowledge(c *gin.Context) {
 		}
 	}
 	entries := make([]knowledgeDownloadEntry, 0, len(ids))
-	// 在读取任何文件之前检查整批文档，防止混入其他知识库或租户的 ID。
+	// 在读取任何文件之前检查整批文档，防止混入其他知识库、租户或无权限/未发布文档。
+	docGuard := GetDocumentGuard()
 	for _, id := range ids {
 		item := byID[id]
 		if item == nil {
 			_ = c.Error(errors.NewNotFoundError("部分文档不存在或不属于当前知识库，请刷新列表后重试"))
 			return
+		}
+		if docGuard != nil {
+			if err := docGuard.Check(ctx, kbID, item.ID); err != nil {
+				logger.Warnf(ctx, "[DocumentGuard] batch download denied: kb=%s id=%s err=%v", kbID, item.ID, err)
+				_ = c.Error(errors.NewForbiddenError("无权限下载所选中的部分文档（受部门可见性或文档生命周期限制）"))
+				return
+			}
 		}
 		if !item.IsManual() && item.FilePath == "" {
 			continue

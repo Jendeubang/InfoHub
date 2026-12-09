@@ -51,7 +51,7 @@ func ResolveOwnerDept(ctx context.Context, db *gorm.DB, content []byte) *int64 {
 		var deptID int64
 		err := db.WithContext(ctx).Table("user_dept_map m").
 			Joins("JOIN wecom_user u ON u.id = m.user_id").
-			Where("(u.userid = ? OR u.id = ? OR u.local_user_id = ?) AND u.status = ?",
+			Where("(u.userid = ? OR u.id = ? OR u.local_user_id = ?) AND u.status = ? AND u.deleted_at IS NULL",
 				userID, userID, userID, "active").
 			Order("m.dept_id").Limit(1).Pluck("m.dept_id", &deptID).Error
 		if err == nil && deptID > 0 {

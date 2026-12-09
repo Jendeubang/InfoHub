@@ -123,6 +123,18 @@ func (h *ChunkHandler) ListKnowledgeChunks(c *gin.Context) {
 		return
 	}
 
+	// 校验当前调用者对该文档的部门可见性与生命周期访问权限，防止绕过 /chunks/by-id 守卫翻页读原文。
+	if guard := GetDocumentGuard(); guard != nil && h.kgService != nil {
+		kg, kgErr := h.kgService.GetKnowledgeByIDOnly(ctx, knowledgeID)
+		if kgErr == nil && kg != nil {
+			if err := guard.Check(ctx, kg.KnowledgeBaseID, kg.ID); err != nil {
+				logger.Warnf(ctx, "[DocumentGuard] list chunks denied: knowledge_id=%s err=%v", knowledgeID, err)
+				c.Error(errors.NewForbiddenError("Permission denied to access chunks of this document"))
+				return
+			}
+		}
+	}
+
 	// Parse pagination parameters
 	var pagination types.Pagination
 	if err := c.ShouldBindQuery(&pagination); err != nil {
@@ -294,6 +306,13 @@ func (h *ChunkHandler) ListChunkRevisions(c *gin.Context) {
 		c.Error(err)
 		return
 	}
+	if guard := GetDocumentGuard(); guard != nil && chunk != nil && chunk.KnowledgeID != "" {
+		if err := guard.Check(c.Request.Context(), chunk.KnowledgeBaseID, chunk.KnowledgeID); err != nil {
+			logger.Warnf(c.Request.Context(), "[DocumentGuard] chunk revisions denied: id=%s err=%v", chunk.ID, err)
+			c.Error(errors.NewForbiddenError("Permission denied to access chunk revisions"))
+			return
+		}
+	}
 	items, err := h.service.ListChunkRevisions(c.Request.Context(), chunk.ID)
 	if err != nil {
 		c.Error(errors.NewInternalServerError(err.Error()))
@@ -459,6 +478,18 @@ func (h *ChunkHandler) DeleteChunksByKnowledgeID(c *gin.Context) {
 		logger.Error(ctx, "Knowledge ID is empty")
 		c.Error(errors.NewBadRequestError("Knowledge ID cannot be empty"))
 		return
+	}
+
+	// 校验当前调用者对该文档的部门可见性与生命周期访问权限，防止绕过 /chunks/by-id 守卫翻页读原文。
+	if guard := GetDocumentGuard(); guard != nil && h.kgService != nil {
+		kg, kgErr := h.kgService.GetKnowledgeByIDOnly(ctx, knowledgeID)
+		if kgErr == nil && kg != nil {
+			if err := guard.Check(ctx, kg.KnowledgeBaseID, kg.ID); err != nil {
+				logger.Warnf(ctx, "[DocumentGuard] list chunks denied: knowledge_id=%s err=%v", knowledgeID, err)
+				c.Error(errors.NewForbiddenError("Permission denied to access chunks of this document"))
+				return
+			}
+		}
 	}
 
 	if err := h.service.DeleteChunksByKnowledgeID(ctx, knowledgeID); err != nil {

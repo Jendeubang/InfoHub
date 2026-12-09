@@ -515,13 +515,13 @@ const reopenGuide = () => {
 
 const openDocs = () => {
   menuVisible.value = false
-  window.open(docsUrl('home'), '_blank')
+  window.open(docsUrl('home'), '_blank', 'noopener,noreferrer')
 }
 
 // 打开 GitHub
 const openGithub = () => {
   menuVisible.value = false
-  window.open('https://github.com/Tencent/WeKnora', '_blank')
+  window.open('https://github.com/Tencent/WeKnora', '_blank', 'noopener,noreferrer')
 }
 
 // 注销

@@ -2,6 +2,7 @@ package wecom
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,11 +15,13 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
+	"github.com/Tencent/WeKnora/internal/handler/dto"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/Tencent/WeKnora/internal/utils"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -65,9 +68,11 @@ func (h *OAuthHandler) Start(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "state signing failed"})
 		return
 	}
-	c.SetCookie("wecom_oauth_state", state, 600, "/", "", false, true)
+	isSecure := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("wecom_oauth_state", state, 600, "/", "", isSecure, true)
 
-	callbackURL := strings.TrimRight(frontendBase(), "/") + "/api/ext/wecom/oauth/callback"
+	callbackURL := strings.TrimRight(frontendBase(), "/") + "/api/v1/ext/wecom/oauth/callback"
 	target := BuildOAuthURL(cfg.CorpID, callbackURL, state)
 	c.Redirect(http.StatusFound, target)
 }
@@ -85,7 +90,9 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 	}
 	state := strings.TrimSpace(c.Query("state"))
 	stateCookie, cookieErr := c.Cookie("wecom_oauth_state")
-	c.SetCookie("wecom_oauth_state", "", -1, "/", "", false, true)
+	isSecure := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("wecom_oauth_state", "", -1, "/", "", isSecure, true)
 	if cookieErr != nil || state == "" || state != stateCookie {
 		h.redirectError(ctx, c, fe, "invalid_state", "state mismatch")
 		return
@@ -133,9 +140,24 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		h.redirectError(ctx, c, fe, "login_failed", "local user not found")
 		return
 	}
-	if !user.IsActive {
+	if !user.IsActive || user.Status == string(types.UserStatusDisabled) {
 		h.redirectError(ctx, c, fe, "account_disabled", "local account is disabled")
 		return
+	}
+
+	// 兜底确保用户存在 tenant_members 记录（防止开启 RBAC 时首次登录 403）。
+	if user.TenantID > 0 {
+		now := time.Now().UTC()
+		_ = h.db.WithContext(ctx).Table("tenant_members").
+			Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&map[string]any{
+				"id":         uuid.New().String(),
+				"tenant_id":  user.TenantID,
+				"user_id":    user.ID,
+				"role":       string(types.TenantRoleViewer),
+				"created_at": now,
+				"updated_at": now,
+			}).Error
 	}
 
 	access, refresh, err := h.issueTokens(ctx, user)
@@ -150,12 +172,13 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		Token:        access,
 		RefreshToken: refresh,
 	}
-	payload, err := json.Marshal(resp)
+	raw, err := json.Marshal(dto.NewAuthOIDCCallbackResponse(resp))
 	if err != nil {
 		h.redirectError(ctx, c, fe, "payload_encode_failed", err.Error())
 		return
 	}
-	c.Redirect(http.StatusFound, fe+"#oidc_result="+url.QueryEscape(string(payload)))
+	encoded := base64.RawURLEncoding.EncodeToString(raw)
+	c.Redirect(http.StatusFound, fe+"#oidc_result="+url.QueryEscape(encoded))
 }
 
 // resolveLocalUser 按企微 userid 查找已绑定的本地用户。

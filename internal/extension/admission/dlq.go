@@ -61,10 +61,10 @@ func (r *DLQRepository) List(ctx context.Context, tenantID uint64, status string
 	return rows, err
 }
 
-// Resolve 将记录标记为已处理（重试/重新上传成功后调用）。
-func (r *DLQRepository) Resolve(ctx context.Context, id string) error {
+// Resolve 将记录标记为已处理（按租户隔离，防止跨租户越权修改）。
+func (r *DLQRepository) Resolve(ctx context.Context, tenantID uint64, id string) error {
 	res := r.db.WithContext(ctx).Table("upload_dlq").
-		Where("id = ?", id).
+		Where("id = ? AND tenant_id = ?", id, tenantID).
 		Updates(map[string]any{"status": "resolved", "resolved_at": time.Now(), "updated_at": time.Now()})
 	if res.Error != nil {
 		return res.Error

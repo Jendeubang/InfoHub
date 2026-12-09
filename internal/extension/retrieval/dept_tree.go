@@ -49,10 +49,9 @@ func DeptAuthorized(usedDeptIDs []int64, allNodes []DeptNode, grants []DeptGrant
 	direct := make(map[int64]bool)
 	inheritedParents := make(map[int64]bool)
 	for _, g := range grants {
+		direct[g.DeptID] = true
 		if g.IncludeChildren {
 			inheritedParents[g.DeptID] = true
-		} else {
-			direct[g.DeptID] = true
 		}
 	}
 

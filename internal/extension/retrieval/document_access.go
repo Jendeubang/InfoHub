@@ -14,11 +14,24 @@ package retrieval
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// DocumentAccessGuard 校验「按 ID 读取某文档」是否被允许。
+var globalDocAccessGuard atomic.Pointer[DocumentAccessGuard]
+
+// SetGlobalDocumentGuard 注册进程级文档访问守卫（供 handler / agent tools / mcpserver 共用）。
+func SetGlobalDocumentGuard(g *DocumentAccessGuard) {
+	globalDocAccessGuard.Store(g)
+}
+
+// GetGlobalDocumentGuard 返回已注册的文档访问守卫，未注册时返回 nil。
+func GetGlobalDocumentGuard() *DocumentAccessGuard {
+	return globalDocAccessGuard.Load()
+}
+
+// DocumentAccessGuard 校验「按 ID 读取某文档」或「访问某知识库列表」是否被允许。
 type DocumentAccessGuard struct {
 	scope     *ScopeGuard
 	lifecycle LifecycleRule
@@ -28,6 +41,20 @@ type DocumentAccessGuard struct {
 // 与 DecorateKBService 用的是同一组实例，规则完全一致。
 func NewDocumentAccessGuard(scope *ScopeGuard, lifecycle LifecycleRule) *DocumentAccessGuard {
 	return &DocumentAccessGuard{scope: scope, lifecycle: lifecycle}
+}
+
+// CheckKB 校验当前调用者是否满足 kbID 的部门可见性 / 白名单约束。
+func (g *DocumentAccessGuard) CheckKB(ctx context.Context, kbID string) error {
+	if g == nil || kbID == "" {
+		return nil
+	}
+	params := &types.SearchParams{}
+	if err := g.scope.Apply(ctx, kbID, params); err != nil {
+		if _, isWarning := err.(*Warning); !isWarning {
+			return fmt.Errorf("knowledge base access denied: %w", err)
+		}
+	}
+	return nil
 }
 
 // Check 返回 nil 表示允许读取；错误表示应拒绝（403/404）。
@@ -52,4 +79,32 @@ func (g *DocumentAccessGuard) Check(ctx context.Context, kbID, knowledgeID strin
 	//    且会收窄 params.KnowledgeIDs——这里正是我们要的「草稿/过期不可读」。
 	_, err := g.lifecycle.Filter(ctx, kbID, params)
 	return err
+}
+
+// FilterKnowledgeList 对文档列表施加 KB 可见性与生命周期过滤（用于 Agent/MCP/批量读接口）。
+func (g *DocumentAccessGuard) FilterKnowledgeList(
+	ctx context.Context, kbID string, items []*types.Knowledge,
+) ([]*types.Knowledge, error) {
+	if g == nil || len(items) == 0 {
+		return items, nil
+	}
+	if kbID != "" {
+		if err := g.CheckKB(ctx, kbID); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]*types.Knowledge, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		targetKB := kbID
+		if targetKB == "" {
+			targetKB = item.KnowledgeBaseID
+		}
+		if err := g.Check(ctx, targetKB, item.ID); err == nil {
+			out = append(out, item)
+		}
+	}
+	return out, nil
 }

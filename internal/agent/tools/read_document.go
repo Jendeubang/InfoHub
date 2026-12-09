@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -197,10 +198,16 @@ func (t *ReadDocumentTool) Execute(ctx context.Context, args json.RawMessage) (*
 // the chunk lookup. Scope violations are reported as such rather than being
 // masked as "not found".
 func (t *ReadDocumentTool) resolveTarget(ctx context.Context, id string) (*types.Knowledge, *types.Chunk, error) {
+	docGuard := retrieval.GetGlobalDocumentGuard()
 	if knowledge, err := t.knowledgeService.GetKnowledgeByIDOnly(ctx, id); err == nil && knowledge != nil {
 		authorized, authErr := authorizeLoadedKnowledge(ctx, t.searchTargets, knowledge, t.knowledgeService)
 		if authErr != nil {
 			return nil, nil, fmt.Errorf("document is not accessible: %w", authErr)
+		}
+		if docGuard != nil {
+			if err := docGuard.Check(ctx, authorized.KnowledgeBaseID, authorized.ID); err != nil {
+				return nil, nil, fmt.Errorf("document is not accessible: %w", err)
+			}
 		}
 		return authorized, nil, nil
 	}
@@ -222,6 +229,11 @@ func (t *ReadDocumentTool) resolveTarget(ctx context.Context, id string) (*types
 			ID:              authorizedChunk.KnowledgeID,
 			TenantID:        authorizedChunk.TenantID,
 			KnowledgeBaseID: authorizedChunk.KnowledgeBaseID,
+		}
+	}
+	if docGuard != nil {
+		if err := docGuard.Check(ctx, knowledge.KnowledgeBaseID, knowledge.ID); err != nil {
+			return nil, nil, fmt.Errorf("chunk is not accessible: %w", err)
 		}
 	}
 	return knowledge, authorizedChunk, nil

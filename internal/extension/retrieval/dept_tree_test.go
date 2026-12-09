@@ -48,7 +48,7 @@ func TestDeptAuthorized(t *testing.T) {
 		{"unrelated branch denied", []int64{3}, []DeptGrant{{DeptID: 2, IncludeChildren: true}}, false},
 		{"multi-dept user one matches", []int64{3, 200}, []DeptGrant{{DeptID: 2, IncludeChildren: true}}, true},
 		{"no grants", []int64{200}, nil, false},
-		{"self include_children does not self-grant", []int64{2}, []DeptGrant{{DeptID: 2, IncludeChildren: true}}, false},
+		{"self include_children grants self and descendants", []int64{2}, []DeptGrant{{DeptID: 2, IncludeChildren: true}}, true},
 	}
 	for _, c := range cases {
 		if got := DeptAuthorized(c.user, tree, c.grants); got != c.want {

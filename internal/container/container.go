@@ -79,6 +79,7 @@ import (
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
 	"github.com/Tencent/WeKnora/internal/event"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
+	"github.com/Tencent/WeKnora/internal/extension/auditguard"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
@@ -287,6 +288,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(docreview.NewRepository))
 	must(container.Provide(docreview.NewLifecycleRule))
 	must(container.Provide(docreview.NewHandler))
+	must(container.Provide(auditguard.NewStore))
 	// T-27 (SPEC-DG-05): upload admission + dead-letter queue.
 	must(container.Provide(uploadadm.NewDLQRepository))
 	must(container.Provide(uploadadm.NewHandler))
@@ -305,12 +307,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// KB service with a guarded wrapper; all IM/Web/Agent callers share it.
 	// docreview.LifecycleRule is injected here, replacing the T-15 no-op.
 	must(container.Decorate(retrieval.DecorateKBService))
-	// 按 ID 读取（详情/预览/下载/分块详情）也走同一套 scope + lifecycle 规则，
-	// 避免检索时被拦住的 draft/过期/无授权文档通过猜 ID 直接读到原文。
+	// 按 ID 读取（详情/预览/下载/分块/Agent/MCP）统一走同一套 scope + lifecycle 规则，
+	// 避免检索时被拦住的 draft/过期/无授权文档通过直读接口绕过。
 	must(container.Invoke(func(db *gorm.DB) {
 		lookups := retrieval.NewDBLookups(db)
-		handler.SetDocumentGuard(retrieval.NewDocumentAccessGuard(
-			retrieval.NewScopeGuard(lookups, lookups), docreview.NewLifecycleRule(db)))
+		docGuard := retrieval.NewDocumentAccessGuard(
+			retrieval.NewScopeGuard(lookups, lookups), docreview.NewLifecycleRule(db))
+		handler.SetDocumentGuard(docGuard)
+		retrieval.SetGlobalDocumentGuard(docGuard)
 	}))
 	must(container.Provide(service.NewGraphSearchService))
 	must(container.Provide(service.NewOrganizationService))

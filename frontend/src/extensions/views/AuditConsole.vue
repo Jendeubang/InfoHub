@@ -4,13 +4,13 @@
       <h2>{{ t('menu.auditConsole') }}</h2>
       <t-alert
         theme="info"
-        message="记录系统内所有用户的错误操作行为，数据由系统写入，不可修改，管理员可查看。"
+        message="记录系统内所有用户的关键操作与 AI 问答审计日志，数据由系统写入，不可修改，仅系统管理员与审计员可查看。"
       />
     </header>
 
     <div class="audit-actions">
       <t-button theme="default" size="small" :loading="loading" @click="load(true)">刷新</t-button>
-      <t-button theme="primary" size="small" :loading="exporting" @click="doExport">导出（双人复核）</t-button>
+      <t-button theme="primary" size="small" :loading="exporting" @click="openApprovalModal">双人复核审批 / 导出</t-button>
     </div>
 
     <section class="audit-filters">
@@ -33,7 +33,7 @@
       :loading="loading"
       hover
       size="medium"
-      @row-click="(row: AuditRow) => openDetail(row)"
+      @row-click="(ctx: { row: AuditRow }) => openDetail(ctx.row)"
     >
       <template #created_at="{ row }">
         <span class="mono time-cell">{{ formatTime(row.created_at) }}</span>
@@ -75,23 +75,94 @@
     <t-dialog v-model:visible="detailVisible" header="审计详情" width="720px" :footer="false">
       <pre class="audit-json mono">{{ detailText }}</pre>
     </t-dialog>
+
+    <t-dialog v-model:visible="approvalVisible" header="双人复核审批工单（审计导出）" width="760px" :footer="false">
+      <div class="approval-panel">
+        <t-alert
+          theme="info"
+          message="发起导出工单后，须由两位不同的系统管理员分别使用本人账号登录并点击「同意复核」，达标后发起人可领取单次令牌导出带电子签名与水印的 CSV。"
+        />
+        <div class="approval-create">
+          <t-input v-model="approvalReason" placeholder="填写本次导出事由（例如：月度合规审计抽检）" clearable />
+          <t-button theme="primary" :loading="approvalLoading" @click="submitApprovalRequest">发起导出申请</t-button>
+          <t-button theme="default" :loading="approvalLoading" @click="loadApprovalRequests">刷新工单</t-button>
+        </div>
+        <div v-if="!approvalRequests.length" class="muted">暂无导出审批工单</div>
+        <div v-else class="approval-list">
+          <div v-for="req in approvalRequests" :key="req.id" class="approval-card">
+            <div class="approval-card__head">
+              <span class="mono">{{ req.id }}</span>
+              <t-tag :theme="req.status === 'approved' ? 'success' : req.status === 'pending' ? 'warning' : 'default'" variant="light">
+                {{ req.status }}
+              </t-tag>
+            </div>
+            <div class="approval-card__meta">
+              <span>操作：{{ req.operation }}</span>
+              <span>发起人：{{ req.initiator_id }}</span>
+              <span>复核进度：{{ (req.approver1_id ? 1 : 0) + (req.approver2_id ? 1 : 0) }}/2</span>
+              <span>到期：{{ formatTime(req.expires_at) }}</span>
+            </div>
+            <div v-if="req.reason" class="approval-card__reason">事由：{{ req.reason }}</div>
+            <div class="approval-card__ops">
+              <t-button
+                v-if="authStore.isSystemAdmin && req.status === 'pending'"
+                size="small"
+                theme="primary"
+                :loading="approvalLoading"
+                @click="onApproveRequest(req.id)"
+              >
+                同意复核
+              </t-button>
+              <t-button
+                v-if="authStore.isSystemAdmin && req.status === 'pending'"
+                size="small"
+                theme="danger"
+                variant="outline"
+                :loading="approvalLoading"
+                @click="onRejectRequest(req.id)"
+              >
+                驳回
+              </t-button>
+              <t-button
+                v-if="req.status === 'approved'"
+                size="small"
+                theme="success"
+                :loading="exporting"
+                @click="doExportWithRequest(req.id)"
+              >
+                领取令牌并导出 CSV
+              </t-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </t-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listAllUsers } from '@/api/system'
+import { useAuthStore } from '@/stores/auth'
 import {
+  approveApprovalRequest,
+  claimApprovalToken,
+  createApprovalRequest,
   exportAuditConsole,
-  issueApproval,
+  listApprovalRequests,
   listAuditConsole,
+  rejectApprovalRequest,
+  type ApprovalRequestItem,
   type AuditQuery,
   type AuditRow,
 } from '@/extensions/api/audit-console'
 
 const { t } = useI18n()
+const route = useRoute()
+const authStore = useAuthStore()
 
 const keyword = ref('')
 const actor = ref('')
@@ -106,6 +177,10 @@ const exporting = ref(false)
 const error = ref('')
 const detailVisible = ref(false)
 const detail = ref<AuditRow | null>(null)
+const approvalVisible = ref(false)
+const approvalLoading = ref(false)
+const approvalReason = ref('')
+const approvalRequests = ref<ApprovalRequestItem[]>([])
 const userMap = ref<Record<string, { username: string; email: string }>>({})
 
 const actionLabels: Record<string, string> = {
@@ -425,18 +500,70 @@ function openDetail(row: AuditRow) {
 
 const detailText = computed(() => (detail.value ? JSON.stringify(detail.value, null, 2) : ''))
 
-async function doExport() {
-  const first = window.prompt('第一位复核人用户 ID：')
-  if (!first) return
-  const second = window.prompt('第二位复核人用户 ID：')
-  if (!second) return
-  exporting.value = true
+async function loadApprovalRequests() {
+  approvalLoading.value = true
   try {
-    const approval = await issueApproval({
+    approvalRequests.value = await listApprovalRequests()
+  } catch (e: any) {
+    await MessagePlugin.error(e?.message || '加载审批工单失败')
+  } finally {
+    approvalLoading.value = false
+  }
+}
+
+async function openApprovalModal() {
+  approvalVisible.value = true
+  await loadApprovalRequests()
+}
+
+async function submitApprovalRequest() {
+  approvalLoading.value = true
+  try {
+    await createApprovalRequest({
       operation: 'audit.export',
       target_ref: 'all-tenants',
-      approver_ids: [first.trim(), second.trim()],
+      reason: approvalReason.value.trim(),
     })
+    approvalReason.value = ''
+    await MessagePlugin.success('已发起双人复核申请，请通知两位系统管理员登录确认')
+    await loadApprovalRequests()
+  } catch (e: any) {
+    await MessagePlugin.error(e?.message || '发起申请失败')
+  } finally {
+    approvalLoading.value = false
+  }
+}
+
+async function onApproveRequest(id: string) {
+  approvalLoading.value = true
+  try {
+    await approveApprovalRequest(id)
+    await MessagePlugin.success('已记录您的复核意见')
+    await loadApprovalRequests()
+  } catch (e: any) {
+    await MessagePlugin.error(e?.message || '复核失败')
+  } finally {
+    approvalLoading.value = false
+  }
+}
+
+async function onRejectRequest(id: string) {
+  approvalLoading.value = true
+  try {
+    await rejectApprovalRequest(id)
+    await MessagePlugin.success('已驳回该工单')
+    await loadApprovalRequests()
+  } catch (e: any) {
+    await MessagePlugin.error(e?.message || '驳回失败')
+  } finally {
+    approvalLoading.value = false
+  }
+}
+
+async function doExportWithRequest(requestId: string) {
+  exporting.value = true
+  try {
+    const approval = await claimApprovalToken(requestId)
     const blob = await exportAuditConsole(currentQuery(), approval.approval_id)
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -445,6 +572,7 @@ async function doExport() {
     a.click()
     URL.revokeObjectURL(url)
     await MessagePlugin.success('审计导出已生成，带电子签名与水印')
+    await loadApprovalRequests()
   } catch (e: any) {
     await MessagePlugin.error(e?.message || '导出失败')
   } finally {
@@ -452,8 +580,14 @@ async function doExport() {
   }
 }
 
-void loadUsers()
-load(true)
+onMounted(async () => {
+  const auditID = typeof route.query.audit_id === 'string' ? route.query.audit_id.trim() : ''
+  if (auditID) {
+    keyword.value = auditID
+  }
+  void loadUsers()
+  await load(true)
+})
 </script>
 
 <style scoped>
@@ -487,4 +621,12 @@ load(true)
 .muted { color: var(--td-text-color-secondary); font-size: 12px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .audit-json { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.approval-panel { display: flex; flex-direction: column; gap: 12px; }
+.approval-create { display: flex; gap: 8px; align-items: center; }
+.approval-list { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow: auto; }
+.approval-card { border: 1px solid var(--td-component-border); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.approval-card__head { display: flex; justify-content: space-between; align-items: center; }
+.approval-card__meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--td-text-color-secondary); }
+.approval-card__reason { font-size: 12px; color: var(--td-text-color-primary); }
+.approval-card__ops { display: flex; gap: 8px; margin-top: 4px; }
 </style>

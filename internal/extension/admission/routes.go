@@ -11,10 +11,10 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	if h == nil {
 		return
 	}
-	grp := r.Group("/ext/admission", g.Viewer())
+	grp := r.Group("/ext/admission")
 	{
-		grp.GET("/rules", h.DescribeRule)
-		grp.GET("/dlq", h.ListDLQ)
-		grp.POST("/dlq/:id/resolve", h.ResolveDLQ)
+		grp.GET("/rules", g.Viewer(), h.DescribeRule)
+		grp.GET("/dlq", g.Viewer(), h.ListDLQ)
+		grp.POST("/dlq/:id/resolve", g.Contributor(), h.ResolveDLQ)
 	}
 }

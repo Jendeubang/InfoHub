@@ -12,21 +12,27 @@ import (
 	"github.com/Tencent/WeKnora/internal/im"
 )
 
-// 企微网页应用 OAuth（非标准 OIDC）：
-// 1. GET /cgi-bin/oauth2/authorize?corpid=...&scope=snsapi_base&state=...
-// 2. GET /cgi-bin/oauth2/access_token?corpid=...&code=... → access_token + userid
-// 3.（仅 snsapi_userinfo）GET /cgi-bin/user/getuserinfo → userid
-// 
+// 企微网页应用标准 OAuth 流程：
+// 1. 浏览器跳转 https://open.weixin.qq.com/connect/oauth2/authorize?corpid=...&scope=snsapi_base&state=...#wechat_redirect
+// 2. 服务端调用 GET /cgi-bin/gettoken?corpid=...&corpsecret=... 获取应用 access_token
+// 3. 服务端调用 GET /cgi-bin/auth/getuserinfo?access_token=...&code=... 用 code 换取成员 userid
+//
 // 采用 snsapi_base：企微工作台内静默授权、无确认页——
 // 符合 SPEC-ID-01「无登录闪烁，≤2s 到达会话」。
 const wecomOAuthBase = "https://open.weixin.qq.com"
 
-type oauthTokenResponse struct {
+type wecomAccessTokenResponse struct {
 	ErrCode     int    `json:"errcode"`
 	ErrMsg      string `json:"errmsg"`
 	AccessToken string `json:"access_token"`
-	UserID      string `json:"userid"`
 	ExpiresIn   int    `json:"expires_in"`
+}
+
+type wecomUserInfoResponse struct {
+	ErrCode int    `json:"errcode"`
+	ErrMsg  string `json:"errmsg"`
+	UserID  string `json:"userid"`
+	OpenID  string `json:"openid"`
 }
 
 // BuildOAuthURL 构造带签名 state 的企微授权地址（防 CSRF）。
@@ -41,41 +47,65 @@ func BuildOAuthURL(corpID, redirectURI, state string) string {
 	return wecomOAuthBase + "/connect/oauth2/authorize?" + q.Encode() + "#wechat_redirect"
 }
 
-// ExchangeOAuthCode 用授权码换取企微 userid。
-// 使用与通讯录同步相同的 corpsecret（自建应用 secret）；此处
-// access_token 短期有效，仅用于解析 userid。
+// ExchangeOAuthCode 按企微官方标准协议（gettoken → auth/getuserinfo）用授权码换取企微 userid。
 func ExchangeOAuthCode(ctx context.Context, apiBase, corpID, corpSecret, code string) (string, error) {
 	if apiBase == "" {
 		apiBase = "https://qyapi.weixin.qq.com"
 	}
-	q := url.Values{}
-	q.Set("corpid", corpID)
-	q.Set("corpsecret", corpSecret)
-	q.Set("code", code)
-	u := strings.TrimRight(apiBase, "/") + "/cgi-bin/oauth2/access_token?" + q.Encode()
-
+	base := strings.TrimRight(apiBase, "/")
 	client := &http.Client{Timeout: 15 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return "", fmt.Errorf("create oauth token request: %w", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("oauth token request: %w", err)
-	}
-	defer resp.Body.Close()
 
-	var result oauthTokenResponse
-	if err := im.DecodeIMResponse(resp.Body, &result); err != nil {
-		return "", fmt.Errorf("decode oauth token: %w", err)
+	// Step 1: 获取应用 access_token
+	tokenQuery := url.Values{}
+	tokenQuery.Set("corpid", corpID)
+	tokenQuery.Set("corpsecret", corpSecret)
+	tokenURL := base + "/cgi-bin/gettoken?" + tokenQuery.Encode()
+
+	tokenReq, err := http.NewRequestWithContext(ctx, http.MethodGet, tokenURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("create wecom gettoken request: %w", err)
 	}
-	if result.ErrCode != 0 {
-		return "", fmt.Errorf("oauth token: code=%d msg=%s", result.ErrCode, result.ErrMsg)
+	tokenResp, err := client.Do(tokenReq)
+	if err != nil {
+		return "", fmt.Errorf("wecom gettoken request: %w", err)
 	}
-	if result.UserID == "" {
-		return "", fmt.Errorf("oauth token: empty userid")
+	defer tokenResp.Body.Close()
+
+	var tok wecomAccessTokenResponse
+	if err := im.DecodeIMResponse(tokenResp.Body, &tok); err != nil {
+		return "", fmt.Errorf("decode wecom gettoken: %w", err)
 	}
-	return result.UserID, nil
+	if tok.ErrCode != 0 || tok.AccessToken == "" {
+		return "", fmt.Errorf("wecom gettoken failed: code=%d msg=%s", tok.ErrCode, tok.ErrMsg)
+	}
+
+	// Step 2: 用 access_token + code 换取成员 userid
+	infoQuery := url.Values{}
+	infoQuery.Set("access_token", tok.AccessToken)
+	infoQuery.Set("code", code)
+	infoURL := base + "/cgi-bin/auth/getuserinfo?" + infoQuery.Encode()
+
+	infoReq, err := http.NewRequestWithContext(ctx, http.MethodGet, infoURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("create wecom getuserinfo request: %w", err)
+	}
+	infoResp, err := client.Do(infoReq)
+	if err != nil {
+		return "", fmt.Errorf("wecom getuserinfo request: %w", err)
+	}
+	defer infoResp.Body.Close()
+
+	var info wecomUserInfoResponse
+	if err := im.DecodeIMResponse(infoResp.Body, &info); err != nil {
+		return "", fmt.Errorf("decode wecom getuserinfo: %w", err)
+	}
+	if info.ErrCode != 0 {
+		return "", fmt.Errorf("wecom getuserinfo failed: code=%d msg=%s", info.ErrCode, info.ErrMsg)
+	}
+	if info.UserID == "" {
+		return "", fmt.Errorf("wecom getuserinfo: non-enterprise user or empty userid")
+	}
+	return info.UserID, nil
 }
 
 // MarshalTokens 是回调 JSON 响应的小工具。

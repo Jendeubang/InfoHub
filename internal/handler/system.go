@@ -1387,6 +1387,10 @@ func (h *SystemHandler) PromoteUserToSystemAdmin(c *gin.Context) {
 		c.JSON(http.StatusOK, user.ToUserInfo())
 		return
 	}
+	if user.IsSystemAuditor {
+		c.JSON(http.StatusConflict, gin.H{"error": "System auditor cannot be promoted to system admin (separation of duties)"})
+		return
+	}
 	user.IsSystemAdmin = true
 	if err := h.userSvc.UpdateUser(ctx, user); err != nil {
 		logger.Errorf(ctx, "Error promoting user %s to system admin: %v", req.UserID, err)
@@ -1699,6 +1703,10 @@ func (h *SystemHandler) SetSystemAuditor(c *gin.Context) {
 	}
 	user, err := h.userSvc.SetSystemAuditor(ctx, strings.TrimSpace(req.UserID), req.Enable)
 	if err != nil {
+		if errors.Is(err, service.ErrRoleSeparationConflict) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		logger.Errorf(ctx, "Error setting system auditor: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update auditor role"})
 		return

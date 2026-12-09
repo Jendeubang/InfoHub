@@ -54,6 +54,7 @@ type RouterParams struct {
 	BatchImportHandler           *batchimport.Handler
 	ChatCaptureHandler           *chatcapture.Handler
 	AdmissionHandler             *uploadadm.Handler
+	AuditGuardStore              *auditguard.Store `optional:"true"`
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -248,7 +249,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 	// 认证中间件
 	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config))
 	// ADR-012 / CL-11: two-person approval for sensitive operations.
-	r.Use(auditguard.DualApprovalMiddleware())
+	r.Use(auditguard.DualApprovalMiddleware(params.AuditGuardStore))
 
 	// 文件服务：统一代理本地/MinIO/COS/TOS存储后端（需要认证）
 	serveFilesWithResources(r, params.FileService, params.StorageBackendResolver, params.ResourceCatalog)
@@ -376,7 +377,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		docreview.RegisterRoutes(v1, params.DocReviewHandler, rbacGuards)
 		lexiangsync.RegisterRoutes(v1, params.LexiangSyncHandler, rbacGuards)
 		observability.RegisterRoutes(v1, params.ObservabilityHandler, rbacGuards)
-		auditguard.RegisterRoutes(v1, rbacGuards.AuditReader(), params.UserService, params.AuditLogService)
+		auditguard.RegisterRoutes(v1, rbacGuards, params.AuditGuardStore, params.UserService, params.AuditLogService)
 		batchimport.RegisterRoutes(v1, params.BatchImportHandler, rbacGuards)
 		chatcapture.RegisterRoutes(v1, params.ChatCaptureHandler, rbacGuards)
 		uploadadm.RegisterRoutes(v1, params.AdmissionHandler, rbacGuards)
