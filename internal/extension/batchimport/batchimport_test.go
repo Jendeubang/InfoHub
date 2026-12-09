@@ -415,3 +415,41 @@ func TestHandlerCreateGetAndRetry(t *testing.T) {
 		t.Fatalf("Retry missing task = %d, want 404", w.Code)
 	}
 }
+
+type panicKnowledgeService struct {
+	interfaces.KnowledgeService
+}
+
+func (p *panicKnowledgeService) CreateKnowledgeFromFile(
+	_ context.Context, _ string, _ *multipart.FileHeader,
+	_ map[string]string, _ *bool, _ string,
+	_ []string, _ string, _ *types.KnowledgeProcessOverrides,
+) (*types.Knowledge, error) {
+	panic("simulated downstream panic")
+}
+
+func TestWorkerPanicStillFinishesTaskAndReleasesMemory(t *testing.T) {
+	// 1. 验证 panic 后任务不会永远卡死在 running。
+	store := NewStore()
+	s := NewService(&panicKnowledgeService{}, store)
+	s.maxFiles = 5
+	s.maxTotalBytes = 1 << 20
+	zipBytes := makeZip(t, map[string]string{"boom.txt": "payload"})
+	taskID, err := s.CreateTask(context.Background(), 7, "kb-1", bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	waitTask(t, store, taskID)
+
+	// 2. 验证导入成功后条目的 Data 字节切片被立即释放，防止 OOM。
+	store2 := NewStore()
+	id := store2.Create(7, "kb-1", []Entry{{Name: "ok.txt", Data: []byte("large-payload")}})
+	store2.Start(id)
+	store2.SetResult(id, 0, nil)
+	store2.mu.RLock()
+	remaining := store2.tasks[id].Entries[0].Data
+	store2.mu.RUnlock()
+	if remaining != nil {
+		t.Fatalf("expected entry Data to be released on success, got %d bytes", len(remaining))
+	}
+}

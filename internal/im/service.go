@@ -3257,6 +3257,17 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 	if answer == "" {
 		answer = imNoAnswerFallback
 	}
+	// 非流式/回退路径统一执行权限边界与低置信度幻觉兜底，避免流式初始化失败时绕过守卫。
+	if retrievalext.PermissionDenied(ctx) && len(assistantMsg.KnowledgeReferences) == 0 {
+		answer = retrievalext.PermissionDeniedReply
+		logger.Warnf(ctx, "[IM] non-stream answer replaced with permission-denied fallback")
+	} else if guard := GetAnswerGuard(); guard != nil && answer != imNoAnswerFallback {
+		hasImageEvidence := len(imageURLs) > 0 || imintent.NonKBAttempt(session.ID)
+		if replaced, ok := guard.Replace(answer, len(assistantMsg.KnowledgeReferences), false, hasImageEvidence); ok {
+			answer = replaced
+			logger.Warnf(ctx, "[IM] non-stream answer replaced with no-evidence fallback")
+		}
+	}
 	if notice := s.buildIMMCPAuthNotice(ctx, authServices); notice != "" {
 		answer = appendIMAuthNotice(answer, notice)
 	}

@@ -109,11 +109,15 @@ func (a *WSAdapter) DownloadFile(ctx context.Context, msg *im.IncomingMessage) (
 		return reader, fileName, nil
 	}
 
-	// Read all encrypted content
-	encryptedData, err := io.ReadAll(reader)
+	// Read encrypted content with a hard upper bound to prevent OOM on oversized attachments.
+	const maxIMAttachmentBytes = 32 << 20 // 32 MiB
+	encryptedData, err := io.ReadAll(io.LimitReader(reader, maxIMAttachmentBytes+1))
 	reader.Close()
 	if err != nil {
 		return nil, "", fmt.Errorf("read encrypted file: %w", err)
+	}
+	if int64(len(encryptedData)) > maxIMAttachmentBytes {
+		return nil, "", fmt.Errorf("encrypted attachment exceeds %d MiB limit", maxIMAttachmentBytes>>20)
 	}
 
 	logger.Debugf(ctx, "[WeCom] Decrypting file: name=%s encrypted_size=%d aes_key_len=%d",

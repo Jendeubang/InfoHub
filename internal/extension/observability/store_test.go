@@ -110,3 +110,40 @@ func TestParsePrices(t *testing.T) {
 		t.Fatalf("model-b = %+v", prices["model-b"])
 	}
 }
+
+func TestTenantIsolationAndMultiTurnRequestID(t *testing.T) {
+	store := NewStore()
+	ctx1 := context.WithValue(context.WithValue(types.WithSessionID(context.Background(), "same-sess"), types.RequestIDContextKey, "req-1"), types.TenantIDContextKey, uint64(101))
+	ctx2 := context.WithValue(context.WithValue(types.WithSessionID(context.Background(), "same-sess"), types.RequestIDContextKey, "req-2"), types.TenantIDContextKey, uint64(101))
+	ctxOther := context.WithValue(context.WithValue(types.WithSessionID(context.Background(), "other-sess"), types.RequestIDContextKey, "req-3"), types.TenantIDContextKey, uint64(202))
+
+	store.Record(ctx1, "Search", "input", map[string]interface{}{"session_id": "same-sess", "chat_model": "m1"})
+	store.Record(ctx2, "Search", "input", map[string]interface{}{"session_id": "same-sess", "chat_model": "m1"})
+	store.Record(ctxOther, "Search", "input", map[string]interface{}{"session_id": "other-sess", "chat_model": "m2"})
+
+	// 同会话多轮请求使用不同 RequestID 时必须生成两条独立 trace，不互相覆盖。
+	t101 := store.SnapshotsForTenant(101, 10)
+	if len(t101) != 2 {
+		t.Fatalf("tenant 101 traces = %d, want 2", len(t101))
+	}
+	t202 := store.SnapshotsForTenant(202, 10)
+	if len(t202) != 1 {
+		t.Fatalf("tenant 202 traces = %d, want 1", len(t202))
+	}
+	sum101 := store.SummaryForTenant(101, 30)
+	if sum101.Traces != 2 || sum101.ByModel["m2"].Traces != 0 {
+		t.Fatalf("tenant 101 summary leaked other tenant: %+v", sum101)
+	}
+}
+
+func TestTruncateRunesUTF8Safe(t *testing.T) {
+	zh := "中"
+	long := ""
+	for i := 0; i < 600; i++ {
+		long += zh
+	}
+	out := truncateRunes(long, 500)
+	if len([]rune(out)) != 501 {
+		t.Fatalf("rune len = %d, want 501", len([]rune(out)))
+	}
+}

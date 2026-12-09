@@ -149,6 +149,9 @@ type LongConnClient struct {
 	// botDisplayName caches the bot's display name for @mention stripping.
 	// Set from credentials "bot_name", or learned from double-space messages.
 	botDisplayName atomic.Value // string
+
+	// callbackSem bounds concurrent callback goroutines to prevent goroutine storms.
+	callbackSem chan struct{}
 }
 
 // NewLongConnClient creates a WeCom long connection client.
@@ -168,6 +171,7 @@ func NewLongConnClient(botID, secret, wsEndpoint, botName string, handler Messag
 		endpoint:         wsEndpoint,
 		extraAllowedHost: extraHostFromEndpoint(wsEndpoint, defaultWSEndpoint),
 		handler:          handler,
+		callbackSem:      make(chan struct{}, 64),
 	}
 	if botName != "" {
 		c.botDisplayName.Store(botName)
@@ -431,8 +435,28 @@ func (c *LongConnClient) connectAndRun(ctx context.Context) error {
 
 		switch frame.Cmd {
 		case cmdMsgCallback, cmdEventCallback:
-			// Detach from connection ctx so in-flight messages survive reconnects.
-			go c.handleCallback(context.WithoutCancel(ctx), conn, frame)
+			// Detach from connection ctx so in-flight messages survive reconnects,
+			// while bounding concurrency and recovering panics.
+			cbCtx := context.WithoutCancel(ctx)
+			sem := c.callbackSem
+			if sem != nil {
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			go func(f wsFrame) {
+				if sem != nil {
+					defer func() { <-sem }()
+				}
+				defer func() {
+					if r := recover(); r != nil {
+						logger.Errorf(cbCtx, "[WeCom] callback panic recovered: %v", r)
+					}
+				}()
+				c.handleCallback(cbCtx, conn, f)
+			}(frame)
 		default:
 			// pong or other control frames — ignore
 		}

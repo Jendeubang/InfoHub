@@ -2,48 +2,172 @@ package chatcapture
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-var ErrCandidateNotFound = errors.New("chat capture candidate not found")
+var (
+	ErrCandidateNotFound = errors.New("chat capture candidate not found")
+	ErrAlreadyApproved   = errors.New("chat capture candidate already approved")
+)
 
-// Store persists review candidates and import cursors. It is intentionally
-// small: only two tables and no mutable singleton state.
+// syntheticIdxMsgIDRe matches transitional bridge loop-index IDs like
+// "<chat_id>-1733731200-1", "<chat_id>-2026-12-09 10:00:00-1", or "<chat_id>--1".
+var syntheticIdxMsgIDRe = regexp.MustCompile(`^.+-(\d{10,13}|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}|)-\d+$`)
+
+// NormalizeMsgID 对缺少官方不可变 msgid 或采用循环序号的采集消息生成稳定内容哈希幂等键，
+// 防止滑窗重拉导致 idx 偏移而重复污染知识库。
+func NormalizeMsgID(c Candidate) string {
+	raw := strings.TrimSpace(c.MsgID)
+	if raw != "" && !syntheticIdxMsgIDRe.MatchString(raw) {
+		return raw
+	}
+	normText := strings.Join(strings.Fields(strings.TrimSpace(c.Text)), " ")
+	normASR := strings.Join(strings.Fields(strings.TrimSpace(c.ASRText)), " ")
+	tsBucket := ""
+	if !c.CreatedAt.IsZero() {
+		tsBucket = c.CreatedAt.UTC().Truncate(time.Minute).Format(time.RFC3339)
+	}
+	sum := sha256.Sum256([]byte(
+		c.GroupID + "|" + strings.TrimSpace(c.Sender) + "|" + string(c.MessageType) + "|" +
+			tsBucket + "|" + normText + "|" + normASR,
+	))
+	return "hash-" + hex.EncodeToString(sum[:16])
+}
+
+// Store persists review candidates, cursors, and per-group capture configs.
 type Store struct {
 	db *gorm.DB
 }
 
 func NewStore(db *gorm.DB) *Store {
 	s := &Store{db: db}
-	if db != nil {
-		_ = db.AutoMigrate(&Candidate{}, &Cursor{})
+	// 仅在 SQLite 单测场景自动建表；PostgreSQL 生产由版本化迁移 000158/000161 管控，避免重复唯一索引冲突。
+	if db != nil && db.Dialector.Name() == "sqlite" {
+		_ = db.AutoMigrate(&Candidate{}, &Cursor{}, &GroupConfig{})
 	}
 	return s
+}
+
+// TryAcquirePollLock 在 PostgreSQL 上获取事务外会话级分布式咨询锁，防止多副本并发重复轮询。
+func (s *Store) TryAcquirePollLock(ctx context.Context) (bool, func()) {
+	if s == nil || s.db == nil || s.db.Dialector.Name() != "postgres" {
+		return true, func() {}
+	}
+	const lockKey int64 = 748291038471
+	var acquired bool
+	if err := s.db.WithContext(ctx).Raw("SELECT pg_try_advisory_lock(?)", lockKey).Scan(&acquired).Error; err != nil || !acquired {
+		return false, func() {}
+	}
+	return true, func() {
+		_ = s.db.Exec("SELECT pg_advisory_unlock(?)", lockKey).Error
+	}
+}
+
+func (s *Store) UpsertGroupConfig(ctx context.Context, cfg *GroupConfig) error {
+	if s.db == nil {
+		return fmt.Errorf("chatcapture: nil database")
+	}
+	cfg.UpdatedAt = time.Now().UTC()
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "chat_id"}},
+		UpdateAll: true,
+	}).Create(cfg).Error
+}
+
+func (s *Store) GetGroupConfig(ctx context.Context, tenantID uint64, chatID string) (*GroupConfig, error) {
+	if s.db == nil || strings.TrimSpace(chatID) == "" {
+		return nil, nil
+	}
+	var cfg GroupConfig
+	q := s.db.WithContext(ctx).Where("chat_id = ?", chatID)
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	err := q.First(&cfg).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func (s *Store) ListGroupConfigs(ctx context.Context, tenantID uint64, onlyEnabled bool) ([]GroupConfig, error) {
+	if s.db == nil {
+		return nil, nil
+	}
+	q := s.db.WithContext(ctx).Model(&GroupConfig{})
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	if onlyEnabled {
+		q = q.Where("enabled = ?", true)
+	}
+	var rows []GroupConfig
+	err := q.Order("updated_at DESC").Find(&rows).Error
+	return rows, err
+}
+
+func (s *Store) DeleteGroupConfig(ctx context.Context, tenantID uint64, chatID string) error {
+	if s.db == nil {
+		return fmt.Errorf("chatcapture: nil database")
+	}
+	q := s.db.WithContext(ctx).Where("chat_id = ?", chatID)
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	return q.Delete(&GroupConfig{}).Error
 }
 
 func (s *Store) UpsertCandidates(ctx context.Context, tenantID uint64, kbID string, in []Candidate) (int, []string, error) {
 	if s.db == nil {
 		return 0, nil, fmt.Errorf("chatcapture: nil database")
 	}
+	if len(in) == 0 {
+		return 0, nil, nil
+	}
 	created := 0
 	createdIDs := make([]string, 0, len(in))
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now := time.Now()
+		now := time.Now().UTC()
 		for i := range in {
 			c := in[i]
 			c.TenantID = tenantID
-			c.TargetKBID = kbID
-			c.CreatedAt = now
+			if c.TargetKBID == "" {
+				c.TargetKBID = kbID
+			}
+			if c.RecordKind == "" {
+				c.RecordKind = RecordKindMessage
+			}
+			if c.SensitivityLevel == "" {
+				c.SensitivityLevel = types.SensitivitySensitive
+			}
+			c.MsgID = NormalizeMsgID(c)
+			if c.CreatedAt.IsZero() {
+				c.CreatedAt = now
+			}
 			c.UpdatedAt = now
 			var existing Candidate
 			err := tx.Where("tenant_id = ? AND group_id = ? AND msgid = ?", tenantID, c.GroupID, c.MsgID).
 				First(&existing).Error
 			switch {
 			case err == nil:
+				// 若旧语音记录曾缺转写文本，现补齐了 ASRText 则回填更新。
+				if existing.MessageType == MessageVoice && strings.TrimSpace(existing.ASRText) == "" && strings.TrimSpace(c.ASRText) != "" {
+					_ = tx.Model(&Candidate{}).Where("id = ?", existing.ID).
+						Updates(map[string]any{"asr_text": c.ASRText, "updated_at": now}).Error
+				}
 				continue
 			case !errors.Is(err, gorm.ErrRecordNotFound):
 				return err
@@ -89,6 +213,18 @@ func (s *Store) List(ctx context.Context, tenantID uint64, status CandidateStatu
 	return out, err
 }
 
+// ListWindowMessages 返回指定群在最近时间窗内的原始非受控消息（文字 + 已转写语音），用于生成总结沉淀。
+func (s *Store) ListWindowMessages(ctx context.Context, tenantID uint64, groupID string, since time.Time) ([]Candidate, error) {
+	var out []Candidate
+	err := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND group_id = ? AND record_kind = ? AND blocked = ? AND created_at >= ?",
+			tenantID, groupID, RecordKindMessage, false, since).
+		Order("created_at ASC").
+		Limit(300).
+		Find(&out).Error
+	return out, err
+}
+
 func (s *Store) GetForReview(ctx context.Context, tenantID uint64, ids []string) ([]Candidate, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -110,6 +246,6 @@ func (s *Store) MarkDecision(ctx context.Context, tenantID uint64, ids []string,
 	return s.db.WithContext(ctx).Model(&Candidate{}).
 		Where("tenant_id = ? AND id IN ?", tenantID, ids).
 		Updates(map[string]any{
-			"status": status, "reviewer": reviewer, "reason": reason, "updated_at": time.Now(),
+			"status": status, "reviewer": reviewer, "reason": reason, "updated_at": time.Now().UTC(),
 		}).Error
 }

@@ -1,20 +1,19 @@
-// Package chatcapture implements the operator-controlled path that turns
-// whitelisted WeCom group chat messages into reviewable knowledge candidates.
-//
-// This package is deliberately additive (ADR-006): it only depends on narrow
-// ports and is wired from the container/router registration points.
+// Package chatcapture implements the enterprise group-chat knowledge capture
+// pipeline supporting both text and ASR-transcribed voice messages, with
+// per-group configurable capture modes (summary / per_message / both) and
+// hybrid sensitivity routing integration (Stage 3).
 package chatcapture
 
 import (
 	"time"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 const (
-	// DefaultKnowledgeBaseID is the team-level KB reserved for QA chat capture.
-	// The operator explicitly created it for non-controlled test groups.
+	// DefaultKnowledgeBaseID 仅保留作向后兼容常量（不再在生产强制锁死）。
 	DefaultKnowledgeBaseID = "9c39eb00-646b-4fd3-9ce0-dd8500aaddd9"
-	// DefaultTenantID matches the workspace where the KB was created.
-	DefaultTenantID uint64 = 10000
+	DefaultTenantID        uint64 = 10000
 
 	CandidatePending  CandidateStatus = "pending"
 	CandidateApproved CandidateStatus = "approved"
@@ -24,6 +23,16 @@ const (
 	MessageText  MessageType = "text"
 	MessageVoice MessageType = "voice"
 
+	RecordKindMessage = "message"
+	RecordKindSummary = "summary"
+
+	CaptureModeSummary    = "summary"
+	CaptureModePerMessage = "per_message"
+	CaptureModeBoth       = "both"
+
+	PublishModeManual = "manual_review"
+	PublishModeAuto   = "auto_publish"
+
 	DecisionApprove = "approve"
 	DecisionReject  = "reject"
 )
@@ -31,30 +40,47 @@ const (
 type CandidateStatus string
 type MessageType string
 
-func (Candidate) TableName() string { return "chat_capture_candidates" }
-func (Cursor) TableName() string    { return "chat_capture_cursors" }
+func (Candidate) TableName() string   { return "chat_capture_candidates" }
+func (Cursor) TableName() string      { return "chat_capture_cursors" }
+func (GroupConfig) TableName() string { return "chat_capture_group_config" }
 
-// Candidate is the reviewable projection of one chat message.
-type Candidate struct {
-	ID          string          `json:"id" gorm:"column:id;primaryKey;size:36"`
-	TenantID    uint64          `json:"-" gorm:"column:tenant_id;index;uniqueIndex:idx_chat_capture_msg,priority:1"`
-	GroupID     string          `json:"group_id" gorm:"column:group_id;size:128;index;uniqueIndex:idx_chat_capture_msg,priority:2"`
-	MsgID       string          `json:"msgid" gorm:"column:msgid;size:128;index;uniqueIndex:idx_chat_capture_msg,priority:3"`
-	Sender      string          `json:"sender" gorm:"column:sender;size:128"`
-	MessageType MessageType     `json:"message_type" gorm:"column:message_type;size:16"`
-	Text        string          `json:"text" gorm:"column:text;type:text"`
-	ASRText     string          `json:"asr_text" gorm:"column:asr_text;type:text"`
-	Status      CandidateStatus `json:"status" gorm:"column:status;size:16;index"`
-	Blocked     bool            `json:"blocked" gorm:"column:blocked"`
-	Reason      string          `json:"reason,omitempty" gorm:"column:reason;type:text"`
-	Reviewer    string          `json:"reviewer,omitempty" gorm:"column:reviewer;size:128"`
-	TargetKBID  string          `json:"target_kb_id,omitempty" gorm:"column:target_kb_id;size:36"`
-	CreatedAt   time.Time       `json:"created_at" gorm:"column:created_at"`
-	UpdatedAt   time.Time       `json:"updated_at" gorm:"column:updated_at"`
+// GroupConfig 定义单个群聊的沉淀策略与目标知识库。
+type GroupConfig struct {
+	ChatID               string                 `json:"chat_id" gorm:"column:chat_id;primaryKey;size:128"`
+	TenantID             uint64                 `json:"tenant_id" gorm:"column:tenant_id;index"`
+	GroupName            string                 `json:"group_name" gorm:"column:group_name;size:255"`
+	TargetKBID           string                 `json:"target_kb_id" gorm:"column:target_kb_id;size:64"`
+	SensitivityLevel     types.SensitivityLevel `json:"sensitivity_level" gorm:"column:sensitivity_level;size:16"`
+	CaptureMode          string                 `json:"capture_mode" gorm:"column:capture_mode;size:24"`
+	PublishMode          string                 `json:"publish_mode" gorm:"column:publish_mode;size:24"`
+	SummaryWindowMinutes int                    `json:"summary_window_minutes" gorm:"column:summary_window_minutes"`
+	Enabled              bool                   `json:"enabled" gorm:"column:enabled"`
+	UpdatedBy            string                 `json:"updated_by" gorm:"column:updated_by;size:64"`
+	UpdatedAt            time.Time              `json:"updated_at" gorm:"column:updated_at"`
 }
 
-// Cursor records the last processed position of a group. The MVP uses an
-// insertion sequence; a future archive-SDK adapter can reuse it as msg seq.
+// Candidate is the reviewable projection of one chat message or window summary.
+type Candidate struct {
+	ID               string                 `json:"id" gorm:"column:id;primaryKey;size:36"`
+	TenantID         uint64                 `json:"-" gorm:"column:tenant_id;index;uniqueIndex:idx_chat_capture_msg,priority:1"`
+	GroupID          string                 `json:"group_id" gorm:"column:group_id;size:128;index;uniqueIndex:idx_chat_capture_msg,priority:2"`
+	MsgID            string                 `json:"msgid" gorm:"column:msgid;size:128;index;uniqueIndex:idx_chat_capture_msg,priority:3"`
+	Sender           string                 `json:"sender" gorm:"column:sender;size:128"`
+	MessageType      MessageType            `json:"message_type" gorm:"column:message_type;size:16"`
+	RecordKind       string                 `json:"record_kind" gorm:"column:record_kind;size:24;default:message"`
+	SensitivityLevel types.SensitivityLevel `json:"sensitivity_level" gorm:"column:sensitivity_level;size:16;default:SENSITIVE"`
+	Text             string                 `json:"text" gorm:"column:text;type:text"`
+	ASRText          string                 `json:"asr_text" gorm:"column:asr_text;type:text"`
+	Status           CandidateStatus        `json:"status" gorm:"column:status;size:16;index"`
+	Blocked          bool                   `json:"blocked" gorm:"column:blocked"`
+	Reason           string                 `json:"reason,omitempty" gorm:"column:reason;type:text"`
+	Reviewer         string                 `json:"reviewer,omitempty" gorm:"column:reviewer;size:128"`
+	TargetKBID       string                 `json:"target_kb_id,omitempty" gorm:"column:target_kb_id;size:64"`
+	CreatedAt        time.Time              `json:"created_at" gorm:"column:created_at"`
+	UpdatedAt        time.Time              `json:"updated_at" gorm:"column:updated_at"`
+}
+
+// Cursor records the last processed position of a group.
 type Cursor struct {
 	TenantID  uint64    `json:"-" gorm:"column:tenant_id;primaryKey"`
 	GroupID   string    `json:"group_id" gorm:"column:group_id;primaryKey;size:128"`
@@ -64,15 +90,29 @@ type Cursor struct {
 
 // ImportRequest triggers a bounded manual import.
 type ImportRequest struct {
-	GroupID string `json:"group_id" binding:"required"`
-	Hours   int    `json:"hours"`
-	KBID    string `json:"kb_id,omitempty"`
+	GroupID     string `json:"group_id" binding:"required"`
+	Hours       int    `json:"hours"`
+	KBID        string `json:"kb_id,omitempty"`
+	CaptureMode string `json:"capture_mode,omitempty"`
 }
 
 // ReviewRequest approves or rejects selected candidates.
+// Reviewer 由服务端从登录态强制填充，客户端传入将被忽略。
 type ReviewRequest struct {
 	CandidateIDs []string `json:"candidate_ids" binding:"required,min=1"`
 	Decision     string   `json:"decision" binding:"required,oneof=approve reject"`
-	Reviewer     string   `json:"reviewer" binding:"required"`
+	Reviewer     string   `json:"reviewer,omitempty"`
 	Reason       string   `json:"reason,omitempty"`
+}
+
+// UpsertGroupConfigRequest 创建或更新群沉淀策略。
+type UpsertGroupConfigRequest struct {
+	ChatID               string `json:"chat_id" binding:"required"`
+	GroupName            string `json:"group_name"`
+	TargetKBID           string `json:"target_kb_id" binding:"required"`
+	SensitivityLevel     string `json:"sensitivity_level"`
+	CaptureMode          string `json:"capture_mode"`
+	PublishMode          string `json:"publish_mode"`
+	SummaryWindowMinutes int    `json:"summary_window_minutes"`
+	Enabled              *bool  `json:"enabled"`
 }

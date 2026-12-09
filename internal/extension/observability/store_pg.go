@@ -5,36 +5,53 @@ import (
 	"encoding/json"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 // traceRow 是 observability_traces 表的 GORM 映射。
 type traceRow struct {
-	ID               string    `gorm:"column:id;primaryKey"`
-	TenantID         uint64    `gorm:"column:tenant_id"`
-	UserID           string    `gorm:"column:user_id"`
-	SessionID        string    `gorm:"column:session_id"`
-	StartedAt        time.Time `gorm:"column:started_at"`
+	ID               string     `gorm:"column:id;primaryKey"`
+	TenantID         uint64     `gorm:"column:tenant_id"`
+	UserID           string     `gorm:"column:user_id"`
+	SessionID        string     `gorm:"column:session_id"`
+	StartedAt        time.Time  `gorm:"column:started_at"`
 	EndedAt          *time.Time `gorm:"column:ended_at"`
-	DurationMS       int64     `gorm:"column:duration_ms"`
-	EventsJSON       string    `gorm:"column:events"`
-	ModelsJSON       string    `gorm:"column:models"`
-	KBIDsJSON        string    `gorm:"column:kb_ids"`
-	PromptTokens     int       `gorm:"column:prompt_tokens"`
-	CompletionTokens int       `gorm:"column:completion_tokens"`
-	CostCNY          float64   `gorm:"column:cost_cny"`
-	ErrorCount       int       `gorm:"column:error_count"`
-	Status           string    `gorm:"column:status"`
-	CreatedAt        time.Time `gorm:"column:created_at"`
-	UpdatedAt        time.Time `gorm:"column:updated_at"`
+	DurationMS       int64      `gorm:"column:duration_ms"`
+	EventsJSON       string     `gorm:"column:events"`
+	ModelsJSON       string     `gorm:"column:models"`
+	KBIDsJSON        string     `gorm:"column:kb_ids"`
+	PromptTokens     int        `gorm:"column:prompt_tokens"`
+	CompletionTokens int        `gorm:"column:completion_tokens"`
+	CostCNY          float64    `gorm:"column:cost_cny"`
+	ErrorCount       int        `gorm:"column:error_count"`
+	Status           string     `gorm:"column:status"`
+	CreatedAt        time.Time  `gorm:"column:created_at"`
+	UpdatedAt        time.Time  `gorm:"column:updated_at"`
 }
 
 func (traceRow) TableName() string { return "observability_traces" }
 
-func (s *Store) dbUpsert(ctx context.Context, trace *Trace) {
+// traceMetricRow 仅投影聚合所需的轻量列（不拉取大体积 events JSON，彻底消除 OOM）。
+type traceMetricRow struct {
+	ID               string  `gorm:"column:id;primaryKey"`
+	ModelsJSON       string  `gorm:"column:models"`
+	KBIDsJSON        string  `gorm:"column:kb_ids"`
+	PromptTokens     int     `gorm:"column:prompt_tokens"`
+	CompletionTokens int     `gorm:"column:completion_tokens"`
+	CostCNY          float64 `gorm:"column:cost_cny"`
+}
+
+func (traceMetricRow) TableName() string { return "observability_traces" }
+
+// dbUpsert 使用独立超时上下文持久化，防止客户端取消 SSE/HTTP 请求导致 trace 永远卡在 running。
+func (s *Store) dbUpsert(trace *Trace) {
 	if s.db == nil || trace == nil || trace.ID == "" {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
 	events, _ := json.Marshal(trace.Events)
 	models, _ := json.Marshal(trace.Models)
 	kbIDs, _ := json.Marshal(trace.KBIDs)
@@ -51,7 +68,7 @@ func (s *Store) dbUpsert(ctx context.Context, trace *Trace) {
 		row.EndedAt = &trace.EndedAt
 	}
 	s.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "id"}},
+		Columns: []clause.Column{{Name: "id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"duration_ms", "events", "models", "kb_ids", "prompt_tokens",
 			"completion_tokens", "cost_cny", "error_count", "status",
@@ -77,16 +94,23 @@ func rowToTrace(row traceRow) Trace {
 	return t
 }
 
-// dbSnapshots 从 DB 读取最近 traces（时间倒序）。
-func (s *Store) dbSnapshots(limit int) []Trace {
+// dbSnapshots 从 DB 读取最近 traces（时间倒序、按租户隔离、强制上限）。
+func (s *Store) dbSnapshots(tenantID uint64, limit int) []Trace {
 	if s.db == nil {
 		return nil
 	}
 	if limit <= 0 {
 		limit = defaultMaxTraces
 	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	q := s.db.Model(&traceRow{})
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
 	var rows []traceRow
-	if err := s.db.Order("started_at DESC").Limit(limit).Find(&rows).Error; err != nil {
+	if err := q.Order("started_at DESC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil
 	}
 	out := make([]Trace, 0, len(rows))
@@ -96,38 +120,69 @@ func (s *Store) dbSnapshots(limit int) []Trace {
 	return out
 }
 
-// dbSummary 从 DB 聚合汇总。为保持响应结构一致，按模型/KB 的二次聚合在内存完成。
-func (s *Store) dbSummary() Summary {
+// dbSummary 使用 SQL 聚合总额 + 分批仅投影轻量列（忽略 events 大字段），
+// 严格限制时间窗口与租户范围，彻底消除全表 Find 引发的 OOM。
+func (s *Store) dbSummary(tenantID uint64, days int) Summary {
 	summary := Summary{ByModel: map[string]ModelStat{}, ByKB: map[string]ModelStat{}}
 	if s.db == nil {
 		return summary
 	}
-	var rows []traceRow
-	if err := s.db.Find(&rows).Error; err != nil {
+	cutoff := time.Now().AddDate(0, 0, -days)
+	base := s.db.Model(&traceRow{}).Where("started_at >= ?", cutoff)
+	if tenantID > 0 {
+		base = base.Where("tenant_id = ?", tenantID)
+	}
+
+	var agg struct {
+		Traces      int     `gorm:"column:traces"`
+		PromptTok   int     `gorm:"column:prompt_tokens"`
+		CompleteTok int     `gorm:"column:completion_tokens"`
+		CostCNY     float64 `gorm:"column:cost_cny"`
+	}
+	if err := base.Select(
+		"COUNT(*) AS traces, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, " +
+			"COALESCE(SUM(completion_tokens), 0) AS completion_tokens, COALESCE(SUM(cost_cny), 0) AS cost_cny",
+	).Scan(&agg).Error; err != nil {
 		return summary
 	}
-	for _, row := range rows {
-		t := rowToTrace(row)
-		summary.Traces++
-		summary.PromptTokens += t.PromptTok
-		summary.CompletionTokens += t.CompleteTok
-		summary.EstimatedCostCNY += t.CostCNY
-		for _, model := range t.Models {
-			stat := summary.ByModel[model]
-			stat.Traces++
-			stat.PromptTok += t.PromptTok
-			stat.CompleteTok += t.CompleteTok
-			stat.CostCNY += t.CostCNY
-			summary.ByModel[model] = stat
-		}
-		for _, kb := range t.KBIDs {
-			stat := summary.ByKB[kb]
-			stat.Traces++
-			stat.PromptTok += t.PromptTok
-			stat.CompleteTok += t.CompleteTok
-			stat.CostCNY += t.CostCNY
-			summary.ByKB[kb] = stat
-		}
+	summary.Traces = agg.Traces
+	summary.PromptTokens = agg.PromptTok
+	summary.CompletionTokens = agg.CompleteTok
+	summary.EstimatedCostCNY = agg.CostCNY
+	if agg.Traces == 0 {
+		return summary
 	}
+
+	var batch []traceMetricRow
+	q := s.db.Model(&traceMetricRow{}).
+		Select("id", "models", "kb_ids", "prompt_tokens", "completion_tokens", "cost_cny").
+		Where("started_at >= ?", cutoff)
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	_ = q.FindInBatches(&batch, 500, func(_ *gorm.DB, _ int) error {
+		for _, row := range batch {
+			var models, kbIDs []string
+			_ = json.Unmarshal([]byte(row.ModelsJSON), &models)
+			_ = json.Unmarshal([]byte(row.KBIDsJSON), &kbIDs)
+			for _, model := range models {
+				stat := summary.ByModel[model]
+				stat.Traces++
+				stat.PromptTok += row.PromptTokens
+				stat.CompleteTok += row.CompletionTokens
+				stat.CostCNY += row.CostCNY
+				summary.ByModel[model] = stat
+			}
+			for _, kb := range kbIDs {
+				stat := summary.ByKB[kb]
+				stat.Traces++
+				stat.PromptTok += row.PromptTokens
+				stat.CompleteTok += row.CompletionTokens
+				stat.CostCNY += row.CostCNY
+				summary.ByKB[kb] = stat
+			}
+		}
+		return nil
+	})
 	return summary
 }

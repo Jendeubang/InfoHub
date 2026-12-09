@@ -7,12 +7,12 @@ type guards interface {
 	Admin() gin.HandlerFunc
 }
 
-// RegisterRoutes 挂载 /api/v1/ext/observability。
+// RegisterRoutes 挂载 /api/v1/ext/observability（仅管理员可访问，避免普通成员越权查看链路与成本明细）。
 func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	if h == nil {
 		return
 	}
-	grp := r.Group("/ext/observability", g.Viewer())
+	grp := r.Group("/ext/observability", g.Admin())
 	grp.GET("/traces", h.Traces)
 	grp.GET("/summary", h.Summary)
 }

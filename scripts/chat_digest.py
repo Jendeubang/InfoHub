@@ -122,12 +122,17 @@ def transcribe_audio(path, cfg):
     parts.append(file_bytes)
     parts.append(b"\r\n")
     parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-small\r\n".encode())
-    parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{cfg['asr_language']}\r\n".encode())
+    parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{cfg.get('asr_language', 'zh')}\r\n".encode())
     parts.append(f"--{boundary}--\r\n".encode())
+    asr_url = os.getenv("ASR_URL") or cfg["asr_url"]
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    asr_token = (os.getenv("ASR_AUTH_TOKEN") or cfg.get("asr_auth_token") or "").strip()
+    if asr_token:
+        headers["Authorization"] = f"Bearer {asr_token}"
     req = urllib.request.Request(
-        cfg["asr_url"],
+        asr_url,
         data=b"".join(parts),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        headers=headers,
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=300) as resp:
@@ -298,6 +303,7 @@ def main():
     parser.add_argument("--hours", type=int, default=0, help="override lookback hours")
     parser.add_argument("--no-send", action="store_true", help="do not send via wecom-cli")
     parser.add_argument("--report", default="", help="override report output path")
+    parser.add_argument("--workdir", default="", help="override isolated working directory for media/temp files")
     parser.add_argument("--reuse", action="store_true", help="reuse collected.json")
     parser.add_argument("--emit-json", action="store_true",
                         help="emit structured candidates for chat capture instead of a Markdown summary")
@@ -305,7 +311,7 @@ def main():
 
     config_path = Path(args.config)
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    workdir = Path(config["output_dir"])
+    workdir = Path(args.workdir) if args.workdir else Path(config["output_dir"])
     workdir.mkdir(parents=True, exist_ok=True)
 
     lookback_hours = int(args.hours or config["lookback_hours"])
@@ -333,7 +339,10 @@ def main():
             print("SENDER_NOT_ALLOWED", args.sender)
             return
 
-    summary_cfg = model_config(config["summary_model"])
+    # --emit-json 仅采集结构化消息，不生成 LLM 摘要，不再依赖 docker exec 查库读取 summary_model。
+    summary_cfg = None
+    if not args.emit_json:
+        summary_cfg = model_config(config["summary_model"])
 
     if reuse and collected_path.exists():
         payload = json.loads(collected_path.read_text(encoding="utf-8"))
@@ -345,8 +354,20 @@ def main():
             "chat", "groups", "list",
             "--begin-time", begin_s, "--end-time", end_s, "--page-count", "20",
         ])
+        allowed_chat_ids = set(config.get("allowed_chat_ids") or [])
+        allowed_group_names = set(config.get("groups") or [])
         if args.chat_id:
-            targets = [g for g in groups.get("chats", []) if g.get("chat_id") == args.chat_id]
+            if allowed_chat_ids and args.chat_id not in allowed_chat_ids:
+                print("GROUP_NOT_ALLOWED", args.chat_id)
+                return
+            matched = [g for g in groups.get("chats", []) if g.get("chat_id") == args.chat_id]
+            # 若未显式配置 allowed_chat_ids 但配置了 groups 名称白名单，则按群名二次校验，防止 --chat-id 越权绕过。
+            if matched and not allowed_chat_ids and allowed_group_names:
+                matched = [g for g in matched if g.get("chat_name") in allowed_group_names]
+                if not matched:
+                    print("GROUP_NOT_ALLOWED", args.chat_id)
+                    return
+            targets = matched
         elif args.group_name:
             if args.group_name not in config["groups"]:
                 print("GROUP_NOT_ALLOWED", args.group_name)
@@ -358,15 +379,23 @@ def main():
             print("NO_TARGET_GROUPS", args.chat_id or args.group_name or config["groups"])
             return
 
-        ocr_cfg = model_config(config["image_ocr_model"])
+        # 惰性加载 OCR 模型配置：--emit-json 或无图片消息时不触发 docker exec 查库。
+        ocr_cfg = None
+        if os.getenv("CHAT_DIGEST_OCR_API_KEY") and os.getenv("CHAT_DIGEST_OCR_BASE_URL"):
+            ocr_cfg = {
+                "api_key": os.getenv("CHAT_DIGEST_OCR_API_KEY"),
+                "base_url": os.getenv("CHAT_DIGEST_OCR_BASE_URL").rstrip("/"),
+                "model": os.getenv("CHAT_DIGEST_OCR_MODEL", config.get("image_ocr_model", "")),
+            }
         collected = []
         media_count = 0
 
         for group in targets:
+            group_chat_id = group.get("chat_id", "")
             group_name = group.get("chat_name")
             msgs = run_cli([
                 "chat", "messages", "list",
-                "--chat-id", group["chat_id"],
+                "--chat-id", group_chat_id,
                 "--begin-time", begin_s, "--end-time", end_s,
                 "--page-count", "20",
             ]).get("messages", [])
@@ -390,7 +419,12 @@ def main():
                     try:
                         path = download_media(media_id, workdir, kind)
                         if kind in ("image",):
-                            media_summaries.append("图片OCR：" + ocr_image(path, ocr_cfg)[:1200])
+                            if ocr_cfg is None and not args.emit_json:
+                                ocr_cfg = model_config(config["image_ocr_model"])
+                            if ocr_cfg is not None:
+                                media_summaries.append("图片OCR：" + ocr_image(path, ocr_cfg)[:1200])
+                            else:
+                                media_summaries.append("图片附件（待 OCR 解析）")
                         elif kind == "voice":
                             try:
                                 media_summaries.append("语音转写：" + transcribe_audio(path, config)[:1200])
@@ -407,6 +441,7 @@ def main():
                     except Exception as exc:
                         media_summaries.append(f"{kind} 媒体处理失败（{type(exc).__name__}）")
                 collected.append({
+                    "chat_id": group_chat_id,
                     "group": group_name,
                     "time": m.get("send_time"),
                     "sender": sender,
@@ -431,9 +466,10 @@ def main():
                     if str(entry).startswith("语音转写："):
                         asr = str(entry)[len("语音转写："):].strip()
                         break
+                cid = item.get("chat_id") or targets[0].get("chat_id", "group")
                 candidates.append({
-                    "msgid": f"{group.get('chat_id', targets[0].get('chat_id', 'group'))}-{item.get('time', '')}-{idx}",
-                    "group_id": group.get("chat_id", ""),
+                    "msgid": f"{cid}-{item.get('time', '')}-{idx}",
+                    "group_id": cid,
                     "group_name": item.get("group", ""),
                     "sender": item.get("sender", ""),
                     "department": item.get("department", ""),

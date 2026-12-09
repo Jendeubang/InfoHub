@@ -3,6 +3,8 @@ package chatcapture
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,8 +15,12 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models/chat"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
 )
@@ -22,37 +28,51 @@ import (
 const channelChatCapture = "chat-capture"
 
 var (
-	ErrGroupNotAllowed = errors.New("chatcapture: group is not whitelisted")
+	ErrGroupNotAllowed = errors.New("chatcapture: group is not whitelisted or configured")
 	ErrControlled      = errors.New("chatcapture: controlled content blocked")
 	ErrASRPending      = errors.New("chatcapture: voice candidate has no transcript")
 )
 
-// SourceProvider returns structured chat messages. The default fixture provider
-// keeps the extension safe by default; the bridge provider can be enabled via
-// configuration for non-controlled test groups only.
+// SourceProvider returns structured chat messages (text + ASR-transcribed voice).
 type SourceProvider interface {
 	Fetch(ctx context.Context, tenantID uint64, groupID string, hours int) ([]Candidate, error)
 }
 
+// WindowSummarizer abstracts LLM summarization of a batch of group messages
+// while honoring Stage 2 hybrid sensitivity routing.
+type WindowSummarizer interface {
+	Summarize(ctx context.Context, tenantID uint64, groupName string, level types.SensitivityLevel, messages []Candidate) (string, error)
+}
+
 type Service struct {
-	store     *Store
-	knowledge interfaces.KnowledgeService
-	source    SourceProvider
-	config    Config
+	store      *Store
+	knowledge  interfaces.KnowledgeService
+	source     SourceProvider
+	config     Config
+	summarizer WindowSummarizer
 }
 
 func NewService(store *Store, knowledge interfaces.KnowledgeService, source SourceProvider, cfg Config) *Service {
 	if source == nil {
 		source = NewFixtureProvider()
 	}
-	s := &Service{store: store, knowledge: knowledge, source: source, config: cfg}
-	if cfg.PollEnabled {
-		go s.runPollLoop(context.Background(), DefaultTenantID)
-	}
-	return s
+	return &Service{store: store, knowledge: knowledge, source: source, config: cfg}
 }
 
-func (s *Service) runPollLoop(ctx context.Context, tenantID uint64) {
+// SetSummarizer 注入支持混合部署密级路由的总结器（可选；未注入时退化为确定性结构化摘要）。
+func (s *Service) SetSummarizer(sum WindowSummarizer) {
+	s.summarizer = sum
+}
+
+// StartPollLoop 启动可优雅退出的后台定时采集协程（由 container.go 注册到 ResourceCleaner）。
+func (s *Service) StartPollLoop(ctx context.Context) {
+	if !s.config.PollEnabled {
+		return
+	}
+	go s.runPollLoop(ctx)
+}
+
+func (s *Service) runPollLoop(ctx context.Context) {
 	interval := s.config.PollInterval
 	if interval <= 0 {
 		interval = 5 * time.Minute
@@ -64,45 +84,127 @@ func (s *Service) runPollLoop(ctx context.Context, tenantID uint64) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.pollAutoGroups(ctx, tenantID)
+			s.pollOnce(ctx)
 		}
 	}
 }
 
-func (s *Service) pollAutoGroups(ctx context.Context, tenantID uint64) {
-	groups := make([]string, 0, len(s.config.AutoPublishGroups))
+func (s *Service) pollOnce(ctx context.Context) {
+	ok, release := s.store.TryAcquirePollLock(ctx)
+	if !ok {
+		return
+	}
+	defer release()
+
+	// 1. 优先轮询数据库中已启用的群沉淀策略配置（多群、多目标 KB、双模式）。
+	configs, err := s.store.ListGroupConfigs(ctx, 0, true)
+	if err == nil && len(configs) > 0 {
+		for _, gcfg := range configs {
+			if gcfg.TenantID == 0 || gcfg.TargetKBID == "" {
+				continue
+			}
+			tCtx := context.WithValue(ctx, types.TenantIDContextKey, gcfg.TenantID)
+			hours := maxInt(1, (gcfg.SummaryWindowMinutes+59)/60)
+			if _, err := s.Import(tCtx, gcfg.TenantID, ImportRequest{
+				GroupID:     gcfg.ChatID,
+				Hours:       hours,
+				KBID:        gcfg.TargetKBID,
+				CaptureMode: gcfg.CaptureMode,
+			}); err != nil {
+				logger.Warnf(ctx, "[ChatCapture] poll group %s failed: %v", gcfg.ChatID, err)
+			}
+		}
+		return
+	}
+
+	// 2. 兼容未配置 DB 策略时通过环境变量配置的旧测试群自动轮询。
 	for groupID := range s.config.AutoPublishGroups {
 		if s.config.GroupAllowed(groupID) && !s.config.GroupControlled(groupID) {
-			groups = append(groups, groupID)
-		}
-	}
-	for _, groupID := range groups {
-		if _, err := s.Import(ctx, tenantID, ImportRequest{GroupID: groupID, Hours: 24}); err != nil {
-			logger.Warnf(ctx, "[ChatCapture] auto poll failed: group=%s err=%v", groupID, err)
+			tCtx := context.WithValue(ctx, types.TenantIDContextKey, DefaultTenantID)
+			if _, err := s.Import(tCtx, DefaultTenantID, ImportRequest{GroupID: groupID, Hours: 24}); err != nil {
+				logger.Warnf(ctx, "[ChatCapture] legacy auto poll failed: group=%s err=%v", groupID, err)
+			}
 		}
 	}
 }
 
-// Import fetches messages, applies the fail-closed gate, and persists candidates.
+// isNoiseMessage 过滤群聊低价值水聊（“收到”、“好的”、“OK”、“1”、“哈哈”等），防止全自动沉淀污染知识库。
+func isNoiseMessage(text, asrText string) bool {
+	combined := strings.TrimSpace(text)
+	if combined == "" {
+		combined = strings.TrimSpace(asrText)
+	}
+	if combined == "" {
+		return true
+	}
+	lower := strings.ToLower(strings.Trim(combined, " \t\r\n.,!?;:。，！？；：~～"))
+	switch lower {
+	case "", "ok", "okay", "1", "收到", "好的", "好", "明白", "了解", "嗯", "嗯嗯",
+		"哈哈", "哈哈哈", "谢谢", "感谢", "辛苦了", "赞", "可以", "没问题", "已阅", "+1":
+		return true
+	}
+	return utf8.RuneCountInString(lower) < 4
+}
+
+// Import 采集群消息（文字 + 语音），按群配置执行「逐条沉淀 / 总结沉淀 / 双模式」。
 func (s *Service) Import(ctx context.Context, tenantID uint64, req ImportRequest) (int, error) {
+	if tenantID == 0 {
+		return 0, fmt.Errorf("tenant_id is required")
+	}
 	groupID := strings.TrimSpace(req.GroupID)
 	if groupID == "" {
 		return 0, fmt.Errorf("group_id is required")
 	}
-	if !s.config.GroupAllowed(groupID) {
+
+	// 优先读取数据库群策略配置；无配置时回退至 env 白名单。
+	gcfg, err := s.store.GetGroupConfig(ctx, tenantID, groupID)
+	if err != nil {
+		return 0, err
+	}
+	if gcfg == nil && !s.config.GroupAllowed(groupID) {
 		return 0, ErrGroupNotAllowed
 	}
+	if gcfg != nil && !gcfg.Enabled {
+		return 0, fmt.Errorf("group %s capture is disabled", groupID)
+	}
+
 	hours := req.Hours
 	if hours <= 0 || hours > 168 {
-		hours = 24
+		if gcfg != nil && gcfg.SummaryWindowMinutes > 0 {
+			hours = maxInt(1, (gcfg.SummaryWindowMinutes+59)/60)
+		} else {
+			hours = 24
+		}
 	}
+
 	kbID := strings.TrimSpace(req.KBID)
+	if kbID == "" && gcfg != nil {
+		kbID = strings.TrimSpace(gcfg.TargetKBID)
+	}
 	if kbID == "" {
 		kbID = s.config.KBID
 	}
-	if err := validateTargetKB(kbID, tenantID); err != nil {
-		return 0, err
+	if kbID == "" {
+		return 0, fmt.Errorf("target kb_id is required (configure group target_kb_id first)")
 	}
+
+	captureMode := strings.TrimSpace(req.CaptureMode)
+	if captureMode == "" && gcfg != nil && gcfg.CaptureMode != "" {
+		captureMode = gcfg.CaptureMode
+	}
+	if captureMode == "" {
+		captureMode = CaptureModePerMessage
+	}
+
+	sensitivity := types.SensitivitySensitive
+	if gcfg != nil && gcfg.SensitivityLevel != "" {
+		sensitivity, _ = types.FailClosedSensitivityLevel(string(gcfg.SensitivityLevel))
+	}
+	autoPublish := s.config.AutoPublishAllowed(groupID)
+	if gcfg != nil {
+		autoPublish = gcfg.PublishMode == PublishModeAuto && !s.config.GroupControlled(groupID)
+	}
+
 	items, err := s.source.Fetch(ctx, tenantID, groupID, hours)
 	if err != nil {
 		return 0, err
@@ -112,12 +214,20 @@ func (s *Service) Import(ctx context.Context, tenantID uint64, req ImportRequest
 		if item.GroupID == "" {
 			item.GroupID = groupID
 		}
+		item.RecordKind = RecordKindMessage
+		item.TargetKBID = kbID
+		item.SensitivityLevel = sensitivity
 		blob := item.Text + "\n" + item.ASRText
 		if isControlled(blob) || s.config.GroupControlled(groupID) {
 			item.Status = CandidateBlocked
 			item.Blocked = true
 			item.Reason = "controlled content blocked"
 		} else {
+			// 待转写语音必须保留入库等待后续补录；其余低价值水聊（“收到/好的/OK/1”）在采集入口直接丢弃，防止污染审核队列与知识库。
+			isPendingVoice := item.MessageType == MessageVoice && strings.TrimSpace(item.ASRText) == ""
+			if !isPendingVoice && isNoiseMessage(item.Text, item.ASRText) {
+				continue
+			}
 			item.Status = CandidatePending
 		}
 		clean = append(clean, item)
@@ -125,15 +235,35 @@ func (s *Service) Import(ctx context.Context, tenantID uint64, req ImportRequest
 	if len(clean) == 0 {
 		return 0, nil
 	}
+
+	groupName := groupID
+	if gcfg != nil && strings.TrimSpace(gcfg.GroupName) != "" {
+		groupName = gcfg.GroupName
+	}
+
+	// 纯总结模式（summary）：仅产出结构化知识纪要候选，不把零散原始消息写入候选审核队列，避免队列污染。
+	if captureMode == CaptureModeSummary {
+		cand, sumErr := s.summarizeCandidates(ctx, tenantID, groupID, groupName, kbID, sensitivity, hours, autoPublish, clean)
+		if sumErr != nil {
+			return 0, sumErr
+		}
+		if cand == nil {
+			return 0, nil
+		}
+		return 1, nil
+	}
+
 	created, createdIDs, err := s.store.UpsertCandidates(ctx, tenantID, kbID, clean)
 	if err != nil {
 		return 0, err
 	}
-	if created > 0 && s.config.AutoPublishAllowed(groupID) {
+
+	// 模式 1：逐条沉淀（per_message 或 both）在开启自动发布时，仅自动发布非噪音的高价值文字/已转写语音。
+	if (captureMode == CaptureModePerMessage || captureMode == CaptureModeBoth) && created > 0 && autoPublish {
 		publishable := make([]string, 0, len(createdIDs))
-		rows, err := s.store.GetForReview(ctx, tenantID, createdIDs)
-		if err != nil {
-			return created, err
+		rows, rErr := s.store.GetForReview(ctx, tenantID, createdIDs)
+		if rErr != nil {
+			return created, rErr
 		}
 		for _, row := range rows {
 			if row.Blocked || row.Status == CandidateBlocked {
@@ -142,77 +272,294 @@ func (s *Service) Import(ctx context.Context, tenantID uint64, req ImportRequest
 			if row.MessageType == MessageVoice && strings.TrimSpace(row.ASRText) == "" {
 				continue
 			}
-			if strings.TrimSpace(row.Text) == "" && strings.TrimSpace(row.ASRText) == "" {
+			if isNoiseMessage(row.Text, row.ASRText) {
 				continue
 			}
 			publishable = append(publishable, row.ID)
 		}
 		if len(publishable) > 0 {
-			_, err := s.Review(ctx, tenantID, ReviewRequest{
+			if _, err := s.Review(ctx, tenantID, ReviewRequest{
 				CandidateIDs: publishable,
 				Decision:     DecisionApprove,
 				Reviewer:     "system:auto_publish",
-				Reason:       "auto_publish",
-			})
-			if err != nil {
+				Reason:       "auto_publish:per_message",
+			}); err != nil {
 				return created, err
 			}
 		}
 	}
+
+	// 模式 2：双模式（both）同时保留逐条记录与窗口总结纪要。
+	if captureMode == CaptureModeBoth {
+		cand, sumErr := s.SummarizeWindow(ctx, tenantID, groupID, groupName, kbID, sensitivity, hours, autoPublish)
+		if sumErr != nil {
+			logger.Warnf(ctx, "[ChatCapture] window summary generation failed for group %s: %v", groupID, sumErr)
+		} else if cand != nil {
+			created++
+		}
+	}
+
 	return created, nil
 }
 
+// SummarizeWindow 聚合指定群在最近 hours 小时内的全部有效文字 + 语音转写内容，
+// 经混合部署路由（敏感群强制本地 LLM）提炼为结构化知识纪要候选，支持人工审核或自动发布。
+func (s *Service) SummarizeWindow(
+	ctx context.Context,
+	tenantID uint64,
+	groupID, groupName, kbID string,
+	sensitivity types.SensitivityLevel,
+	hours int,
+	autoPublish bool,
+) (*Candidate, error) {
+	if hours <= 0 || hours > 168 {
+		hours = 24
+	}
+	since := time.Now().UTC().Add(-time.Duration(hours) * time.Hour)
+	rawMsgs, err := s.store.ListWindowMessages(ctx, tenantID, groupID, since)
+	if err != nil {
+		return nil, err
+	}
+	return s.summarizeCandidates(ctx, tenantID, groupID, groupName, kbID, sensitivity, hours, autoPublish, rawMsgs)
+}
+
+func (s *Service) summarizeCandidates(
+	ctx context.Context,
+	tenantID uint64,
+	groupID, groupName, kbID string,
+	sensitivity types.SensitivityLevel,
+	hours int,
+	autoPublish bool,
+	rawMsgs []Candidate,
+) (*Candidate, error) {
+	valuable := make([]Candidate, 0, len(rawMsgs))
+	for _, m := range rawMsgs {
+		if m.Blocked || m.Status == CandidateBlocked {
+			continue
+		}
+		if m.MessageType == MessageVoice && strings.TrimSpace(m.ASRText) == "" {
+			continue
+		}
+		if isNoiseMessage(m.Text, m.ASRText) {
+			continue
+		}
+		m.MsgID = NormalizeMsgID(m)
+		valuable = append(valuable, m)
+	}
+	if len(valuable) == 0 {
+		return nil, nil
+	}
+
+	// 基于参与汇总的消息 ID 列表生成确定性摘要幂等键，同批消息绝不重复生成摘要。
+	h := sha256.New()
+	h.Write([]byte(groupID + "|summary|"))
+	for _, m := range valuable {
+		h.Write([]byte(m.MsgID + ";"))
+	}
+	summaryMsgID := "summary-" + hex.EncodeToString(h.Sum(nil)[:12])
+
+	var summaryMarkdown string
+	if s.summarizer != nil {
+		if text, sErr := s.summarizer.Summarize(ctx, tenantID, groupName, sensitivity, valuable); sErr == nil && strings.TrimSpace(text) != "" {
+			summaryMarkdown = strings.TrimSpace(text)
+		} else if sErr != nil {
+			logger.Warnf(ctx, "[ChatCapture] LLM summarizer fallback to deterministic digest: %v", sErr)
+		}
+	}
+	if summaryMarkdown == "" {
+		summaryMarkdown = buildDeterministicSummary(groupName, groupID, hours, valuable)
+	}
+
+	cand := Candidate{
+		GroupID:          groupID,
+		MsgID:            summaryMsgID,
+		Sender:           "system:window_summary",
+		MessageType:      MessageText,
+		RecordKind:       RecordKindSummary,
+		SensitivityLevel: sensitivity,
+		Text:             summaryMarkdown,
+		Status:           CandidatePending,
+		TargetKBID:       kbID,
+	}
+	created, createdIDs, err := s.store.UpsertCandidates(ctx, tenantID, kbID, []Candidate{cand})
+	if err != nil {
+		return nil, err
+	}
+	if created == 0 || len(createdIDs) == 0 {
+		return nil, nil
+	}
+	if autoPublish {
+		if _, err := s.Review(ctx, tenantID, ReviewRequest{
+			CandidateIDs: createdIDs,
+			Decision:     DecisionApprove,
+			Reviewer:     "system:auto_publish",
+			Reason:       "auto_publish:summary",
+		}); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.store.GetForReview(ctx, tenantID, createdIDs)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
 // Review approves or rejects candidates. Approval creates one Markdown document
-// in the explicitly configured knowledge base; no KB is ever created here.
+// in the candidate's target knowledge base; already-approved candidates are rejected
+// to prevent duplicate publishing.
 func (s *Service) Review(ctx context.Context, tenantID uint64, req ReviewRequest) (string, error) {
+	if tenantID == 0 {
+		return "", fmt.Errorf("tenant_id is required")
+	}
 	items, err := s.store.GetForReview(ctx, tenantID, req.CandidateIDs)
 	if err != nil {
 		return "", err
 	}
 	approve := strings.EqualFold(req.Decision, DecisionApprove)
+	targetKB := ""
 	for _, item := range items {
 		if item.Blocked || item.Status == CandidateBlocked {
 			return "", ErrControlled
 		}
+		if approve && item.Status == CandidateApproved {
+			return "", ErrAlreadyApproved
+		}
 		if item.MessageType == MessageVoice && strings.TrimSpace(item.ASRText) == "" {
 			return "", ErrASRPending
 		}
-		if item.TargetKBID == "" || item.TargetKBID != s.config.KBID {
-			return "", fmt.Errorf("candidate target KB does not match configured KB")
+		kb := strings.TrimSpace(item.TargetKBID)
+		if kb == "" {
+			kb = s.config.KBID
 		}
-		if err := validateTargetKB(item.TargetKBID, tenantID); err != nil {
-			return "", err
+		if kb == "" {
+			return "", fmt.Errorf("candidate target KB is empty")
+		}
+		if targetKB == "" {
+			targetKB = kb
+		} else if targetKB != kb {
+			return "", fmt.Errorf("all candidates in one review batch must target the same KB")
 		}
 	}
+	reviewer := strings.TrimSpace(req.Reviewer)
+	if reviewer == "" {
+		reviewer = "system"
+	}
 	if !approve {
-		if err := s.store.MarkDecision(ctx, tenantID, req.CandidateIDs, CandidateRejected, req.Reviewer, req.Reason); err != nil {
+		if err := s.store.MarkDecision(ctx, tenantID, req.CandidateIDs, CandidateRejected, reviewer, req.Reason); err != nil {
 			return "", err
 		}
 		return "", nil
 	}
-	title := fmt.Sprintf("群聊沉淀-%s-%s", items[0].GroupID, time.Now().Format("20060102-150405"))
-	filename, header, err := markdownFileHeader(title, renderMarkdown(items, req.Reviewer))
+	prefix := "群聊沉淀"
+	if len(items) == 1 && items[0].RecordKind == RecordKindSummary {
+		prefix = "群聊总结沉淀"
+	}
+	title := fmt.Sprintf("%s-%s-%s", prefix, items[0].GroupID, time.Now().Format("20060102-150405"))
+	bodyMD := renderMarkdown(items, reviewer)
+	filename, header, err := markdownFileHeader(title, bodyMD)
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.knowledge.CreateKnowledgeFromFile(ctx, s.config.KBID, header, nil, nil,
+	if _, err := s.knowledge.CreateKnowledgeFromFile(ctx, targetKB, header, nil, nil,
 		filename, nil, channelChatCapture, nil); err != nil {
 		return "", err
 	}
-	if err := s.store.MarkDecision(ctx, tenantID, req.CandidateIDs, CandidateApproved, req.Reviewer, req.Reason); err != nil {
+	if err := s.store.MarkDecision(ctx, tenantID, req.CandidateIDs, CandidateApproved, reviewer, req.Reason); err != nil {
 		return "", err
 	}
 	return title, nil
 }
 
-func validateTargetKB(kbID string, tenantID uint64) error {
-	if kbID == "" {
-		return fmt.Errorf("kb_id is required")
+// HybridLLMSummarizer 结合 Stage 2 modelrouter 实现密级感知的群聊总结提炼：
+// 敏感群（SENSITIVE/RESTRICTED）强制走本地 LLM，非敏感群在双开关开启后可走云端 LLM。
+type HybridLLMSummarizer struct {
+	modelSvc interfaces.ModelService
+}
+
+func NewHybridLLMSummarizer(modelSvc interfaces.ModelService) *HybridLLMSummarizer {
+	return &HybridLLMSummarizer{modelSvc: modelSvc}
+}
+
+func (h *HybridLLMSummarizer) Summarize(
+	ctx context.Context, tenantID uint64, groupName string, level types.SensitivityLevel, messages []Candidate,
+) (string, error) {
+	if h == nil || h.modelSvc == nil || len(messages) == 0 {
+		return "", fmt.Errorf("model service unavailable")
 	}
-	if tenantID != DefaultTenantID {
-		return fmt.Errorf("chatcapture is configured for tenant %d only", DefaultTenantID)
+	mCtx := types.WithExecutionTenant(ctx, tenantID)
+	mCtx, st := types.WithHybridRoutingState(mCtx)
+	st.SetPhaseA(level, nil, false, "")
+
+	var modelID string
+	if router := modelrouter.GetGlobalRouter(); router != nil {
+		id, _, err := router.EnforceStageModel(mCtx, h.modelSvc, modelrouter.StageLLM, types.ModelTypeKnowledgeQA, "")
+		if err != nil {
+			return "", err
+		}
+		modelID = id
+	} else {
+		models, err := h.modelSvc.ListModels(mCtx)
+		if err != nil {
+			return "", err
+		}
+		for _, m := range models {
+			if m != nil && m.Type == types.ModelTypeKnowledgeQA && (!level.RequiresLocal() || types.IsLocalModel(m)) {
+				modelID = m.ID
+				break
+			}
+		}
 	}
-	return nil
+	if modelID == "" {
+		return "", modelrouter.ErrLocalModelUnavailable
+	}
+	chatModel, err := h.modelSvc.GetChatModel(mCtx, modelID)
+	if err != nil {
+		return "", err
+	}
+
+	var transcript strings.Builder
+	for i, m := range messages {
+		kind := "文字"
+		body := strings.TrimSpace(m.Text)
+		if m.MessageType == MessageVoice {
+			kind = "语音转写"
+			body = strings.TrimSpace(m.ASRText)
+		}
+		fmt.Fprintf(&transcript, "%d. [%s] %s (%s): %s\n", i+1, m.CreatedAt.Format("01-02 15:04"), m.Sender, kind, body)
+	}
+	prompt := fmt.Sprintf(
+		"你是企业知识中台知识提炼助手。请将以下企微群「%s」的聊天记录（包含文字与语音转写）整理为一篇结构化 Markdown 知识沉淀文档。\n"+
+			"要求：\n1. 忽略无意义寒暄，只保留有复用价值的业务结论、技术参数、操作规范与问题排查经验；\n"+
+			"2. 按「## 核心结论」「## 关键问答 (FAQ)」「## 待办与责任人」「## 原始发言溯源」四部分输出；\n"+
+			"3. 严禁编造原文中不存在的数据或结论。\n\n原始群聊记录：\n%s",
+		groupName, transcript.String(),
+	)
+	resp, err := chatModel.Chat(mCtx, []chat.Message{
+		{Role: "system", Content: "你是一名严谨的企业知识整理专家，输出干净、可检索的 Markdown。"},
+		{Role: "user", Content: prompt},
+	}, &chat.ChatOptions{Temperature: 0.2})
+	if err != nil || resp == nil {
+		return "", fmt.Errorf("chat summarize failed: %w", err)
+	}
+	return strings.TrimSpace(resp.Content), nil
+}
+
+func buildDeterministicSummary(groupName, groupID string, hours int, messages []Candidate) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# 群聊阶段汇总：%s\n\n", groupName)
+	fmt.Fprintf(&b, "- 群 ID：%s\n- 时间窗：最近 %d 小时\n- 有效消息数：%d（含文字与语音转写）\n\n", groupID, hours, len(messages))
+	b.WriteString("## 关键内容摘要\n\n")
+	for _, m := range messages {
+		tag := "文字"
+		body := strings.TrimSpace(m.Text)
+		if m.MessageType == MessageVoice {
+			tag = "语音转写"
+			body = strings.TrimSpace(m.ASRText)
+		}
+		fmt.Fprintf(&b, "- **[%s] %s（%s）**：%s\n", m.CreatedAt.Format("2006-01-02 15:04"), m.Sender, tag, body)
+	}
+	return b.String()
 }
 
 func isControlled(text string) bool {
@@ -226,6 +573,10 @@ func isControlled(text string) bool {
 }
 
 func renderMarkdown(items []Candidate, reviewer string) string {
+	if len(items) == 1 && items[0].RecordKind == RecordKindSummary {
+		return fmt.Sprintf("%s\n\n---\n> 审核人：%s | 来源群：%s | 生成时间：%s\n",
+			strings.TrimSpace(items[0].Text), reviewer, items[0].GroupID, items[0].CreatedAt.Format(time.RFC3339))
+	}
 	var b strings.Builder
 	b.WriteString("# 群聊沉淀候选\n\n")
 	fmt.Fprintf(&b, "> 审核人：%s  \n", reviewer)
@@ -292,9 +643,7 @@ func (fixtureProvider) Fetch(_ context.Context, _ uint64, groupID string, _ int)
 	}, nil
 }
 
-// BridgeProvider option is intentionally not enabled by default. It is defined
-// here so the wiring can switch to the audited wecom-cli bridge with a config
-// flag instead of adding a second ingestion path later.
+// BridgeProvider connects to the hardened transitional collector HTTP endpoint.
 type BridgeProvider struct {
 	BaseURL string
 }
@@ -333,7 +682,7 @@ func (p *BridgeProvider) Fetch(ctx context.Context, tenantID uint64, groupID str
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("chatcapture bridge status %d: %s", resp.StatusCode, string(body[:min(len(body), 300)]))
+		return nil, fmt.Errorf("chatcapture bridge status %d: %s", resp.StatusCode, string(body[:minInt(len(body), 300)]))
 	}
 	var result struct {
 		OK       bool        `json:"ok"`
@@ -349,8 +698,15 @@ func (p *BridgeProvider) Fetch(ctx context.Context, tenantID uint64, groupID str
 	return result.Messages, nil
 }
 
-func min(a, b int) int {
+func minInt(a, b int) int {
 	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt(a, b int) int {
+	if a > b {
 		return a
 	}
 	return b

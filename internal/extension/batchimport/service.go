@@ -109,8 +109,13 @@ func (s *Service) launch(ctx context.Context, taskID string, items []WorkItem) e
 	// 解除 HTTP 请求取消的影响，但保留 caller / tenant 等 context value。
 	bg := context.WithoutCancel(ctx)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Errorf(bg, "[BatchImport] worker panic recovered: task=%s panic=%v", taskID, r)
+			}
+			s.store.Finish(taskID)
+		}()
 		s.process(bg, kbID, taskID, items)
-		s.store.Finish(taskID)
 	}()
 	return nil
 }

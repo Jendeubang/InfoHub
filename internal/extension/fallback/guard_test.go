@@ -76,4 +76,17 @@ func TestDegradeWithRefs(t *testing.T) {
 	if _, ok := DegradeWithRefs(context.DeadlineExceeded, nil, 2); ok {
 		t.Error("no refs should not degrade")
 	}
+	// 验证中文截断不会破坏 UTF-8 编码。
+	longZH := strings.Repeat("工艺", 200)
+	gotZH, ok := DegradeWithRefs(context.DeadlineExceeded, []string{longZH}, 1)
+	if !ok || !strings.HasSuffix(gotZH, "…") {
+		t.Fatalf("utf8 truncate failed: %q", gotZH)
+	}
+	// 验证 WEKNORA_FALLBACK_CONTACT 环境变量覆盖生效。
+	t.Setenv("WEKNORA_FALLBACK_CONTACT", "IT支持中心")
+	g := NewGuard()
+	gotCustom, changed := g.Replace("未经证实的外部经验参数说明", 0, false, false)
+	if !changed || !strings.Contains(gotCustom, "IT支持中心") {
+		t.Fatalf("custom contact not applied: %q changed=%v", gotCustom, changed)
+	}
 }

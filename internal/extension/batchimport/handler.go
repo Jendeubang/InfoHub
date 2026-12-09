@@ -39,6 +39,15 @@ func (h *Handler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "kb_id is required"})
 		return
 	}
+	// 解压前先校验目标知识库是否归属当前租户，杜绝跨租户投毒与无谓内存开销。
+	if err := h.store.ValidateKBOwnership(ctx, tenantID, kbID); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrKBNotFound) {
+			status = http.StatusForbidden
+		}
+		c.JSON(status, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 
 	// 在 multipart 解析前限流，避免把超大请求体读进内存。
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, h.service.MaxZIPBytes())

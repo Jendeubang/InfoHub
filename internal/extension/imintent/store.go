@@ -2,10 +2,8 @@
 //
 // 背景：意图分类发生在 chat pipeline 内部（query_understand），而兜底守卫在
 // IM service 的最终投递边界；两者之间只有 context（只读向下）和 eventbus。
-// 用一个请求级、短 TTL 的并发安全映射记录 sessionID → 最新意图，
-// 让守卫知道“这是问候/闲聊，零引用是正常的”，避免误判成无证据幻觉。
-//
-// ADR-006：纯增量，注册式接入；上游只在两个点各加一次调用。
+// 用一个请求级、短 TTL 且消费即删（consume-on-read）的并发安全映射记录
+// sessionID → 最新意图，防止上一轮问候意图跨轮污染下一轮正式业务提问。
 package imintent
 
 import (
@@ -54,9 +52,27 @@ func Current(sessionID string) types.QueryIntent {
 	return r.intent
 }
 
-// NonKBAttempt 判断该会话本轮是否为“非知识库意图”（且确实记录过意图）。
+// Consume 原子读取并清除该会话本轮记录的意图，杜绝上一轮 greeting 跨轮绕过幻觉守卫。
+func Consume(sessionID string) types.QueryIntent {
+	if sessionID == "" {
+		return ""
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	r, ok := records[sessionID]
+	if !ok {
+		return ""
+	}
+	delete(records, sessionID)
+	if time.Since(r.at) > ttl {
+		return ""
+	}
+	return r.intent
+}
+
+// NonKBAttempt 消费本轮意图并判断是否为“非知识库意图”（消费即焚，绝不跨轮残留）。
 func NonKBAttempt(sessionID string) bool {
-	intent := Current(sessionID)
+	intent := Consume(sessionID)
 	return intent != "" && !NeedsKBEvidence(intent)
 }
 

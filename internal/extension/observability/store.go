@@ -1,5 +1,4 @@
 // Package observability 提供请求级链路追踪与 token 成本统计。
-// 当前实现为进程内环形缓冲，重启后清空；生产可替换为持久化实现。
 package observability
 
 import (
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	defaultMaxTraces = 500
-	defaultMaxEvents = 200
+	defaultMaxTraces   = 500
+	defaultMaxEvents   = 200
+	defaultSummaryDays = 30
+	maxSummaryDays     = 365
 )
 
 // Event 是一条流水线事件。
@@ -73,17 +75,18 @@ type ModelStat struct {
 
 // Store 保存最近的 traces。
 //
-// 内存 map 作为热缓存（保持原有 API 行为与单测），db 非空时同时持久化到
+// 内存 map 作为热缓存（有界 LRU/FIFO 淘汰，避免内存泄漏），db 非空时同时持久化到
 // observability_traces 表，支持多副本查询与重启恢复。
 type Store struct {
-	mu        sync.Mutex
-	traces    map[string]*Trace
-	order     []string
-	maxTraces int
-	maxEvents int
-	prices    map[string]Price
-	db        *gorm.DB
-	byRequest map[string]string // request_id → trace_id，供 Finish 兜底查找
+	mu         sync.Mutex
+	traces     map[string]*Trace
+	order      []string
+	maxTraces  int
+	maxEvents  int
+	prices     map[string]Price
+	db         *gorm.DB
+	byRequest  map[string]string // request_id → trace_id，供 Finish 兜底查找
+	reqByTrace map[string]string // trace_id → request_id，用于淘汰时同步清理 byRequest
 }
 
 // NewStore 创建内存 Store（兼容原有调用与单测）。
@@ -94,12 +97,13 @@ func NewStore() *Store {
 // NewStoreWithDB 创建带持久化的 Store。db 为 nil 时退化为纯内存实现。
 func NewStoreWithDB(db *gorm.DB) *Store {
 	return &Store{
-		traces:    make(map[string]*Trace),
-		maxTraces: defaultMaxTraces,
-		maxEvents: defaultMaxEvents,
-		prices:    defaultPrices(),
-		db:        db,
-		byRequest: make(map[string]string),
+		traces:     make(map[string]*Trace),
+		maxTraces:  defaultMaxTraces,
+		maxEvents:  defaultMaxEvents,
+		prices:     defaultPrices(),
+		db:         db,
+		byRequest:  make(map[string]string),
+		reqByTrace: make(map[string]string),
 	}
 }
 
@@ -115,7 +119,12 @@ func (s *Store) SetPrice(model string, price Price) {
 	s.prices[model] = price
 }
 
+// traceID 优先使用请求级 RequestID，避免同一会话多轮问答互相覆盖 trace；
+// 无 RequestID（如 IM/异步回调）时退回到 session-<id>。
 func traceID(ctx context.Context, fields map[string]interface{}) string {
+	if id, ok := types.RequestIDFromContext(ctx); ok && id != "" {
+		return "request-" + id
+	}
 	if fields != nil {
 		if sid, ok := fields["session_id"].(string); ok && sid != "" {
 			return "session-" + sid
@@ -123,9 +132,6 @@ func traceID(ctx context.Context, fields map[string]interface{}) string {
 	}
 	if sid, ok := types.SessionIDFromContext(ctx); ok && sid != "" {
 		return "session-" + sid
-	}
-	if id, ok := types.RequestIDFromContext(ctx); ok && id != "" {
-		return "request-" + id
 	}
 	return ""
 }
@@ -148,18 +154,55 @@ func (s *Store) getOrCreate(ctx context.Context, fields map[string]interface{}) 
 	}
 	if sessionID, ok := types.SessionIDFromContext(ctx); ok {
 		trace.SessionID = sessionID
+	} else if fields != nil {
+		if sid, ok := fields["session_id"].(string); ok && sid != "" {
+			trace.SessionID = sid
+		}
 	}
 	s.traces[id] = trace
 	if rid, ok := types.RequestIDFromContext(ctx); ok && rid != "" {
 		s.byRequest[rid] = id
+		s.reqByTrace[id] = rid
 	}
 	s.order = append(s.order, id)
 	if len(s.order) > s.maxTraces {
 		oldest := s.order[0]
 		s.order = s.order[1:]
 		delete(s.traces, oldest)
+		if oldRid, ok := s.reqByTrace[oldest]; ok {
+			delete(s.byRequest, oldRid)
+			delete(s.reqByTrace, oldest)
+		}
 	}
 	return trace
+}
+
+// cloneTrace 深拷贝 Trace（含切片与事件字段 map），消除锁外序列化或读取时的 Data Race。
+func cloneTrace(t *Trace) Trace {
+	if t == nil {
+		return Trace{}
+	}
+	cp := *t
+	if len(t.Models) > 0 {
+		cp.Models = append([]string(nil), t.Models...)
+	}
+	if len(t.KBIDs) > 0 {
+		cp.KBIDs = append([]string(nil), t.KBIDs...)
+	}
+	if len(t.Events) > 0 {
+		cp.Events = make([]Event, len(t.Events))
+		for i, ev := range t.Events {
+			evCopy := ev
+			if len(ev.Fields) > 0 {
+				evCopy.Fields = make(map[string]interface{}, len(ev.Fields))
+				for k, v := range ev.Fields {
+					evCopy.Fields[k] = v
+				}
+			}
+			cp.Events[i] = evCopy
+		}
+	}
+	return cp
 }
 
 var safeFields = map[string]bool{
@@ -174,14 +217,22 @@ var safeFields = map[string]bool{
 	"model": true, "citation_count": true, "has_image_evidence": true,
 }
 
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes]) + "…"
+}
+
 func filterFields(fields map[string]interface{}) map[string]interface{} {
 	out := make(map[string]interface{})
 	for key, value := range fields {
 		if !safeFields[key] {
 			continue
 		}
-		if text, ok := value.(string); ok && len(text) > 500 {
-			out[key] = text[:500] + "…"
+		if text, ok := value.(string); ok {
+			out[key] = truncateRunes(text, 500)
 			continue
 		}
 		out[key] = value
@@ -204,9 +255,9 @@ func (s *Store) Record(ctx context.Context, stage, action string, fields map[str
 		trace.Events = trace.Events[len(trace.Events)-s.maxEvents:]
 	}
 	s.applyFields(trace, fields)
-	snapshot := *trace
+	snapshot := cloneTrace(trace)
 	s.mu.Unlock()
-	s.dbUpsert(ctx, &snapshot)
+	s.dbUpsert(&snapshot)
 }
 
 func (s *Store) applyFields(trace *Trace, fields map[string]interface{}) {
@@ -259,9 +310,9 @@ func (s *Store) RecordUsage(ctx context.Context, model, modelID string, usage ty
 	}
 	trace.CostCNY = float64(trace.PromptTok)/1000*price.InputCNY +
 		float64(trace.CompleteTok)/1000*price.OutputCNY
-	snapshot := *trace
+	snapshot := cloneTrace(trace)
 	s.mu.Unlock()
-	s.dbUpsert(ctx, &snapshot)
+	s.dbUpsert(&snapshot)
 }
 
 // Finish 标记已有 trace 结束；没有事件时不要凭空造一条 trace。
@@ -274,20 +325,18 @@ func (s *Store) Finish(ctx context.Context) {
 		}
 	}
 	s.mu.Unlock()
-	s.finishByID(ctx, id)
+	s.finishByID(id)
 }
 
-// FinishSession 按会话 ID 结束 trace。IM/异步入口没有 HTTP RequestID，
-// 不能依赖 Router 的 FinishRequest；但 pipeline 事件都会带 session_id，
-// 所以这里用与 getOrCreate 相同的 session-<id> 键定位并收尾。
-func (s *Store) FinishSession(ctx context.Context, sessionID string) {
+// FinishSession 按会话 ID 结束 trace（IM/异步入口）。
+func (s *Store) FinishSession(_ context.Context, sessionID string) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	s.finishByID(ctx, "session-"+sessionID)
+	s.finishByID("session-" + sessionID)
 }
 
-func (s *Store) finishByID(ctx context.Context, id string) {
+func (s *Store) finishByID(id string) {
 	if id == "" {
 		return
 	}
@@ -302,42 +351,76 @@ func (s *Store) finishByID(ctx context.Context, id string) {
 	if trace.Status == "running" {
 		trace.Status = "completed"
 	}
-	snapshot := *trace
+	if rid, exists := s.reqByTrace[id]; exists {
+		delete(s.byRequest, rid)
+		delete(s.reqByTrace, id)
+	}
+	snapshot := cloneTrace(trace)
 	s.mu.Unlock()
-	s.dbUpsert(ctx, &snapshot)
+	s.dbUpsert(&snapshot)
 }
 
-// Snapshots 返回最近的 traces（时间倒序）。
+// Snapshots 返回最近的 traces（时间倒序，无租户过滤，供单测或超管调用）。
 func (s *Store) Snapshots(limit int) []Trace {
+	return s.SnapshotsForTenant(0, limit)
+}
+
+// SnapshotsForTenant 按租户返回最近的 traces（tenantID==0 表示全局）。
+func (s *Store) SnapshotsForTenant(tenantID uint64, limit int) []Trace {
 	if s.db != nil {
-		if out := s.dbSnapshots(limit); out != nil {
+		if out := s.dbSnapshots(tenantID, limit); out != nil {
 			return out
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if limit <= 0 || limit > len(s.order) {
-		limit = len(s.order)
+	if limit <= 0 || limit > s.maxTraces {
+		limit = s.maxTraces
 	}
 	out := make([]Trace, 0, limit)
 	for i := len(s.order) - 1; i >= 0 && len(out) < limit; i-- {
 		trace := s.traces[s.order[i]]
-		if trace != nil {
-			out = append(out, *trace)
+		if trace == nil {
+			continue
 		}
+		if tenantID > 0 && trace.TenantID != tenantID {
+			continue
+		}
+		out = append(out, cloneTrace(trace))
 	}
 	return out
 }
 
-// Summary 返回汇总统计。
+// Summary 返回汇总统计（默认近 30 天，无租户过滤）。
 func (s *Store) Summary() Summary {
+	return s.SummaryForTenant(0, defaultSummaryDays)
+}
+
+// SummaryForTenant 返回指定租户在近 days 天内的成本与调用量汇总。
+func (s *Store) SummaryForTenant(tenantID uint64, days int) Summary {
+	if days <= 0 {
+		days = defaultSummaryDays
+	}
+	if days > maxSummaryDays {
+		days = maxSummaryDays
+	}
 	if s.db != nil {
-		return s.dbSummary()
+		return s.dbSummary(tenantID, days)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cutoff := time.Now().AddDate(0, 0, -days)
 	summary := Summary{ByModel: map[string]ModelStat{}, ByKB: map[string]ModelStat{}}
 	for _, trace := range s.traces {
+		if trace == nil {
+			continue
+		}
+		if tenantID > 0 && trace.TenantID != tenantID {
+			continue
+		}
+		if !trace.StartedAt.IsZero() && trace.StartedAt.Before(cutoff) {
+			continue
+		}
 		summary.Traces++
 		summary.PromptTokens += trace.PromptTok
 		summary.CompletionTokens += trace.CompleteTok

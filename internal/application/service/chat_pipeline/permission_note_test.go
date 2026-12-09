@@ -66,3 +66,20 @@ func TestPrepareMessagesOmitsPermissionNoteWithoutState(t *testing.T) {
 	require.NotContains(t, messages[0].Content, "Permission boundary note")
 	require.NotContains(t, messages[0].Content, retrieval.PermissionDeniedPromptNote)
 }
+
+func TestHasHighConfidenceEvidenceFallbackWithoutRerank(t *testing.T) {
+	// 未配置 Rerank 时，高置信度 MergeResult（>=0.55）仍应被判定为有效证据；弱召回（0.4）仍应拦截。
+	weak := &types.ChatManage{
+		PipelineState: types.PipelineState{
+			MergeResult: []*types.SearchResult{{ID: "c1", Score: 0.40}},
+		},
+	}
+	require.False(t, hasHighConfidenceEvidence(weak))
+
+	strong := &types.ChatManage{
+		PipelineState: types.PipelineState{
+			MergeResult: []*types.SearchResult{{ID: "c2", Score: 0.72}},
+		},
+	}
+	require.True(t, hasHighConfidenceEvidence(strong))
+}

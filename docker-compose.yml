@@ -335,7 +335,7 @@ services:
       # DB host would skip the 5432 port block.)
       # doris-be: Stream Load follows FE→BE redirects that must receive Basic
       # credentials on whitelisted BE hosts.
-      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio}
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio,asr}
       # 仅允许白名单出站（默认关闭）。开启前请把所有需要访问的地址加入白名单，
       # 见 website-docs/01-getting-started/04-configuration.md「开启 SSRF_DNS_WHITELIST_ONLY 之前」。
       - SSRF_DNS_WHITELIST_ONLY=${SSRF_DNS_WHITELIST_ONLY:-}
@@ -419,6 +419,12 @@ services:
       - FEATURE_IMAGE_SEARCH_ENABLED=${FEATURE_IMAGE_SEARCH_ENABLED:-false}
       # ========== 混合部署云通道部署级总门禁（默认关闭，仅合规签字后可设为 true）==========
       - HYBRID_CLOUD_EGRESS_ENABLED=${HYBRID_CLOUD_EGRESS_ENABLED:-false}
+      # ========== 群聊自动沉淀与兜底提示配置（Stage 3）==========
+      - WEKNORA_CHAT_CAPTURE_BRIDGE_URL=${WEKNORA_CHAT_CAPTURE_BRIDGE_URL:-}
+      - WEKNORA_CHAT_CAPTURE_BRIDGE_TOKEN=${WEKNORA_CHAT_CAPTURE_BRIDGE_TOKEN:-}
+      - WEKNORA_CHAT_CAPTURE_POLL_ENABLED=${WEKNORA_CHAT_CAPTURE_POLL_ENABLED:-false}
+      - WEKNORA_CHAT_CAPTURE_POLL_INTERVAL=${WEKNORA_CHAT_CAPTURE_POLL_INTERVAL:-5m}
+      - WEKNORA_FALLBACK_CONTACT=${WEKNORA_FALLBACK_CONTACT:-}
       # ========== 乐享知识库同步 → 真实 MCP 适配器（二期，需 FEATURE_LEXIANG_SYNC_ENABLED=true）==========
       # writer 模式：fake（默认，行为与现状一致，不发真实出站调用、不读凭证）
       # / real（走真实乐享 MCP；必填 LEXIANG_MCP_TOKEN 与 COMPANY_FROM）。
@@ -1120,6 +1126,32 @@ services:
       - langfuse
       - full
 
+  asr:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.asr
+      args:
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-https://pypi.org/simple}
+    container_name: WeKnora-asr
+    ports:
+      - "${ASR_BIND:-127.0.0.1}:${ASR_PORT:-9000}:9000"
+    environment:
+      - ASR_HOST=0.0.0.0
+      - ASR_PORT=9000
+      - WHISPER_MODEL=${WHISPER_MODEL:-small}
+      - WHISPER_DEVICE=${WHISPER_DEVICE:-cpu}
+      - WHISPER_COMPUTE=${WHISPER_COMPUTE:-int8}
+      - ASR_AUTH_TOKEN=${ASR_AUTH_TOKEN:-}
+      - ASR_MAX_UPLOAD_MB=${ASR_MAX_UPLOAD_MB:-50}
+    volumes:
+      - asr_models:/models/huggingface
+    networks:
+      - WeKnora-network
+    restart: unless-stopped
+    profiles:
+      - asr
+      - full
+
   mcp:
     build:
       context: ./mcp-server
@@ -1168,3 +1200,4 @@ volumes:
   langfuse_clickhouse_logs:
   langfuse_minio_data:
   searxng_config:
+  asr_models:

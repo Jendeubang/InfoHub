@@ -2,21 +2,35 @@ package chatpipeline
 
 import "github.com/Tencent/WeKnora/internal/types"
 
-// permissionEvidenceMinScore 是“有权资料确实支撑当前问题”的最低分。
-// 低于该分说明检索只是关键词层面的弱相关，不能据以回答；在已经发生
-// 可见性拒绝的情况下，应直接返回权限话术而不是让模型从弱资料里发挥。
-const permissionEvidenceMinScore = 0.3
+const (
+	// permissionEvidenceMinScore 是“有权资料确实支撑当前问题”的最低 Rerank 分。
+	permissionEvidenceMinScore = 0.3
+	// permissionVectorFallbackMinScore 在未配置 Rerank 或混合路由跳过远程 Rerank 时，
+	// 用更高的向量相似度门槛兜底，避免误杀合法的高置信度有权结果，同时继续阻挡弱关键词误判。
+	permissionVectorFallbackMinScore = 0.55
+)
 
 // hasHighConfidenceEvidence 判断本轮是否有足够可信的有权检索证据。
-// 只看 RerankResult：它是同一查询下的跨文档可比分数。MergeResult 可能来自
-// 关键词召回的原始分数（量纲不同），在 rerank 失败时会把无关文档误判成
-// 高置信，从而掩盖真正的“无权限”原因。
+// 优先采用跨文档可比的 RerankResult；若本轮无 RerankResult（未配置或因密级跳过远程 Rerank），
+// 仅对高分向量/融合召回（Score >= 0.55）放行，防止无 Rerank 部署下合法知识库被误杀。
 func hasHighConfidenceEvidence(chatManage *types.ChatManage) bool {
 	if chatManage == nil {
 		return false
 	}
-	for _, result := range chatManage.RerankResult {
-		if result != nil && result.Score >= permissionEvidenceMinScore {
+	if len(chatManage.RerankResult) > 0 {
+		for _, result := range chatManage.RerankResult {
+			if result != nil && result.Score >= permissionEvidenceMinScore {
+				return true
+			}
+		}
+		return false
+	}
+	candidates := chatManage.MergeResult
+	if len(candidates) == 0 {
+		candidates = chatManage.SearchResult
+	}
+	for _, result := range candidates {
+		if result != nil && result.Score >= permissionVectorFallbackMinScore {
 			return true
 		}
 	}

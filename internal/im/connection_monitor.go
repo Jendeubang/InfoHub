@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -48,10 +49,13 @@ type ConnectionMonitor struct {
 	interval  time.Duration
 	threshold time.Duration
 
-	mu     sync.Mutex
-	states map[string]*channelHealth
-	stop   chan struct{}
-	done   chan struct{}
+	mu        sync.Mutex
+	states    map[string]*channelHealth
+	stop      chan struct{}
+	done      chan struct{}
+	startOnce sync.Once
+	stopOnce  sync.Once
+	started   atomic.Bool
 }
 
 func NewConnectionMonitor(svc *Service, audit interfaces.AuditLogService) *ConnectionMonitor {
@@ -66,29 +70,37 @@ func NewConnectionMonitor(svc *Service, audit interfaces.AuditLogService) *Conne
 	}
 }
 
-// Start 启动后台 ticker。接线处只调用一次，幂等安全。
+// Start 启动后台 ticker，严格幂等（重复调用不会泄漏协程）。
 func (m *ConnectionMonitor) Start(ctx context.Context) {
-	go func() {
-		defer close(m.done)
-		ticker := time.NewTicker(m.interval)
-		defer ticker.Stop()
-		// 启动时先检查一次，以便及时发现已经掉线的通道。
-		m.check(ctx)
-		for {
-			select {
-			case <-ticker.C:
-				m.check(ctx)
-			case <-m.stop:
-				return
+	m.startOnce.Do(func() {
+		m.started.Store(true)
+		go func() {
+			defer close(m.done)
+			ticker := time.NewTicker(m.interval)
+			defer ticker.Stop()
+			// 启动时先检查一次，以便及时发现已经掉线的通道。
+			m.check(ctx)
+			for {
+				select {
+				case <-ticker.C:
+					m.check(ctx)
+				case <-m.stop:
+					return
+				}
 			}
-		}
-	}()
-	logger.Infof(ctx, "[IMHealth] monitor started (interval=%s threshold=%s)", m.interval, m.threshold)
+		}()
+		logger.Infof(ctx, "[IMHealth] monitor started (interval=%s threshold=%s)", m.interval, m.threshold)
+	})
 }
 
-// Stop 停止监控器并等待进行中的检查完成。
+// Stop 停止监控器并等待进行中的检查完成，严格幂等（重复调用或未启动调用均不会 panic/超时）。
 func (m *ConnectionMonitor) Stop(ctx context.Context) {
-	close(m.stop)
+	m.stopOnce.Do(func() {
+		close(m.stop)
+	})
+	if !m.started.Load() {
+		return
+	}
 	select {
 	case <-m.done:
 	case <-time.After(5 * time.Second):

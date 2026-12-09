@@ -4,6 +4,7 @@
 package fallback
 
 import (
+	"os"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -11,9 +12,9 @@ import (
 
 const (
 	// NoEvidenceReply 用于模型生成了文本却没有任何引用的情况。
-	// 它绝不编造内容，并给出明确的下一步（SPEC-MD-06.2）。
+	// 它绝不编造内容，并给出明确的下一步（可通过 WEKNORA_FALLBACK_CONTACT 自定义联系对象）。
 	NoEvidenceReply = "知识库中没有找到可引用的相关内容，因此我不能给出确定答案。" +
-		"请换个问法，或联系质量部确认是否有对应文件。"
+		"请换个问法，或联系知识库管理员确认是否有对应文件。"
 
 	// TimeoutReply 对应 ERR-08：模型超时，仅展示检索原文。
 	TimeoutReply = "AI 生成超时，以下为检索到的原文片段（未经 AI 汇总）："
@@ -53,7 +54,15 @@ func (g *Guard) Replace(answer string, citationCount int, isAlreadyFallback, has
 	if !g.NeedsFallback(answer, citationCount, isAlreadyFallback, hasImageEvidence) {
 		return answer, false
 	}
-	return NoEvidenceReply, true
+	return resolveNoEvidenceReply(), true
+}
+
+func resolveNoEvidenceReply() string {
+	contact := strings.TrimSpace(os.Getenv("WEKNORA_FALLBACK_CONTACT"))
+	if contact == "" {
+		return NoEvidenceReply
+	}
+	return "知识库中没有找到可引用的相关内容，因此我不能给出确定答案。请换个问法，或联系" + contact + "确认是否有对应文件。"
 }
 
 // DegradeWithRefs 在模型超时/不可用时，用检索片段构造
@@ -73,8 +82,9 @@ func DegradeWithRefs(err error, refs []string, maxRefs int) (string, bool) {
 	}
 	for i := 0; i < n; i++ {
 		snippet := refs[i]
-		if len(snippet) > 300 {
-			snippet = snippet[:300] + "…"
+		runes := []rune(snippet)
+		if len(runes) > 300 {
+			snippet = string(runes[:300]) + "…"
 		}
 		out += "\n\n" + snippet
 	}

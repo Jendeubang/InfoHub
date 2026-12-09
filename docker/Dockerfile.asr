@@ -1,0 +1,35 @@
+# Containerized local Whisper ASR service (OpenAI /v1/audio/transcriptions compatible)
+# Audio stays strictly inside the intranet Docker network (supports Stage 2/3 hybrid boundary).
+FROM python:3.11-slim
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    ASR_HOST=0.0.0.0 \
+    ASR_PORT=9000 \
+    WHISPER_MODEL=small \
+    WHISPER_DEVICE=cpu \
+    WHISPER_COMPUTE=int8 \
+    HF_HOME=/models/huggingface
+
+WORKDIR /app
+
+RUN pip install --index-url "${PIP_INDEX_URL}" \
+    fastapi \
+    "uvicorn[standard]" \
+    python-multipart \
+    faster-whisper \
+    imageio-ffmpeg \
+    numpy
+
+COPY scripts/local_asr_service.py /app/local_asr_service.py
+
+RUN mkdir -p /models/huggingface
+
+EXPOSE 9000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3)" || exit 1
+
+CMD ["python", "/app/local_asr_service.py"]

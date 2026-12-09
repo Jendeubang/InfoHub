@@ -7,7 +7,7 @@ type guards interface {
 	Admin() gin.HandlerFunc
 }
 
-// RegisterRoutes mounts the operator-controlled capture/review endpoints.
+// RegisterRoutes mounts the group chat capture, policy config, summary and review endpoints.
 func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	if h == nil {
 		return
@@ -17,5 +17,9 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 		grp.POST("/import", h.Import)
 		grp.GET("/candidates", h.List)
 		grp.POST("/review", g.Admin(), h.Review)
+		grp.GET("/groups", h.ListGroups)
+		grp.PUT("/groups", g.Admin(), h.UpsertGroup)
+		grp.DELETE("/groups/:chat_id", g.Admin(), h.DeleteGroup)
+		grp.POST("/groups/:chat_id/summarize", g.Admin(), h.SummarizeGroup)
 	}
 }

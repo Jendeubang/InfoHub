@@ -349,9 +349,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(db *gorm.DB) *chatcapture.Store {
 		return chatcapture.NewStore(db)
 	}))
-	must(container.Provide(func(store *chatcapture.Store, knowledge interfaces.KnowledgeService) *chatcapture.Service {
+	must(container.Provide(func(store *chatcapture.Store, knowledge interfaces.KnowledgeService, modelSvc interfaces.ModelService, cleaner interfaces.ResourceCleaner) *chatcapture.Service {
 		cfg := chatcapture.DefaultConfig()
-		return chatcapture.NewService(store, knowledge, cfg.Source(), cfg)
+		svc := chatcapture.NewService(store, knowledge, cfg.Source(), cfg)
+		svc.SetSummarizer(chatcapture.NewHybridLLMSummarizer(modelSvc))
+		if cfg.PollEnabled {
+			pollCtx, pollCancel := context.WithCancel(context.Background())
+			svc.StartPollLoop(pollCtx)
+			cleaner.RegisterWithName("ChatCapturePollLoop", func() error {
+				pollCancel()
+				return nil
+			})
+		}
+		return svc
 	}))
 	must(container.Provide(chatcapture.NewHandler))
 	// WeKnora → 乐享单向同步已降级为二期能力，默认通过 FEATURE_LEXIANG_SYNC_ENABLED=false 关闭，

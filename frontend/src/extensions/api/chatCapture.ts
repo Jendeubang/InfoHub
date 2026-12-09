@@ -1,24 +1,48 @@
-// 群聊沉淀 API —— /api/v1/chat-capture
-// 项目 get()/post() 返回整个响应体；这里统一解包 { success, data, error }，
-// 并把服务端 error.code/message 转成前端可判定的 ChatCaptureApiError。
-import { get, post } from '@/utils/request'
+// 群聊双模式自动沉淀 API —— /api/v1/chat-capture
+import { del, get, post, put } from '@/utils/request'
+import type { SensitivityLevel } from '@/config/sensitivityLevel'
 
 const BASE = '/api/v1/chat-capture'
 
-/** 目标知识库由产品固定，页面只读展示。 */
-export const CHAT_CAPTURE_KB_ID = '9c39eb00-646b-4fd3-9ce0-dd8500aaddd9'
-export const CHAT_CAPTURE_KB_NAME = '群聊沉淀-测试'
-
 export type ReviewDecision = 'approve' | 'reject'
+export type CaptureMode = 'summary' | 'per_message' | 'both'
+export type PublishMode = 'manual_review' | 'auto_publish'
+
+export interface GroupCaptureConfig {
+  chat_id: string
+  tenant_id?: number
+  group_name: string
+  target_kb_id: string
+  sensitivity_level: SensitivityLevel
+  capture_mode: CaptureMode
+  publish_mode: PublishMode
+  summary_window_minutes: number
+  enabled: boolean
+  updated_by?: string
+  updated_at?: string
+}
+
+export interface UpsertGroupConfigPayload {
+  chat_id: string
+  group_name?: string
+  target_kb_id: string
+  sensitivity_level?: SensitivityLevel
+  capture_mode?: CaptureMode
+  publish_mode?: PublishMode
+  summary_window_minutes?: number
+  enabled?: boolean
+}
 
 export interface ImportPayload {
   group_id: string
   hours: number
   kb_id?: string
+  capture_mode?: CaptureMode | ''
 }
 
 export interface ImportResult {
   imported?: number
+  accepted?: number
   duplicates?: number
   skipped?: number
   [key: string]: unknown
@@ -32,9 +56,14 @@ export interface ChatCandidate {
   sender: string
   created_at: string
   msg_type: string
+  record_kind: 'message' | 'summary' | string
+  sensitivity_level: SensitivityLevel | string
+  target_kb_id: string
   content: string
   asr_text: string
   status: string
+  reviewer: string
+  reason: string
   raw: Record<string, unknown>
 }
 
@@ -46,14 +75,13 @@ export interface CandidatesResult {
 export interface ReviewPayload {
   candidate_ids: string[]
   decision: ReviewDecision
-  reviewer: string
   reason?: string
 }
 
 export interface ReviewResult {
-  reviewed?: number
-  published?: number
-  rejected?: number
+  decision?: string
+  document_title?: string
+  reviewer?: string
   [key: string]: unknown
 }
 
@@ -71,7 +99,7 @@ export class ChatCaptureApiError extends Error {
 
 function envelopeError(response: Record<string, any>): ChatCaptureApiError | null {
   const error = response.error
-  if (response.success === false || error !== undefined && error !== null) {
+  if (response.success === false || (error !== undefined && error !== null)) {
     const message =
       (typeof error === 'string' && error) ||
       (error && typeof error.message === 'string' && error.message) ||
@@ -120,7 +148,6 @@ function firstString(record: Record<string, any>, keys: string[]): string {
   return ''
 }
 
-/** 后端字段可能尚未完全对齐，这里做兼容归一化，页面只消费规范字段。 */
 export function normalizeCandidate(raw: Record<string, any>): ChatCandidate {
   const record = raw && typeof raw === 'object' ? raw : {}
   return {
@@ -131,9 +158,14 @@ export function normalizeCandidate(raw: Record<string, any>): ChatCandidate {
     sender: firstString(record, ['sender', 'sender_name', 'speaker', 'from', 'user_name']),
     created_at: firstString(record, ['created_at', 'sent_at', 'time', 'timestamp', 'date']),
     msg_type: firstString(record, ['msg_type', 'message_type', 'type', 'content_type']),
+    record_kind: firstString(record, ['record_kind']) || 'message',
+    sensitivity_level: firstString(record, ['sensitivity_level']) || 'SENSITIVE',
+    target_kb_id: firstString(record, ['target_kb_id', 'kb_id']),
     content: firstString(record, ['content', 'text', 'body', 'message']),
     asr_text: firstString(record, ['asr_text', 'asr', 'transcript', 'speech_text']),
     status: firstString(record, ['status', 'state', 'review_status']) || 'pending',
+    reviewer: firstString(record, ['reviewer']),
+    reason: firstString(record, ['reason']),
     raw: record,
   }
 }
@@ -172,7 +204,8 @@ export function importChat(payload: ImportPayload): Promise<ImportResult> {
     post(`${BASE}/import`, {
       group_id: payload.group_id.trim(),
       hours: payload.hours,
-      kb_id: payload.kb_id || CHAT_CAPTURE_KB_ID,
+      ...(payload.kb_id ? { kb_id: payload.kb_id } : {}),
+      ...(payload.capture_mode ? { capture_mode: payload.capture_mode } : {}),
     }),
   )
 }
@@ -182,8 +215,29 @@ export function reviewCandidates(payload: ReviewPayload): Promise<ReviewResult> 
     post(`${BASE}/review`, {
       candidate_ids: payload.candidate_ids,
       decision: payload.decision,
-      reviewer: payload.reviewer.trim(),
       ...(payload.reason && payload.reason.trim() ? { reason: payload.reason.trim() } : {}),
     }),
   )
+}
+
+export function listGroupConfigs(): Promise<GroupCaptureConfig[]> {
+  return chatCaptureRequest<{ groups?: GroupCaptureConfig[] }>(() =>
+    get(`${BASE}/groups`),
+  ).then((data) => (Array.isArray(data?.groups) ? data.groups : []))
+}
+
+export function upsertGroupConfig(payload: UpsertGroupConfigPayload): Promise<GroupCaptureConfig> {
+  return chatCaptureRequest<GroupCaptureConfig>(() => put(`${BASE}/groups`, payload))
+}
+
+export function deleteGroupConfig(chatId: string): Promise<void> {
+  return chatCaptureRequest<void>(() =>
+    del(`${BASE}/groups/${encodeURIComponent(chatId)}`),
+  )
+}
+
+export function summarizeGroup(chatId: string): Promise<ChatCandidate | null> {
+  return chatCaptureRequest<Record<string, any> | null>(() =>
+    post(`${BASE}/groups/${encodeURIComponent(chatId)}/summarize`, {}),
+  ).then((data) => (data ? normalizeCandidate(data) : null))
 }
