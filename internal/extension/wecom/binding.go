@@ -155,7 +155,6 @@ func (r *BindResolver) ensureTenantMembership(ctx context.Context, tenantID uint
 	return r.db.WithContext(ctx).Table("tenant_members").
 		Clauses(clause.OnConflict{DoNothing: true}).
 		Create(&map[string]any{
-			"id":         uuid.New().String(),
 			"tenant_id":  tenantID,
 			"user_id":    userID,
 			"role":       string(types.TenantRoleViewer),

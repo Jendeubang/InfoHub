@@ -219,7 +219,7 @@ func loadAndProcessHistory(
 
 	historyList := make([]*types.History, 0, len(historyMap))
 	for _, h := range historyMap {
-		if h.Answer != "" && h.Query != "" {
+		if h.Answer != "" && h.Query != "" && !isDegradedSystemReply(h.Answer) {
 			historyList = append(historyList, h)
 		}
 	}
@@ -234,6 +234,30 @@ func loadAndProcessHistory(
 
 	slices.Reverse(historyList)
 	return historyList, nil
+}
+
+// isDegradedSystemReply 识别历史中由系统异常/降级/拦截生成的兜底回复。
+// 若把这些失败兜底轮次重新喂给多轮对话上下文，大模型会产生上下文模仿（in-context poisoning），
+// 在网络恢复后依然复读“AI 生成失败，已切换为文件搜索模式”并捏造旧文档片段。
+func isDegradedSystemReply(answer string) bool {
+	trimmed := strings.TrimSpace(answer)
+	if trimmed == "" {
+		return true
+	}
+	prefixes := []string{
+		"AI 生成失败",
+		"AI生成失败",
+		"抱歉，处理您的问题时出现了异常",
+		"抱歉，我暂时无法回答这个问题",
+		"抱歉，回答已被取消",
+		"当前问题涉及你没有权限访问的知识库",
+	}
+	for _, p := range prefixes {
+		if strings.HasPrefix(trimmed, p) {
+			return true
+		}
+	}
+	return strings.Contains(trimmed, "已切换为文件搜索模式")
 }
 
 // extractImageCaptions concatenates non-empty Caption fields from stored
