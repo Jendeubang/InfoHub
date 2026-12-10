@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
@@ -413,7 +414,7 @@ func (h *Handler) UpsertDocument(c *gin.Context) {
 	}
 
 	if h.store != nil {
-		h.store.ApplyDocGovernanceMetadata(ctx, tenantID, knowledge.ID, sensitivity, ownerDeptID)
+		h.store.ApplyDocGovernanceMetadata(ctx, tenantID, kbID, knowledge.ID, sensitivity, ownerDeptID)
 	}
 
 	action := "created"
@@ -437,7 +438,11 @@ func (h *Handler) UpsertDocument(c *gin.Context) {
 			return
 		}
 		if oldKnowledgeID != "" && oldKnowledgeID != knowledge.ID {
-			_ = h.knowledgeSvc.DeleteKnowledge(ctx, oldKnowledgeID)
+			delCtx := ctx
+			if granted, gErr := access.WithKBTaskWrite(ctx, &types.KnowledgeBase{ID: kbID, TenantID: tenantID}, tenantID); gErr == nil {
+				delCtx = granted
+			}
+			_ = h.knowledgeSvc.DeleteKnowledge(delCtx, oldKnowledgeID)
 		}
 	}
 
@@ -493,7 +498,19 @@ func (h *Handler) DeleteDocumentByExternalID(c *gin.Context) {
 	deletedIDs := make([]string, 0, len(deletedRows))
 	for _, row := range deletedRows {
 		if h.knowledgeSvc != nil && row.KnowledgeID != "" {
-			_ = h.knowledgeSvc.DeleteKnowledge(ctx, row.KnowledgeID)
+			delCtx := ctx
+			targetKB := row.KBID
+			if targetKB == "" {
+				targetKB = existing.KBID
+			}
+			if granted, gErr := access.WithKBTaskWrite(ctx, &types.KnowledgeBase{ID: targetKB, TenantID: tenantID}, tenantID); gErr == nil {
+				delCtx = granted
+			}
+			if delErr := h.knowledgeSvc.DeleteKnowledge(delCtx, row.KnowledgeID); delErr != nil {
+				h.emitAudit(ctx, tenantID, scope, acting, "delete_document", []string{targetKB}, http.StatusInternalServerError, start, delErr)
+				writeOpenError(c, http.StatusInternalServerError, "DELETE_KNOWLEDGE_FAILED", delErr.Error())
+				return
+			}
 		}
 		deletedIDs = append(deletedIDs, row.KnowledgeID)
 	}

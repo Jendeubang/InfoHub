@@ -171,15 +171,18 @@ func (s *Store) ResolveActingUser(ctx context.Context, tenantID uint64, identifi
 	return "", ErrUserNotFound
 }
 
-// ApplyDocGovernanceMetadata 将外部推送的密级和归口部门写入 doc_lifecycle（最佳努力，若表存在则更新）。
+// ApplyDocGovernanceMetadata 将外部推送的密级和归口部门写入 doc_lifecycle。
+// 若该文档尚未生成受控生命周期行（非受控普通文档），自动补建一条 published 记录，
+// 确保文档级 sensitivity_level 能立即被混合部署 Phase B 路由守卫识别。
 func (s *Store) ApplyDocGovernanceMetadata(
-	ctx context.Context, tenantID uint64, knowledgeID string,
+	ctx context.Context, tenantID uint64, kbID, knowledgeID string,
 	sensitivity types.SensitivityLevel, ownerDeptID *int64,
 ) {
 	if s.db == nil || knowledgeID == "" {
 		return
 	}
-	updates := map[string]interface{}{"updated_at": time.Now().UTC()}
+	now := time.Now().UTC()
+	updates := map[string]interface{}{"updated_at": now}
 	if sensitivity != "" {
 		updates["sensitivity_level"] = string(sensitivity)
 	}
@@ -189,7 +192,29 @@ func (s *Store) ApplyDocGovernanceMetadata(
 	if len(updates) == 1 {
 		return
 	}
-	_ = s.db.WithContext(ctx).Table("doc_lifecycle").
+	res := s.db.WithContext(ctx).Table("doc_lifecycle").
 		Where("tenant_id = ? AND knowledge_id = ?", tenantID, knowledgeID).
-		Updates(updates).Error
+		Updates(updates)
+	if res.Error != nil || res.RowsAffected > 0 || kbID == "" {
+		return
+	}
+	row := map[string]interface{}{
+		"id":                uuid.NewString(),
+		"knowledge_id":      knowledgeID,
+		"knowledge_base_id": kbID,
+		"tenant_id":         tenantID,
+		"doc_no":            "EXT-" + knowledgeID,
+		"doc_version":       "A/0",
+		"status":            "published",
+		"published_at":      now,
+		"created_at":        now,
+		"updated_at":        now,
+	}
+	if sensitivity != "" {
+		row["sensitivity_level"] = string(sensitivity)
+	}
+	if ownerDeptID != nil && *ownerDeptID > 0 {
+		row["owner_dept_id"] = *ownerDeptID
+	}
+	_ = s.db.WithContext(ctx).Table("doc_lifecycle").Create(row).Error
 }
