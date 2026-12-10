@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/common"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
+	retrievalext "github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/modelcontext"
 	"github.com/Tencent/WeKnora/internal/models/chat"
@@ -1030,6 +1031,15 @@ func (s *sessionService) runKnowledgeSearchPipeline(
 
 // handleFallbackResponse handles fallback response based on strategy
 func (s *sessionService) handleFallbackResponse(ctx context.Context, chatManage *types.ChatManage) {
+	// 权限拒绝最高优先级：当检索阶段因知识库越权被拦截而触发 ErrSearchNothing 时，
+	// 绝不能进入 FallbackStrategyModel 流式调用大模型自由回答（否则会在 IM 端先流式闪烁几秒
+	// 回答内容，随后再被末梢守卫覆写为“无权限”，既造成信息泄漏感又浪费 Token）。
+	if retrievalext.PermissionDenied(ctx) {
+		logger.Infof(ctx, "[Fallback] short-circuiting model fallback with permission-denied reply (session=%s)", chatManage.SessionID)
+		chatManage.ChatResponse = &types.ChatResponse{Content: retrievalext.PermissionDeniedReply}
+		s.emitFallbackAnswer(ctx, chatManage, retrievalext.PermissionDeniedReply)
+		return
+	}
 	if chatManage.FallbackStrategy == types.FallbackStrategyModel {
 		s.handleModelFallback(ctx, chatManage)
 	} else {
