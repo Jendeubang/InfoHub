@@ -227,7 +227,7 @@ def capture_chat(req: CaptureRequest):
 
 @app.post("/meetings/fetch", dependencies=[Depends(verify_bearer)])
 def fetch_meetings(req: MeetingsFetchRequest):
-    """Fetch recent WeCom meetings, minutes & transcripts as Markdown documents."""
+    """Fetch recent WeCom meetings, details & original transcripts via official `@wecom/cli`."""
     hours = max(1, min(int(req.hours or 72), 720))
     now = dt.datetime.now()
     begin_s = (now - dt.timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
@@ -238,39 +238,78 @@ def fetch_meetings(req: MeetingsFetchRequest):
             "meeting", "list",
             "--begin-time", begin_s,
             "--end-time", end_s,
+            "--limit", "50",
         ])
     except Exception as exc:
         return {"ok": False, "error": "meeting_list_failed", "detail": str(exc)}
 
-    meetings = listing.get("meetings") or listing.get("meeting_list") or []
+    meetings = listing.get("meetings") or listing.get("meeting_list") or listing.get("data") or []
     documents = []
     for mtg in meetings:
+        if not isinstance(mtg, dict):
+            continue
         meeting_id = str(mtg.get("meeting_id") or mtg.get("id") or "").strip()
         if not meeting_id:
             continue
         title = str(mtg.get("title") or mtg.get("topic") or f"会议-{meeting_id}").strip()
-        minutes_text = ""
-        transcript_text = ""
+        detail_obj: Dict[str, Any] = {}
         try:
-            detail = run_wecom_cli(["meeting", "get", "--meeting-id", meeting_id])
-            minutes_text = str(detail.get("summary") or detail.get("minutes") or "").strip()
-            transcript_text = str(detail.get("transcript") or detail.get("record_text") or "").strip()
+            detail = run_wecom_cli(["meeting", "get", "--meeting-ids", json.dumps([meeting_id])])
+            items = detail.get("meetings") or detail.get("meeting_info_list") or []
+            if isinstance(items, list) and items and isinstance(items[0], dict):
+                detail_obj = items[0]
+            elif isinstance(detail, dict):
+                detail_obj = detail
         except Exception:
-            minutes_text = str(mtg.get("summary") or "").strip()
+            detail_obj = {}
 
-        if not minutes_text and not transcript_text:
+        transcript_chunks: List[str] = []
+        try:
+            orig = run_wecom_cli(["meeting", "original", "get", "--meeting-id", meeting_id, "--limit", "500"])
+            if isinstance(orig, dict):
+                for key in ("paragraphs", "segments", "records", "transcripts", "items"):
+                    arr = orig.get(key)
+                    if isinstance(arr, list):
+                        for seg in arr:
+                            if isinstance(seg, dict):
+                                spk = str(seg.get("speaker") or seg.get("user_name") or "").strip()
+                                txt = str(seg.get("text") or seg.get("content") or "").strip()
+                                if txt:
+                                    transcript_chunks.append(f"- **{spk}**：{txt}" if spk else f"- {txt}")
+                            elif isinstance(seg, str) and seg.strip():
+                                transcript_chunks.append(seg.strip())
+                raw_text = str(orig.get("text") or orig.get("transcript") or orig.get("content") or "").strip()
+                if raw_text and not transcript_chunks:
+                    transcript_chunks.append(raw_text)
+        except Exception:
+            pass
+
+        minutes_text = str(
+            detail_obj.get("summary")
+            or detail_obj.get("minutes")
+            or detail_obj.get("remark")
+            or mtg.get("summary")
+            or ""
+        ).strip()
+        summary_url = str(detail_obj.get("summary_url") or detail_obj.get("minutes_url") or "").strip()
+        transcript_text = "\n".join(transcript_chunks).strip()
+
+        if not minutes_text and not transcript_text and not summary_url:
             continue
 
         lines = [
             f"# {title}",
             "",
             f"- 会议 ID：{meeting_id}",
-            f"- 时间：{mtg.get('start_time', '')} ~ {mtg.get('end_time', '')}",
-            f"- 主持人：{mtg.get('host_name') or mtg.get('creator') or '未记录'}",
+            f"- 时间：{detail_obj.get('start_time') or mtg.get('start_time', '')} ~ {detail_obj.get('end_time') or mtg.get('end_time', '')}",
+            f"- 地点/会议室：{detail_obj.get('location') or mtg.get('location') or '线上会议'}",
             "",
         ]
+        if summary_url:
+            lines.append(f"- 智能纪要链接：{summary_url}")
+            lines.append("")
         if minutes_text:
-            lines.extend(["## 会议纪要", "", minutes_text, ""])
+            lines.extend(["## 会议纪要 / 备注", "", minutes_text, ""])
         if transcript_text:
             lines.extend(["## 语音转写原文", "", transcript_text, ""])
 
@@ -280,7 +319,7 @@ def fetch_meetings(req: MeetingsFetchRequest):
             "title": title,
             "file_name": f"{title}.md",
             "text": "\n".join(lines),
-            "updated_at": str(mtg.get("end_time") or mtg.get("start_time") or ""),
+            "updated_at": str(detail_obj.get("end_time") or mtg.get("end_time") or mtg.get("start_time") or ""),
             "metadata": {
                 "meeting_id": meeting_id,
                 "source_system": "wecom_meeting",
@@ -291,57 +330,85 @@ def fetch_meetings(req: MeetingsFetchRequest):
 
 @app.post("/wedrive/fetch", dependencies=[Depends(verify_bearer)])
 def fetch_wedrive(req: WeDriveFetchRequest):
-    """Fetch supported files from a WeCom WeDrive space/folder."""
+    """Fetch supported files from WeCom Disk (微盘) via official `wecom-cli disk files`."""
     max_files = max(1, min(int(req.max_files or 50), 100))
-    cli_args = ["wedrive", "files", "list"]
-    if req.space_id.strip():
-        cli_args.extend(["--space-id", req.space_id.strip()])
-    if req.folder_id.strip():
-        cli_args.extend(["--father-id", req.folder_id.strip()])
+    folder_id = req.folder_id.strip()
+    space_id = req.space_id.strip()
+
+    if folder_id:
+        cli_args = ["disk", "files", "list", "--scope", "folder_children", "--limit", str(max_files)]
+        if folder_id.startswith("http://") or folder_id.startswith("https://"):
+            cli_args.extend(["--url", folder_id])
+        else:
+            cli_args.extend(["--folder-id", folder_id])
+    elif space_id:
+        cli_args = ["disk", "files", "search", "--space-keywords", space_id, "--limit", str(max_files)]
+    else:
+        cli_args = ["disk", "files", "list", "--scope", "recent_files", "--limit", str(max_files)]
 
     try:
         listing = run_wecom_cli(cli_args)
     except Exception as exc:
         return {"ok": False, "error": "wedrive_list_failed", "detail": str(exc)}
 
-    files = listing.get("files") or listing.get("file_list") or []
+    files = listing.get("files") or listing.get("file_list") or listing.get("items") or []
     documents = []
     with tempfile.TemporaryDirectory(prefix="wecom-wd-") as tmp:
         workdir = Path(tmp)
         for item in files[:max_files]:
+            if not isinstance(item, dict):
+                continue
             file_id = str(item.get("fileid") or item.get("file_id") or item.get("id") or "").strip()
+            file_url = str(item.get("url") or "").strip()
             file_name = str(item.get("file_name") or item.get("name") or "").strip()
-            if not file_id or not file_name:
+            if (not file_id and not file_url) or not file_name:
                 continue
             ext = Path(file_name).suffix.lower()
             if ext not in SUPPORTED_EXTENSIONS:
                 continue
             try:
-                sub = workdir / file_id
+                sub = workdir / (file_id or uuid.uuid4().hex[:10])
                 sub.mkdir(parents=True, exist_ok=True)
-                out_file = sub / file_name
-                run_wecom_cli([
-                    "wedrive", "files", "download",
-                    "--file-id", file_id,
-                    "--output", str(out_file),
-                ])
-                if not out_file.is_file():
+                resp_file = sub / "download.json"
+                dl_args = ["disk", "files", "download", "--output-dir", str(sub), "-o", str(resp_file)]
+                if file_id:
+                    dl_args.extend(["--file-id", file_id])
+                else:
+                    dl_args.extend(["--url", file_url])
+                run_wecom_cli(dl_args, timeout=180)
+
+                out_file: Optional[Path] = None
+                if resp_file.is_file():
+                    meta = json.loads(resp_file.read_text(encoding="utf-8"))
+                    candidate_path = str(
+                        meta.get("file_path")
+                        or (meta.get("data") or {}).get("file_path")
+                        or ""
+                    ).replace("\\\\?\\", "")
+                    if candidate_path and Path(candidate_path).is_file():
+                        out_file = Path(candidate_path)
+                if out_file is None:
+                    for p in sub.iterdir():
+                        if p.is_file() and p.name != "download.json":
+                            out_file = p
+                            break
+                if out_file is None or not out_file.is_file():
                     continue
                 size = out_file.stat().st_size
                 if size == 0 or size > MAX_WEDRIVE_FILE_BYTES:
                     continue
                 raw = out_file.read_bytes()
                 documents.append({
-                    "external_id": file_id,
+                    "external_id": file_id or file_url,
                     "source_type": "wedrive",
                     "title": Path(file_name).stem,
                     "file_name": file_name,
                     "content_base64": base64.b64encode(raw).decode("ascii"),
-                    "updated_at": str(item.get("mtime") or item.get("updated_at") or ""),
+                    "updated_at": str(item.get("mtime") or item.get("update_time") or item.get("updated_at") or ""),
                     "metadata": {
                         "wedrive_file_id": file_id,
-                        "space_id": req.space_id.strip(),
-                        "folder_id": req.folder_id.strip(),
+                        "space_id": space_id,
+                        "folder_id": folder_id,
                         "source_system": "wecom_wedrive",
                     },
                 })

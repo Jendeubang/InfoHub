@@ -9,6 +9,7 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     WECOM_SIDECAR_HOST=0.0.0.0 \
     WECOM_SIDECAR_PORT=8766 \
+    WECOM_CLI_CONFIG_DIR=/root/.wecom-cli \
     ASR_URL=http://asr:9000/v1/audio/transcriptions
 
 WORKDIR /app

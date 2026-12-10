@@ -1188,6 +1188,7 @@ services:
     environment:
       - WECOM_SIDECAR_HOST=0.0.0.0
       - WECOM_SIDECAR_PORT=8766
+      - WECOM_CLI_CONFIG_DIR=/root/.wecom-cli
       - WECOM_SIDECAR_TOKEN=${WEKNORA_WECOM_SIDECAR_TOKEN:-}
       - WECOM_SIDECAR_ALLOWED_CHAT_IDS=${WEKNORA_CHAT_CAPTURE_ALLOWED_GROUPS:-}
       - ASR_URL=${ASR_URL:-http://asr:9000/v1/audio/transcriptions}
