@@ -7,6 +7,32 @@ const BASE = '/api/v1/chat-capture'
 export type ReviewDecision = 'approve' | 'reject'
 export type CaptureMode = 'summary' | 'per_message' | 'both'
 export type PublishMode = 'manual_review' | 'auto_publish'
+export type PeriodType = 'daily' | 'weekly' | 'monthly'
+
+export interface PeriodArchive {
+  id: string
+  tenant_id?: number
+  chat_id: string
+  group_name: string
+  period_type: PeriodType
+  period_key: string
+  target_kb_id: string
+  knowledge_id: string
+  content_hash: string
+  summary_markdown: string
+  source_count: number
+  updated_at: string
+}
+
+export interface RollupResult {
+  chat_id: string
+  group_name: string
+  daily_updated: number
+  weekly_updated: number
+  monthly_updated: number
+  skipped: number
+  titles?: string[]
+}
 
 export interface GroupCaptureConfig {
   chat_id: string
@@ -240,4 +266,18 @@ export function summarizeGroup(chatId: string): Promise<ChatCandidate | null> {
   return chatCaptureRequest<Record<string, any> | null>(() =>
     post(`${BASE}/groups/${encodeURIComponent(chatId)}/summarize`, {}),
   ).then((data) => (data ? normalizeCandidate(data) : null))
+}
+
+export function listPeriodArchives(
+  params: { chat_id?: string; period_type?: PeriodType | ''; limit?: number } = {},
+): Promise<PeriodArchive[]> {
+  return chatCaptureRequest<{ archives?: PeriodArchive[] }>(() =>
+    get(`${BASE}/archives${queryString(params)}`),
+  ).then((data) => (Array.isArray(data?.archives) ? data.archives : []))
+}
+
+export function triggerGroupRollup(chatId: string, days = 35): Promise<RollupResult> {
+  return chatCaptureRequest<RollupResult>(() =>
+    post(`${BASE}/groups/${encodeURIComponent(chatId)}/rollup`, { days }),
+  )
 }

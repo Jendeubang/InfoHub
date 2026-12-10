@@ -3,7 +3,9 @@ package chatcapture
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -210,6 +212,67 @@ func (h *Handler) SummarizeGroup(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": cand})
+}
+
+// ListArchives 返回当前租户下的日/周/月自动归档列表（支持按 chat_id 和 period_type 筛选）。
+func (h *Handler) ListArchives(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		writeError(c, http.StatusUnauthorized, "tenant required")
+		return
+	}
+	chatID := strings.TrimSpace(c.Query("chat_id"))
+	periodType := strings.TrimSpace(c.Query("period_type"))
+	if periodType != "" && periodType != PeriodDaily && periodType != PeriodWeekly && periodType != PeriodMonthly {
+		writeError(c, http.StatusBadRequest, "period_type must be daily, weekly, or monthly")
+		return
+	}
+	limit := 100
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	items, err := h.store.ListPeriodArchives(ctx, tenantID, chatID, periodType, limit)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"archives": items}})
+}
+
+// RollupGroup 立即对指定群执行日/周/月分层幂等归档刷新（默认回溯最近 35 天覆盖整月）。
+func (h *Handler) RollupGroup(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		writeError(c, http.StatusUnauthorized, "tenant required")
+		return
+	}
+	chatID := strings.TrimSpace(c.Param("chat_id"))
+	gcfg, err := h.store.GetGroupConfig(ctx, tenantID, chatID)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if gcfg == nil {
+		writeError(c, http.StatusNotFound, "group config not found")
+		return
+	}
+	var req RollupRequest
+	_ = c.ShouldBindJSON(&req)
+	days := req.Days
+	if days <= 0 || days > 365 {
+		days = 35
+	}
+	since := time.Now().UTC().AddDate(0, 0, -days)
+	res, err := h.service.RollupGroupArchives(ctx, tenantID, gcfg, since)
+	if err != nil {
+		writeDomainError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
 }
 
 func writeError(c *gin.Context, status int, message string) {

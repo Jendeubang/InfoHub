@@ -33,6 +33,10 @@ const (
 	PublishModeManual = "manual_review"
 	PublishModeAuto   = "auto_publish"
 
+	PeriodDaily   = "daily"
+	PeriodWeekly  = "weekly"
+	PeriodMonthly = "monthly"
+
 	DecisionApprove = "approve"
 	DecisionReject  = "reject"
 )
@@ -40,9 +44,42 @@ const (
 type CandidateStatus string
 type MessageType string
 
-func (Candidate) TableName() string   { return "chat_capture_candidates" }
-func (Cursor) TableName() string      { return "chat_capture_cursors" }
-func (GroupConfig) TableName() string { return "chat_capture_group_config" }
+func (Candidate) TableName() string     { return "chat_capture_candidates" }
+func (Cursor) TableName() string        { return "chat_capture_cursors" }
+func (GroupConfig) TableName() string   { return "chat_capture_group_config" }
+func (PeriodArchive) TableName() string { return "chat_capture_period_archives" }
+
+// PeriodArchive 记录每个群按自然日/自然周/自然月的唯一归档映射，用于免审核幂等覆盖更新。
+type PeriodArchive struct {
+	ID              string    `json:"id" gorm:"column:id;primaryKey;size:36"`
+	TenantID        uint64    `json:"tenant_id" gorm:"column:tenant_id;uniqueIndex:idx_chat_capture_period_unique,priority:1"`
+	ChatID          string    `json:"chat_id" gorm:"column:chat_id;size:128;uniqueIndex:idx_chat_capture_period_unique,priority:2"`
+	GroupName       string    `json:"group_name" gorm:"column:group_name;size:255"`
+	PeriodType      string    `json:"period_type" gorm:"column:period_type;size:16;uniqueIndex:idx_chat_capture_period_unique,priority:3"`
+	PeriodKey       string    `json:"period_key" gorm:"column:period_key;size:32;uniqueIndex:idx_chat_capture_period_unique,priority:4"`
+	TargetKBID      string    `json:"target_kb_id" gorm:"column:target_kb_id;size:64"`
+	KnowledgeID     string    `json:"knowledge_id" gorm:"column:knowledge_id;size:64"`
+	ContentHash     string    `json:"content_hash" gorm:"column:content_hash;size:64"`
+	SummaryMarkdown string    `json:"summary_markdown" gorm:"column:summary_markdown;type:text"`
+	SourceCount     int       `json:"source_count" gorm:"column:source_count"`
+	UpdatedAt       time.Time `json:"updated_at" gorm:"column:updated_at"`
+}
+
+// RollupRequest 触发指定群的日/周/月分层归档刷新请求。
+type RollupRequest struct {
+	Days int `json:"days"`
+}
+
+// RollupResult 返回一次分层归档刷新的统计结果。
+type RollupResult struct {
+	ChatID         string   `json:"chat_id"`
+	GroupName      string   `json:"group_name"`
+	DailyUpdated   int      `json:"daily_updated"`
+	WeeklyUpdated  int      `json:"weekly_updated"`
+	MonthlyUpdated int      `json:"monthly_updated"`
+	Skipped        int      `json:"skipped"`
+	Titles         []string `json:"titles,omitempty"`
+}
 
 // GroupConfig 定义单个群聊的沉淀策略与目标知识库。
 type GroupConfig struct {

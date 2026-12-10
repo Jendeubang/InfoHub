@@ -9,10 +9,81 @@
     </header>
 
     <t-alert theme="info" class="compliance-alert">
-      敏感群（SENSITIVE / RESTRICTED）总结自动强制走本地 LLM；语音消息经本地 Whisper ASR 转写后与文字一并沉淀，未审核候选不会自动公开（除非显式开启自动入库）。
+      敏感群（SENSITIVE / RESTRICTED）总结自动强制走本地 LLM；语音消息经本地 Whisper ASR 转写后与文字一并沉淀。配置「总结纪要 + 免审核自动沉淀」后，系统自动维护「日报 / 周报 / 月报」三级唯一文档（同日/同周/同月增量自动替换更新、无碎片），可直接向知识库提问「这周/这个月群里发生了什么」。
     </t-alert>
 
     <t-tabs v-model="activeTab">
+      <t-tab-panel value="archives" label="日/周/月自动归档">
+        <t-card title="群聊分层幂等归档（日报 / 周报 / 月报）" class="panel">
+          <div class="review-bar">
+            <t-select
+              v-model="archiveGroupFilter"
+              class="filter-wide"
+              placeholder="按群筛选"
+              clearable
+              @change="loadArchives"
+            >
+              <t-option
+                v-for="g in groupConfigs"
+                :key="g.chat_id"
+                :value="g.chat_id"
+                :label="g.group_name || g.chat_id"
+              />
+            </t-select>
+            <t-select
+              v-model="archivePeriodFilter"
+              class="filter"
+              placeholder="周期筛选"
+              clearable
+              @change="loadArchives"
+            >
+              <t-option value="" label="全部周期" />
+              <t-option value="daily" label="群聊日报" />
+              <t-option value="weekly" label="群聊周报" />
+              <t-option value="monthly" label="群聊月报" />
+            </t-select>
+            <t-button
+              theme="primary"
+              variant="outline"
+              :disabled="!archiveGroupFilter"
+              :loading="rollingUp"
+              @click="triggerRollupByChatId(archiveGroupFilter)"
+            >
+              立即刷新该群日/周/月归档
+            </t-button>
+          </div>
+
+          <t-table
+            :data="archives"
+            :columns="archiveColumns"
+            row-key="id"
+            :loading="loadingArchives"
+            empty="暂无自动归档记录。请在「群沉淀策略配置」中将群设为「总结纪要 + 免审核自动沉淀」并触发采集。"
+          >
+            <template #period_type="{ row }">
+              <t-tag :theme="periodTheme(row.period_type)" variant="light">
+                {{ periodLabel(row.period_type) }}
+              </t-tag>
+            </template>
+            <template #group_name="{ row }">
+              <span>{{ row.group_name || row.chat_id }}</span>
+            </template>
+            <template #target_kb_id="{ row }">
+              <span>{{ kbNameMap.get(row.target_kb_id) || row.target_kb_id }}</span>
+            </template>
+            <template #source_count="{ row }">
+              <span>{{ row.source_count }} 条</span>
+            </template>
+            <template #updated_at="{ row }">
+              <span>{{ formatTime(row.updated_at) }}</span>
+            </template>
+            <template #op="{ row }">
+              <t-link theme="primary" @click="openArchivePreview(row)">查看归档内容</t-link>
+            </template>
+          </t-table>
+        </t-card>
+      </t-tab-panel>
+
       <t-tab-panel value="candidates" label="候选采集与审核">
         <t-card title="手动触发采集" class="panel">
           <t-form layout="inline" :data="importForm" @submit="submitImport">
@@ -163,7 +234,8 @@
             <template #op="{ row }">
               <t-space size="small">
                 <t-link theme="primary" @click="openGroupModal(row)">编辑</t-link>
-                <t-link theme="success" @click="triggerSummarize(row)">立即生成总结</t-link>
+                <t-link theme="success" @click="triggerRollup(row)">刷新日/周/月归档</t-link>
+                <t-link theme="default" @click="triggerSummarize(row)">单次总结</t-link>
                 <t-link theme="danger" @click="removeGroup(row)">删除</t-link>
               </t-space>
             </template>
@@ -199,10 +271,17 @@
         </t-form-item>
         <t-form-item label="发布方式">
           <t-select v-model="groupForm.publish_mode">
-            <t-option value="manual_review" label="人工审核后入库（推荐）" />
-            <t-option value="auto_publish" label="自动过滤水聊后直接入库" />
+            <t-option value="auto_publish" label="免审核自动沉淀（自动维护日/周/月唯一归档，推荐）" />
+            <t-option value="manual_review" label="人工审核后入库" />
           </t-select>
         </t-form-item>
+        <t-alert
+          v-if="groupForm.publish_mode === 'auto_publish' && (groupForm.capture_mode === 'summary' || groupForm.capture_mode === 'both')"
+          theme="success"
+          class="modal-tip"
+        >
+          已激活零审核日/周/月分层归档：同日新消息自动覆盖更新当天日报，同步刷新本周周报与本月月报，知识库无重复碎片。
+        </t-alert>
         <t-form-item label="内容密级">
           <t-select v-model="groupForm.sensitivity_level">
             <t-option
@@ -221,6 +300,15 @@
         </t-form-item>
       </t-form>
     </t-dialog>
+
+    <t-dialog
+      v-model:visible="previewVisible"
+      :header="previewTitle"
+      width="720px"
+      :footer="false"
+    >
+      <pre class="archive-preview">{{ previewContent }}</pre>
+    </t-dialog>
   </div>
 </template>
 
@@ -234,20 +322,32 @@ import {
   importChat,
   listCandidates,
   listGroupConfigs,
+  listPeriodArchives,
   reviewCandidates,
   summarizeGroup,
+  triggerGroupRollup,
   upsertGroupConfig,
   type CaptureMode,
   type ChatCandidate,
   type GroupCaptureConfig,
+  type PeriodArchive,
+  type PeriodType,
   type PublishMode,
   type ReviewDecision,
 } from '@/extensions/api/chatCapture'
 
-const activeTab = ref('candidates')
+const activeTab = ref('archives')
 const kbList = ref<KBItem[]>([])
 const groupConfigs = ref<GroupCaptureConfig[]>([])
 const candidates = ref<ChatCandidate[]>([])
+const archives = ref<PeriodArchive[]>([])
+const archiveGroupFilter = ref('')
+const archivePeriodFilter = ref<PeriodType | ''>('')
+const loadingArchives = ref(false)
+const rollingUp = ref(false)
+const previewVisible = ref(false)
+const previewTitle = ref('')
+const previewContent = ref('')
 
 const importForm = reactive<{
   group_id: string
@@ -310,16 +410,27 @@ const candidateColumns = computed(() => [
   { colKey: 'created_at', title: '采集时间', width: 175 },
 ])
 
-const groupColumns = computed(() => [
-  { colKey: 'chat_id', title: '群 ID', width: 170, ellipsis: true },
-  { colKey: 'group_name', title: '群名称', width: 160, ellipsis: true },
+const archiveColumns = computed(() => [
+  { colKey: 'period_type', title: '归档层级', width: 100, cell: 'period_type' },
+  { colKey: 'period_key', title: '时间周期', width: 130 },
+  { colKey: 'group_name', title: '群名称', width: 180, ellipsis: true, cell: 'group_name' },
   { colKey: 'target_kb_id', title: '目标知识库', width: 180, ellipsis: true, cell: 'target_kb_id' },
-  { colKey: 'capture_mode', title: '沉淀模式', width: 120, cell: 'capture_mode' },
+  { colKey: 'source_count', title: '覆盖消息', width: 100, cell: 'source_count' },
+  { colKey: 'knowledge_id', title: '知识库文档 ID', width: 180, ellipsis: true },
+  { colKey: 'updated_at', title: '最后更新', width: 170, cell: 'updated_at' },
+  { colKey: 'op', title: '操作', width: 120, cell: 'op' },
+])
+
+const groupColumns = computed(() => [
+  { colKey: 'chat_id', title: '群 ID', width: 160, ellipsis: true },
+  { colKey: 'group_name', title: '群名称', width: 150, ellipsis: true },
+  { colKey: 'target_kb_id', title: '目标知识库', width: 170, ellipsis: true, cell: 'target_kb_id' },
+  { colKey: 'capture_mode', title: '沉淀模式', width: 110, cell: 'capture_mode' },
   { colKey: 'publish_mode', title: '发布方式', width: 110, cell: 'publish_mode' },
-  { colKey: 'sensitivity_level', title: '密级', width: 100, cell: 'sensitivity_level' },
-  { colKey: 'summary_window_minutes', title: '窗口(分)', width: 90 },
-  { colKey: 'enabled', title: '状态', width: 90, cell: 'enabled' },
-  { colKey: 'op', title: '操作', width: 190, cell: 'op' },
+  { colKey: 'sensitivity_level', title: '密级', width: 95, cell: 'sensitivity_level' },
+  { colKey: 'summary_window_minutes', title: '窗口(分)', width: 85 },
+  { colKey: 'enabled', title: '状态', width: 85, cell: 'enabled' },
+  { colKey: 'op', title: '操作', width: 260, cell: 'op' },
 ])
 
 function onSelectChange(value: string[]) {
@@ -371,6 +482,52 @@ function sensitivityTheme(level: string) {
   return getSensitivityMeta(level).theme
 }
 
+function periodLabel(periodType: string) {
+  const map: Record<string, string> = {
+    daily: '群聊日报',
+    weekly: '群聊周报',
+    monthly: '群聊月报',
+  }
+  return map[periodType] || periodType
+}
+
+function periodTheme(periodType: string) {
+  const map: Record<string, string> = {
+    daily: 'primary',
+    weekly: 'success',
+    monthly: 'warning',
+  }
+  return map[periodType] || 'default'
+}
+
+function formatTime(raw?: string) {
+  if (!raw) return '—'
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return raw
+  return d.toLocaleString('zh-CN', { hour12: false })
+}
+
+function openArchivePreview(row: PeriodArchive) {
+  previewTitle.value = `${periodLabel(row.period_type)} · ${row.group_name || row.chat_id}（${row.period_key}）`
+  previewContent.value = row.summary_markdown || '（无正文内容）'
+  previewVisible.value = true
+}
+
+async function loadArchives() {
+  loadingArchives.value = true
+  try {
+    archives.value = await listPeriodArchives({
+      chat_id: archiveGroupFilter.value || undefined,
+      period_type: archivePeriodFilter.value || undefined,
+      limit: 100,
+    })
+  } catch (error) {
+    MessagePlugin.error((error as Error).message || '加载自动归档失败')
+  } finally {
+    loadingArchives.value = false
+  }
+}
+
 async function loadKBs() {
   try {
     const res = await listKBs()
@@ -408,7 +565,7 @@ async function loadCandidates() {
 }
 
 async function refreshAll() {
-  await Promise.all([loadKBs(), loadGroups(), loadCandidates()])
+  await Promise.all([loadKBs(), loadGroups(), loadCandidates(), loadArchives()])
 }
 
 async function submitImport() {
@@ -425,8 +582,8 @@ async function submitImport() {
       capture_mode: importForm.capture_mode || undefined,
     })
     const count = result?.imported ?? result?.accepted ?? 0
-    MessagePlugin.success(`已采集 ${count} 条有效候选（水聊已自动过滤）`)
-    await loadCandidates()
+    MessagePlugin.success(`采集完成，更新 ${count} 项沉淀记录（水聊已自动过滤）`)
+    await Promise.all([loadCandidates(), loadArchives()])
   } catch (error) {
     MessagePlugin.error((error as Error).message || '采集失败')
   } finally {
@@ -469,7 +626,7 @@ function openGroupModal(row?: GroupCaptureConfig) {
     groupForm.group_name = ''
     groupForm.target_kb_id = kbList.value[0]?.id || ''
     groupForm.capture_mode = 'summary'
-    groupForm.publish_mode = 'manual_review'
+    groupForm.publish_mode = 'auto_publish'
     groupForm.sensitivity_level = 'SENSITIVE'
     groupForm.summary_window_minutes = 120
     groupForm.enabled = true
@@ -502,6 +659,32 @@ async function saveGroup() {
   } finally {
     savingGroup.value = false
   }
+}
+
+async function triggerRollupByChatId(chatId: string) {
+  if (!chatId) return
+  rollingUp.value = true
+  try {
+    const res = await triggerGroupRollup(chatId, 35)
+    const updated = res.daily_updated + res.weekly_updated + res.monthly_updated
+    if (updated > 0) {
+      MessagePlugin.success(
+        `已更新归档：日报 ${res.daily_updated} / 周报 ${res.weekly_updated} / 月报 ${res.monthly_updated}（跳过未变 ${res.skipped}）`,
+      )
+    } else {
+      MessagePlugin.info(`归档已是最新（跳过未变化周期 ${res.skipped} 项）`)
+    }
+    activeTab.value = 'archives'
+    await loadArchives()
+  } catch (error) {
+    MessagePlugin.error((error as Error).message || '刷新日/周/月归档失败')
+  } finally {
+    rollingUp.value = false
+  }
+}
+
+async function triggerRollup(row: GroupCaptureConfig) {
+  await triggerRollupByChatId(row.chat_id)
 }
 
 async function triggerSummarize(row: GroupCaptureConfig) {
@@ -547,4 +730,17 @@ onMounted(refreshAll)
 .content-text { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow-y: auto; }
 .asr { color: var(--td-text-color-secondary); font-size: 12px; }
 .reason-hint { color: var(--td-warning-color); font-size: 12px; }
+.modal-tip { margin: 4px 0 12px; }
+.archive-preview {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 65vh;
+  overflow-y: auto;
+  background: var(--td-bg-color-secondarycontainer);
+  padding: 14px 16px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+}
 </style>

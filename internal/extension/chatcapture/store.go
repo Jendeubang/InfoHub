@@ -51,9 +51,9 @@ type Store struct {
 
 func NewStore(db *gorm.DB) *Store {
 	s := &Store{db: db}
-	// 仅在 SQLite 单测场景自动建表；PostgreSQL 生产由版本化迁移 000158/000161 管控，避免重复唯一索引冲突。
+	// 仅在 SQLite 单测场景自动建表；PostgreSQL 生产由版本化迁移 000158/000161/000164 管控，避免重复唯一索引冲突。
 	if db != nil && db.Dialector.Name() == "sqlite" {
-		_ = db.AutoMigrate(&Candidate{}, &Cursor{}, &GroupConfig{})
+		_ = db.AutoMigrate(&Candidate{}, &Cursor{}, &GroupConfig{}, &PeriodArchive{})
 	}
 	return s
 }
@@ -165,8 +165,14 @@ func (s *Store) UpsertCandidates(ctx context.Context, tenantID uint64, kbID stri
 			case err == nil:
 				// 若旧语音记录曾缺转写文本，现补齐了 ASRText 则回填更新。
 				if existing.MessageType == MessageVoice && strings.TrimSpace(existing.ASRText) == "" && strings.TrimSpace(c.ASRText) != "" {
+					updates := map[string]any{"asr_text": c.ASRText, "updated_at": now}
+					if c.Status == CandidateApproved && existing.Status == CandidatePending {
+						updates["status"] = CandidateApproved
+						updates["reviewer"] = c.Reviewer
+						updates["reason"] = c.Reason
+					}
 					_ = tx.Model(&Candidate{}).Where("id = ?", existing.ID).
-						Updates(map[string]any{"asr_text": c.ASRText, "updated_at": now}).Error
+						Updates(updates).Error
 				}
 				continue
 			case !errors.Is(err, gorm.ErrRecordNotFound):
@@ -247,5 +253,116 @@ func (s *Store) MarkDecision(ctx context.Context, tenantID uint64, ids []string,
 		Where("tenant_id = ? AND id IN ?", tenantID, ids).
 		Updates(map[string]any{
 			"status": status, "reviewer": reviewer, "reason": reason, "updated_at": time.Now().UTC(),
+		}).Error
+}
+
+// ListGroupMessagesSince 返回指定群自 since 起的全部原始非受控消息（文字 + 语音），供日/周/月分层归档使用。
+func (s *Store) ListGroupMessagesSince(ctx context.Context, tenantID uint64, groupID string, since time.Time) ([]Candidate, error) {
+	if s.db == nil {
+		return nil, nil
+	}
+	q := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND group_id = ? AND record_kind = ? AND blocked = ?",
+			tenantID, groupID, RecordKindMessage, false)
+	if !since.IsZero() {
+		q = q.Where("created_at >= ?", since)
+	}
+	var out []Candidate
+	err := q.Order("created_at ASC, id ASC").Limit(5000).Find(&out).Error
+	return out, err
+}
+
+func (s *Store) GetPeriodArchive(ctx context.Context, tenantID uint64, chatID, periodType, periodKey string) (*PeriodArchive, error) {
+	if s.db == nil {
+		return nil, nil
+	}
+	var row PeriodArchive
+	err := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND chat_id = ? AND period_type = ? AND period_key = ?",
+			tenantID, chatID, periodType, periodKey).
+		First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (s *Store) UpsertPeriodArchive(ctx context.Context, archive *PeriodArchive) error {
+	if s.db == nil || archive == nil {
+		return fmt.Errorf("chatcapture: nil database or archive")
+	}
+	if strings.TrimSpace(archive.ID) == "" {
+		archive.ID = newID()
+	}
+	archive.UpdatedAt = time.Now().UTC()
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "tenant_id"}, {Name: "chat_id"}, {Name: "period_type"}, {Name: "period_key"},
+		},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"group_name", "target_kb_id", "knowledge_id", "content_hash",
+			"summary_markdown", "source_count", "updated_at",
+		}),
+	}).Create(archive).Error
+}
+
+func (s *Store) ListPeriodArchives(ctx context.Context, tenantID uint64, chatID, periodType string, limit int) ([]PeriodArchive, error) {
+	if s.db == nil {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	q := s.db.WithContext(ctx).Model(&PeriodArchive{}).Where("tenant_id = ?", tenantID)
+	if strings.TrimSpace(chatID) != "" {
+		q = q.Where("chat_id = ?", strings.TrimSpace(chatID))
+	}
+	if strings.TrimSpace(periodType) != "" {
+		q = q.Where("period_type = ?", strings.TrimSpace(periodType))
+	}
+	var out []PeriodArchive
+	err := q.Order("period_key DESC, updated_at DESC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+func (s *Store) ListPeriodArchivesByKeys(ctx context.Context, tenantID uint64, chatID, periodType string, keys []string) ([]PeriodArchive, error) {
+	if s.db == nil || len(keys) == 0 {
+		return nil, nil
+	}
+	var out []PeriodArchive
+	err := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND chat_id = ? AND period_type = ? AND period_key IN ?",
+			tenantID, chatID, periodType, keys).
+		Order("period_key ASC").
+		Find(&out).Error
+	return out, err
+}
+
+func (s *Store) ListPeriodArchivesByPrefix(ctx context.Context, tenantID uint64, chatID, periodType, keyPrefix string) ([]PeriodArchive, error) {
+	if s.db == nil || strings.TrimSpace(keyPrefix) == "" {
+		return nil, nil
+	}
+	var out []PeriodArchive
+	err := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND chat_id = ? AND period_type = ? AND period_key LIKE ?",
+			tenantID, chatID, periodType, keyPrefix+"%").
+		Order("period_key ASC").
+		Find(&out).Error
+	return out, err
+}
+
+// ApplyDocSensitivity 将群策略密级同步落入 doc_lifecycle（如存在），保证检索和混合路由守卫生效。
+func (s *Store) ApplyDocSensitivity(ctx context.Context, tenantID uint64, knowledgeID string, level types.SensitivityLevel) {
+	if s.db == nil || strings.TrimSpace(knowledgeID) == "" || level == "" {
+		return
+	}
+	_ = s.db.WithContext(ctx).Table("doc_lifecycle").
+		Where("tenant_id = ? AND knowledge_id = ?", tenantID, knowledgeID).
+		Updates(map[string]any{
+			"sensitivity_level": string(level),
+			"updated_at":        time.Now().UTC(),
 		}).Error
 }

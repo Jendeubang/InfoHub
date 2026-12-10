@@ -3,8 +3,12 @@ package chatcapture
 import (
 	"context"
 	"errors"
+	"fmt"
 	"mime/multipart"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -14,16 +18,36 @@ import (
 
 type fakeKnowledge struct {
 	interfaces.KnowledgeService
-	calls int
-	kbIDs []string
+	mu        sync.Mutex
+	calls     int
+	kbIDs     []string
+	fileNames []string
+	liveDocs  map[string]string
+	deleted   []string
 }
 
 func (f *fakeKnowledge) CreateKnowledgeFromFile(_ context.Context, kbID string, _ *multipart.FileHeader,
-	_ map[string]string, _ *bool, _ string, _ []string, _ string, _ *types.KnowledgeProcessOverrides,
+	_ map[string]string, _ *bool, customFileName string, _ []string, _ string, _ *types.KnowledgeProcessOverrides,
 ) (*types.Knowledge, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
+	id := fmt.Sprintf("knowledge-test-%d", f.calls)
 	f.kbIDs = append(f.kbIDs, kbID)
-	return &types.Knowledge{ID: "knowledge-test"}, nil
+	f.fileNames = append(f.fileNames, customFileName)
+	if f.liveDocs == nil {
+		f.liveDocs = make(map[string]string)
+	}
+	f.liveDocs[id] = customFileName
+	return &types.Knowledge{ID: id}, nil
+}
+
+func (f *fakeKnowledge) DeleteKnowledge(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, id)
+	delete(f.liveDocs, id)
+	return nil
 }
 
 type sourceFunc func(context.Context, uint64, string, int) ([]Candidate, error)
@@ -198,14 +222,23 @@ func TestImportNonAutoGroupStaysPending(t *testing.T) {
 }
 
 type fakeSummarizer struct {
-	calls int
-	level types.SensitivityLevel
+	calls       int
+	periodCalls int
+	level       types.SensitivityLevel
 }
 
 func (f *fakeSummarizer) Summarize(_ context.Context, _ uint64, groupName string, level types.SensitivityLevel, messages []Candidate) (string, error) {
 	f.calls++
 	f.level = level
-	return "## 群聊纪要：" + groupName + "\n- 共整理消息若干条", nil
+	return fmt.Sprintf("## 群聊纪要：%s\n- 共整理消息 %d 条", groupName, len(messages)), nil
+}
+
+func (f *fakeSummarizer) SummarizePeriod(
+	_ context.Context, _ uint64, groupName, periodType, periodLabel string, level types.SensitivityLevel, children []PeriodArchive,
+) (string, error) {
+	f.periodCalls++
+	f.level = level
+	return fmt.Sprintf("## %s 周期总结（%s · %s）\n- 合并 %d 份日报", groupName, periodType, periodLabel, len(children)), nil
 }
 
 func TestNormalizeMsgIDContentHashDedup(t *testing.T) {
@@ -300,18 +333,23 @@ func TestDualModeSummaryAndBothWithGroupConfig(t *testing.T) {
 	}
 
 	n, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "group-summary", Hours: 6})
-	if err != nil || n != 1 {
-		t.Fatalf("summary mode import n=%d err=%v", n, err)
+	if err != nil || n != 3 { // 1 日报 + 1 周报 + 1 月报
+		t.Fatalf("summary auto rollup import n=%d err=%v want 3", n, err)
 	}
-	if sum.calls != 1 || sum.level != types.SensitivitySensitive {
-		t.Fatalf("summarizer calls=%d level=%s", sum.calls, sum.level)
+	if sum.calls != 1 || sum.periodCalls != 2 || sum.level != types.SensitivitySensitive {
+		t.Fatalf("summarizer calls=%d periodCalls=%d level=%s", sum.calls, sum.periodCalls, sum.level)
 	}
-	if knowledge.calls != 1 || knowledge.kbIDs[0] != "kb-quality-01" {
-		t.Fatalf("expected auto-publish summary to kb-quality-01, calls=%d kbs=%v", knowledge.calls, knowledge.kbIDs)
+	if knowledge.calls != 3 || knowledge.kbIDs[0] != "kb-quality-01" {
+		t.Fatalf("expected 3 hierarchical archive docs to kb-quality-01, calls=%d kbs=%v", knowledge.calls, knowledge.kbIDs)
 	}
-	items, _ := store.List(ctx, DefaultTenantID, "", "group-summary", 0)
-	if len(items) != 1 || items[0].RecordKind != RecordKindSummary || items[0].Status != CandidateApproved {
-		t.Fatalf("unexpected summary candidate: %+v", items)
+	// 免审核模式下待审队列应为空
+	pending, _ := store.List(ctx, DefaultTenantID, CandidatePending, "group-summary", 0)
+	if len(pending) != 0 {
+		t.Fatalf("expected 0 pending candidates in auto rollup mode, got %d", len(pending))
+	}
+	archives, err := store.ListPeriodArchives(ctx, DefaultTenantID, "group-summary", "", 10)
+	if err != nil || len(archives) != 3 {
+		t.Fatalf("expected 3 period archives (daily/weekly/monthly), got %d err=%v", len(archives), err)
 	}
 
 	// 2) 配置群策略：both 双模式 + 人工审核（同时产生逐条记录 + 总结记录，均待审不自动发布）
@@ -364,5 +402,134 @@ func TestDuplicateApproveRejected(t *testing.T) {
 	})
 	if !errors.Is(err, ErrAlreadyApproved) || knowledge.calls != 1 {
 		t.Fatalf("second approve err=%v calls=%d want ErrAlreadyApproved, 1", err, knowledge.calls)
+	}
+}
+
+func TestHierarchicalRollupIdempotencyAndInPlaceReplacement(t *testing.T) {
+	loc := archiveLocation()
+	day1Morning := time.Date(2026, 12, 8, 9, 30, 0, 0, loc)    // 2026-W50 周二
+	day1Afternoon := time.Date(2026, 12, 8, 15, 10, 0, 0, loc) // 同一天下午
+	day2Morning := time.Date(2026, 12, 9, 10, 0, 0, 0, loc)    // 2026-W50 周三（同周同月）
+
+	var batch []Candidate
+	svc, store, knowledge := newTestService(t, sourceFunc(func(_ context.Context, _ uint64, _ string, _ int) ([]Candidate, error) {
+		return batch, nil
+	}))
+	sum := &fakeSummarizer{}
+	svc.SetSummarizer(sum)
+	ctx := context.Background()
+
+	if err := store.UpsertGroupConfig(ctx, &GroupConfig{
+		ChatID:           "wrlcnbRQAA-demo",
+		TenantID:         DefaultTenantID,
+		GroupName:        "邦邦技术有限公司",
+		TargetKBID:       "kb-bangbang",
+		CaptureMode:      CaptureModeSummary,
+		PublishMode:      PublishModeAuto,
+		SensitivityLevel: types.SensitivityInternal,
+		Enabled:          true,
+	}); err != nil {
+		t.Fatalf("upsert group config: %v", err)
+	}
+
+	// Round 1: Day 1 上午新增 1 条消息 -> 生成 1 日报 + 1 周报 + 1 月报
+	batch = []Candidate{
+		{GroupID: "wrlcnbRQAA-demo", MsgID: "d1-m1", Sender: "张三", MessageType: MessageText, Text: "企微知识中台第一期已完成混合部署验收。", CreatedAt: day1Morning},
+	}
+	n1, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "wrlcnbRQAA-demo", Hours: 24})
+	if err != nil || n1 != 3 {
+		t.Fatalf("round1 n=%d err=%v want 3", n1, err)
+	}
+	if len(knowledge.liveDocs) != 3 || len(knowledge.deleted) != 0 {
+		t.Fatalf("round1 live=%d deleted=%d want 3,0", len(knowledge.liveDocs), len(knowledge.deleted))
+	}
+	var hasDailyTitle, hasWeeklyTitle, hasMonthlyTitle bool
+	for _, fn := range knowledge.liveDocs {
+		if strings.Contains(fn, "【群聊日报】邦邦技术有限公司-2026-12-08") {
+			hasDailyTitle = true
+		}
+		if strings.Contains(fn, "【群聊周报】邦邦技术有限公司-2026年第50周(12.07~12.13)") {
+			hasWeeklyTitle = true
+		}
+		if strings.Contains(fn, "【群聊月报】邦邦技术有限公司-2026年12月") {
+			hasMonthlyTitle = true
+		}
+	}
+	if !hasDailyTitle || !hasWeeklyTitle || !hasMonthlyTitle {
+		t.Fatalf("unexpected archive filenames: %+v", knowledge.liveDocs)
+	}
+
+	// Round 2: 重复拉取同一批消息 -> 100% 哈希幂等跳过（0 新文档、0 删除、0 新增 LLM 调用）
+	prevCalls, prevSum := knowledge.calls, sum.calls
+	n2, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "wrlcnbRQAA-demo", Hours: 24})
+	if err != nil || n2 != 0 {
+		t.Fatalf("round2 idempotent n=%d err=%v want 0", n2, err)
+	}
+	if knowledge.calls != prevCalls || sum.calls != prevSum || len(knowledge.deleted) != 0 {
+		t.Fatalf("round2 should skip completely: kbCalls=%d->%d sumCalls=%d->%d deleted=%d",
+			prevCalls, knowledge.calls, prevSum, sum.calls, len(knowledge.deleted))
+	}
+
+	// Round 3: Day 1 下午新增 1 条语音转写 -> 同天日报/本周周报/本月月报原位替换更新，旧 3 份文档被自动删除，KB 仍严格只有 3 份活文档
+	batch = append(batch, Candidate{
+		GroupID: "wrlcnbRQAA-demo", MsgID: "d1-v2", Sender: "李四", MessageType: MessageVoice,
+		ASRText: "下周一上午十点安排全体部门培训知识库检索用法。", CreatedAt: day1Afternoon,
+	})
+	n3, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "wrlcnbRQAA-demo", Hours: 24})
+	if err != nil || n3 != 3 {
+		t.Fatalf("round3 in-place replace n=%d err=%v want 3", n3, err)
+	}
+	if len(knowledge.liveDocs) != 3 || len(knowledge.deleted) != 3 {
+		t.Fatalf("round3 live=%d deleted=%d want 3,3 (zero fragments)", len(knowledge.liveDocs), len(knowledge.deleted))
+	}
+
+	// Round 4: Day 2（同周同月）新增消息 -> 新增 Day 2 日报，并覆盖更新本周周报与本月月报，KB 严格为 4 份活文档（2日报+1周报+1月报）
+	batch = []Candidate{
+		{GroupID: "wrlcnbRQAA-demo", MsgID: "d2-m1", Sender: "王五", MessageType: MessageText, Text: "生产环境 Whisper ASR 容器已上线，语音转写耗时小于 2 秒。", CreatedAt: day2Morning},
+	}
+	n4, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "wrlcnbRQAA-demo", Hours: 24})
+	if err != nil || n4 != 3 { // 1 新日报 + 1 更新周报 + 1 更新月报
+		t.Fatalf("round4 day2 rollup n=%d err=%v want 3", n4, err)
+	}
+	if len(knowledge.liveDocs) != 4 || len(knowledge.deleted) != 5 { // 旧周报+旧月报再删 2 份
+		t.Fatalf("round4 live=%d deleted=%d want 4,5", len(knowledge.liveDocs), len(knowledge.deleted))
+	}
+	weeklyArchive, err := store.GetPeriodArchive(ctx, DefaultTenantID, "wrlcnbRQAA-demo", PeriodWeekly, "2026-W50")
+	if err != nil || weeklyArchive == nil || weeklyArchive.SourceCount != 3 {
+		t.Fatalf("expected weekly archive source_count=3, got %+v err=%v", weeklyArchive, err)
+	}
+}
+
+func TestRollupHandlesDelayedVoiceASRBackfill(t *testing.T) {
+	loc := archiveLocation()
+	ts := time.Date(2026, 12, 10, 11, 0, 0, 0, loc)
+	var asrText string
+
+	svc, store, knowledge := newTestService(t, sourceFunc(func(_ context.Context, _ uint64, _ string, _ int) ([]Candidate, error) {
+		return []Candidate{
+			{GroupID: "group-asr", MsgID: "voice-delay-1", Sender: "赵六", MessageType: MessageVoice, ASRText: asrText, CreatedAt: ts},
+		}, nil
+	}))
+	ctx := context.Background()
+	_ = store.UpsertGroupConfig(ctx, &GroupConfig{
+		ChatID: "group-asr", TenantID: DefaultTenantID, GroupName: "语音测试群", TargetKBID: "kb-asr",
+		CaptureMode: CaptureModeSummary, PublishMode: PublishModeAuto, SensitivityLevel: types.SensitivitySensitive, Enabled: true,
+	})
+
+	// Round 1: 语音尚未完成转写 -> 暂不生成空归档
+	n1, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "group-asr", Hours: 24})
+	if err != nil || n1 != 0 || len(knowledge.liveDocs) != 0 {
+		t.Fatalf("round1 pending voice n=%d live=%d err=%v", n1, len(knowledge.liveDocs), err)
+	}
+
+	// Round 2: ASR 转写文本回填 -> 自动翻转为已归档并触发日/周/月分层归档
+	asrText = "研发例会决定本周五冻结发布分支并做全量回归。"
+	n2, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "group-asr", Hours: 24})
+	if err != nil || n2 != 3 || len(knowledge.liveDocs) != 3 {
+		t.Fatalf("round2 backfilled voice n=%d live=%d err=%v", n2, len(knowledge.liveDocs), err)
+	}
+	pending, _ := store.List(ctx, DefaultTenantID, CandidatePending, "group-asr", 0)
+	if len(pending) != 0 {
+		t.Fatalf("expected 0 pending after ASR backfill, got %d", len(pending))
 	}
 }

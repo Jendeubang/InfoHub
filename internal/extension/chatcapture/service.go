@@ -241,9 +241,54 @@ func (s *Service) Import(ctx context.Context, tenantID uint64, req ImportRequest
 		groupName = gcfg.GroupName
 	}
 
-	// 纯总结模式（summary）：仅产出结构化知识纪要候选，不把零散原始消息写入候选审核队列，避免队列污染。
+	// 纯总结模式（summary）：
+	// - 开启自动发布（auto_publish）时，走「日/周/月分层幂等归档」：原始有效消息直接落库标记已归档（不污染待审队列），
+	//   自动生成/覆盖更新当天日报、本周周报、本月月报，做到零人工审核、无重复碎片；
+	// - 人工审核（manual_review）时，保持原有待审总结候选流程。
 	if captureMode == CaptureModeSummary {
-		cand, sumErr := s.summarizeCandidates(ctx, tenantID, groupID, groupName, kbID, sensitivity, hours, autoPublish, clean)
+		if autoPublish {
+			for i := range clean {
+				if clean[i].Blocked || clean[i].Status == CandidateBlocked {
+					continue
+				}
+				if clean[i].MessageType == MessageVoice && strings.TrimSpace(clean[i].ASRText) == "" {
+					continue
+				}
+				clean[i].Status = CandidateApproved
+				clean[i].Reviewer = "system:auto_archive"
+				clean[i].Reason = "auto_archive:period_rollup"
+			}
+			if _, _, err := s.store.UpsertCandidates(ctx, tenantID, kbID, clean); err != nil {
+				return 0, err
+			}
+			effectiveCfg := gcfg
+			if effectiveCfg == nil {
+				effectiveCfg = &GroupConfig{
+					ChatID:           groupID,
+					TenantID:         tenantID,
+					GroupName:        groupName,
+					TargetKBID:       kbID,
+					SensitivityLevel: sensitivity,
+					CaptureMode:      CaptureModeSummary,
+					PublishMode:      PublishModeAuto,
+					Enabled:          true,
+				}
+			} else {
+				cp := *effectiveCfg
+				cp.TargetKBID = kbID
+				cp.GroupName = groupName
+				cp.SensitivityLevel = sensitivity
+				effectiveCfg = &cp
+			}
+			since := computeRollupSince(hours, clean)
+			res, rErr := s.RollupGroupArchives(ctx, tenantID, effectiveCfg, since)
+			if rErr != nil {
+				return 0, rErr
+			}
+			return res.DailyUpdated + res.WeeklyUpdated + res.MonthlyUpdated, nil
+		}
+
+		cand, sumErr := s.summarizeCandidates(ctx, tenantID, groupID, groupName, kbID, sensitivity, hours, false, clean)
 		if sumErr != nil {
 			return 0, sumErr
 		}
@@ -289,17 +334,58 @@ func (s *Service) Import(ctx context.Context, tenantID uint64, req ImportRequest
 		}
 	}
 
-	// 模式 2：双模式（both）同时保留逐条记录与窗口总结纪要。
+	// 模式 2：双模式（both）同时保留逐条记录与总结归档；自动发布时走日/周/月分层幂等归档避免碎片。
 	if captureMode == CaptureModeBoth {
-		cand, sumErr := s.SummarizeWindow(ctx, tenantID, groupID, groupName, kbID, sensitivity, hours, autoPublish)
-		if sumErr != nil {
-			logger.Warnf(ctx, "[ChatCapture] window summary generation failed for group %s: %v", groupID, sumErr)
-		} else if cand != nil {
-			created++
+		if autoPublish {
+			effectiveCfg := gcfg
+			if effectiveCfg == nil {
+				effectiveCfg = &GroupConfig{
+					ChatID:           groupID,
+					TenantID:         tenantID,
+					GroupName:        groupName,
+					TargetKBID:       kbID,
+					SensitivityLevel: sensitivity,
+					CaptureMode:      CaptureModeBoth,
+					PublishMode:      PublishModeAuto,
+					Enabled:          true,
+				}
+			} else {
+				cp := *effectiveCfg
+				cp.TargetKBID = kbID
+				cp.GroupName = groupName
+				cp.SensitivityLevel = sensitivity
+				effectiveCfg = &cp
+			}
+			if res, rErr := s.RollupGroupArchives(ctx, tenantID, effectiveCfg, computeRollupSince(hours, clean)); rErr != nil {
+				logger.Warnf(ctx, "[ChatCapture] hierarchical rollup failed for group %s: %v", groupID, rErr)
+			} else if res != nil {
+				created += res.DailyUpdated + res.WeeklyUpdated + res.MonthlyUpdated
+			}
+		} else {
+			cand, sumErr := s.SummarizeWindow(ctx, tenantID, groupID, groupName, kbID, sensitivity, hours, false)
+			if sumErr != nil {
+				logger.Warnf(ctx, "[ChatCapture] window summary generation failed for group %s: %v", groupID, sumErr)
+			} else if cand != nil {
+				created++
+			}
 		}
 	}
 
 	return created, nil
+}
+
+func computeRollupSince(hours int, items []Candidate) time.Time {
+	lookback := maxInt(7*24, hours+24)
+	since := time.Now().UTC().Add(-time.Duration(lookback) * time.Hour)
+	for _, it := range items {
+		if !it.CreatedAt.IsZero() {
+			dayStart := it.CreatedAt.UTC().Add(-24 * time.Hour)
+			if dayStart.Before(since) {
+				since = dayStart
+			}
+		}
+	}
+	return since
 }
 
 // SummarizeWindow 聚合指定群在最近 hours 小时内的全部有效文字 + 语音转写内容，
@@ -455,15 +541,23 @@ func (s *Service) Review(ctx context.Context, tenantID uint64, req ReviewRequest
 	if len(items) == 1 && items[0].RecordKind == RecordKindSummary {
 		prefix = "群聊总结沉淀"
 	}
-	title := fmt.Sprintf("%s-%s-%s", prefix, items[0].GroupID, time.Now().Format("20060102-150405"))
+	titleGroup := items[0].GroupID
+	if gcfg, _ := s.store.GetGroupConfig(ctx, tenantID, items[0].GroupID); gcfg != nil && strings.TrimSpace(gcfg.GroupName) != "" {
+		titleGroup = sanitizeArchiveTitlePart(gcfg.GroupName)
+	}
+	title := fmt.Sprintf("%s-%s-%s", prefix, titleGroup, time.Now().In(archiveLocation()).Format("20060102-150405"))
 	bodyMD := renderMarkdown(items, reviewer)
 	filename, header, err := markdownFileHeader(title, bodyMD)
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.knowledge.CreateKnowledgeFromFile(ctx, targetKB, header, nil, nil,
-		filename, nil, channelChatCapture, nil); err != nil {
+	createdDoc, err := s.knowledge.CreateKnowledgeFromFile(ctx, targetKB, header, nil, nil,
+		filename, nil, channelChatCapture, nil)
+	if err != nil {
 		return "", err
+	}
+	if createdDoc != nil {
+		s.store.ApplyDocSensitivity(ctx, tenantID, createdDoc.ID, items[0].SensitivityLevel)
 	}
 	if err := s.store.MarkDecision(ctx, tenantID, req.CandidateIDs, CandidateApproved, reviewer, req.Reason); err != nil {
 		return "", err
@@ -487,6 +581,71 @@ func (h *HybridLLMSummarizer) Summarize(
 	if h == nil || h.modelSvc == nil || len(messages) == 0 {
 		return "", fmt.Errorf("model service unavailable")
 	}
+
+	loc := archiveLocation()
+	var transcript strings.Builder
+	for i, m := range messages {
+		kind := "文字"
+		body := strings.TrimSpace(m.Text)
+		if m.MessageType == MessageVoice {
+			kind = "语音转写"
+			body = strings.TrimSpace(m.ASRText)
+		}
+		fmt.Fprintf(&transcript, "%d. [%s] %s (%s): %s\n", i+1, m.CreatedAt.In(loc).Format("2006-01-02 15:04"), m.Sender, kind, body)
+	}
+	prompt := fmt.Sprintf(
+		"你是企业知识中台知识提炼助手。请将以下企微群「%s」的聊天记录（包含文字与语音转写）整理为一篇结构化 Markdown 知识沉淀文档。\n"+
+			"要求：\n1. 忽略无意义寒暄，只保留有复用价值的业务结论、技术参数、进度变动、风险决策与问题排查经验；\n"+
+			"2. 按「## 核心结论」「## 关键事件与决策」「## 待办与责任人」「## 关键问答 (FAQ)」四部分输出，保留具体日期、项目名、数值和责任人；\n"+
+			"3. 严禁编造原文中不存在的数据或结论。\n\n原始群聊记录：\n%s",
+		groupName, transcript.String(),
+	)
+	return h.callChatModel(ctx, tenantID, level,
+		"你是一名严谨的企业知识整理专家，输出干净、重点突出、便于语义与时间检索的 Markdown。",
+		prompt,
+	)
+}
+
+// SummarizePeriod 将同群多份下级日报汇总提炼为周报或月报，同样严格遵守 Stage 2 混合部署密级路由。
+func (h *HybridLLMSummarizer) SummarizePeriod(
+	ctx context.Context,
+	tenantID uint64,
+	groupName, periodType, periodLabel string,
+	level types.SensitivityLevel,
+	childArchives []PeriodArchive,
+) (string, error) {
+	if h == nil || h.modelSvc == nil || len(childArchives) == 0 {
+		return "", fmt.Errorf("model service unavailable")
+	}
+	kindName := "周报"
+	if periodType == PeriodMonthly {
+		kindName = "月报"
+	}
+	var corpus strings.Builder
+	for _, c := range childArchives {
+		excerpt := stripArchiveBanner(c.SummaryMarkdown)
+		if len([]rune(excerpt)) > 1800 {
+			excerpt = string([]rune(excerpt)[:1800]) + "\n...(已截断)"
+		}
+		fmt.Fprintf(&corpus, "### 日期 %s（有效消息 %d 条）\n%s\n\n", c.PeriodKey, c.SourceCount, excerpt)
+	}
+	prompt := fmt.Sprintf(
+		"你是企业知识中台知识汇总助手。请基于企微群「%s」在 %s 期间的每日群聊日报，汇总生成一份高信息密度的「群聊%s」。\n"+
+			"使用场景：员工可能一星期或一个月未查看该群，希望通过向知识库提问「这周/这个月群里发生了什么」一次性掌握全部关键进展。\n"+
+			"要求：\n1. 合并重复讨论，提炼最终落地结论与状态变化，明确标出事件发生的日期与责任人；\n"+
+			"2. 按「## 周期总览」「## 关键进展与决策（按时间线）」「## 风险与未决事项」「## 待办跟踪」四部分输出；\n"+
+			"3. 严禁编造原材料中未提及的数据、人名或结论。\n\n每日归档汇总材料：\n%s",
+		groupName, periodLabel, kindName, corpus.String(),
+	)
+	return h.callChatModel(ctx, tenantID, level,
+		"你是一名严谨的企业知识中台编辑，擅长将多日零散讨论提炼为清晰、可回溯的周报和月报。",
+		prompt,
+	)
+}
+
+func (h *HybridLLMSummarizer) callChatModel(
+	ctx context.Context, tenantID uint64, level types.SensitivityLevel, systemPrompt, userPrompt string,
+) (string, error) {
 	mCtx := types.WithExecutionTenant(ctx, tenantID)
 	mCtx, st := types.WithHybridRoutingState(mCtx)
 	st.SetPhaseA(level, nil, false, "")
@@ -517,27 +676,9 @@ func (h *HybridLLMSummarizer) Summarize(
 	if err != nil {
 		return "", err
 	}
-
-	var transcript strings.Builder
-	for i, m := range messages {
-		kind := "文字"
-		body := strings.TrimSpace(m.Text)
-		if m.MessageType == MessageVoice {
-			kind = "语音转写"
-			body = strings.TrimSpace(m.ASRText)
-		}
-		fmt.Fprintf(&transcript, "%d. [%s] %s (%s): %s\n", i+1, m.CreatedAt.Format("01-02 15:04"), m.Sender, kind, body)
-	}
-	prompt := fmt.Sprintf(
-		"你是企业知识中台知识提炼助手。请将以下企微群「%s」的聊天记录（包含文字与语音转写）整理为一篇结构化 Markdown 知识沉淀文档。\n"+
-			"要求：\n1. 忽略无意义寒暄，只保留有复用价值的业务结论、技术参数、操作规范与问题排查经验；\n"+
-			"2. 按「## 核心结论」「## 关键问答 (FAQ)」「## 待办与责任人」「## 原始发言溯源」四部分输出；\n"+
-			"3. 严禁编造原文中不存在的数据或结论。\n\n原始群聊记录：\n%s",
-		groupName, transcript.String(),
-	)
 	resp, err := chatModel.Chat(mCtx, []chat.Message{
-		{Role: "system", Content: "你是一名严谨的企业知识整理专家，输出干净、可检索的 Markdown。"},
-		{Role: "user", Content: prompt},
+		{Role: "system", Content: systemPrompt},
+		{Role: "user", Content: userPrompt},
 	}, &chat.ChatOptions{Temperature: 0.2})
 	if err != nil || resp == nil {
 		return "", fmt.Errorf("chat summarize failed: %w", err)
