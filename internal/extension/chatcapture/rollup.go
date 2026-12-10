@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -396,7 +397,11 @@ func (s *Service) upsertPeriodDocument(ctx context.Context, p periodUpsertParams
 		return false, err
 	}
 	if oldKnowledgeID != "" {
-		if delErr := s.knowledge.DeleteKnowledge(ctx, oldKnowledgeID); delErr != nil {
+		delCtx := ctx
+		if granted, gErr := access.WithKBTaskWrite(ctx, &types.KnowledgeBase{ID: p.TargetKBID, TenantID: p.TenantID}, p.TenantID); gErr == nil {
+			delCtx = granted
+		}
+		if delErr := s.knowledge.DeleteKnowledge(delCtx, oldKnowledgeID); delErr != nil {
 			logger.Warnf(ctx, "[ChatCapture] delete superseded archive knowledge %s failed: %v", oldKnowledgeID, delErr)
 		}
 	}

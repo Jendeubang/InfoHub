@@ -133,8 +133,12 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 		return existingKnowledge, types.NewDuplicateFileError(existingKnowledge)
 	}
 
-	// Check storage quota
-	tenantInfo := ctx.Value(types.TenantInfoContextKey).(*types.Tenant)
+	// Check storage quota（后台定时同步/归档协程可能只注入了 TenantIDContextKey，按需回填 TenantInfo）
+	tenantInfo, ctx, err := s.resolveTenantInfoForCreation(ctx, tenantID)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to resolve tenant info: %v", err)
+		return nil, err
+	}
 	if tenantInfo.StorageQuota > 0 && knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
@@ -400,8 +404,12 @@ func (s *knowledgeService) createKnowledgeFromURL(ctx context.Context,
 		return existingKnowledge, types.NewDuplicateURLError(existingKnowledge)
 	}
 
-	// Check storage quota
-	tenantInfo := ctx.Value(types.TenantInfoContextKey).(*types.Tenant)
+	// Check storage quota（后台定时同步/归档协程可能只注入了 TenantIDContextKey，按需回填 TenantInfo）
+	tenantInfo, ctx, err := s.resolveTenantInfoForCreation(ctx, tenantID)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to resolve tenant info: %v", err)
+		return nil, err
+	}
 	if tenantInfo.StorageQuota > 0 && knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
@@ -639,8 +647,12 @@ func (s *knowledgeService) createKnowledgeFromFileURLWithReplacement(
 		return existingKnowledge, types.NewDuplicateURLError(existingKnowledge)
 	}
 
-	// Check storage quota
-	tenantInfo := ctx.Value(types.TenantInfoContextKey).(*types.Tenant)
+	// Check storage quota（后台定时同步/归档协程可能只注入了 TenantIDContextKey，按需回填 TenantInfo）
+	tenantInfo, ctx, err := s.resolveTenantInfoForCreation(ctx, tenantID)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to resolve tenant info: %v", err)
+		return nil, err
+	}
 	if tenantInfo.StorageQuota > 0 && knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
@@ -1502,4 +1514,24 @@ func (s *knowledgeService) triggerManualProcessing(ctx context.Context,
 		}
 	}()
 	return nil
+}
+
+// resolveTenantInfoForCreation 从上下文安全获取租户配额信息；当后台定时任务仅注入
+// TenantIDContextKey 而未经过 HTTP 认证中间件时，按需通过 tenantRepo 回填并写回上下文。
+func (s *knowledgeService) resolveTenantInfoForCreation(
+	ctx context.Context, tenantID uint64,
+) (*types.Tenant, context.Context, error) {
+	if tenantInfo, ok := ctx.Value(types.TenantInfoContextKey).(*types.Tenant); ok && tenantInfo != nil {
+		return tenantInfo, ctx, nil
+	}
+	if s.tenantRepo != nil && tenantID > 0 {
+		tenantInfo, err := s.tenantRepo.GetTenantByID(ctx, tenantID)
+		if err != nil {
+			return nil, ctx, err
+		}
+		if tenantInfo != nil {
+			return tenantInfo, context.WithValue(ctx, types.TenantInfoContextKey, tenantInfo), nil
+		}
+	}
+	return &types.Tenant{ID: tenantID}, ctx, nil
 }

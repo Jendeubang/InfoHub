@@ -291,18 +291,34 @@ def fetch_meetings(req: MeetingsFetchRequest):
     except Exception as exc:
         return {"ok": False, "error": "meeting_list_failed", "detail": str(exc)}
 
-    meetings = listing.get("meetings") or listing.get("meeting_list") or listing.get("data") or []
-    documents = []
-    for mtg in meetings:
+    # 真实 @wecom/cli meeting list 返回 created_meetings 与 attended_meetings，合并去重
+    meetings_raw: List[Any] = []
+    for k in ("created_meetings", "attended_meetings", "meetings", "meeting_list", "data"):
+        arr = listing.get(k)
+        if isinstance(arr, list):
+            meetings_raw.extend(arr)
+    seen_ids = set()
+    meetings = []
+    for mtg in meetings_raw:
         if not isinstance(mtg, dict):
             continue
-        meeting_id = str(mtg.get("meeting_id") or mtg.get("id") or "").strip()
-        if not meeting_id:
+        mid = str(mtg.get("meeting_id") or mtg.get("id") or "").strip()
+        if not mid or mid in seen_ids:
             continue
-        title = str(mtg.get("title") or mtg.get("topic") or f"会议-{meeting_id}").strip()
+        seen_ids.add(mid)
+        meetings.append(mtg)
+
+    documents = []
+    for mtg in meetings:
+        meeting_id = str(mtg.get("meeting_id") or mtg.get("id") or "").strip()
+        sub_meeting_id = str(mtg.get("sub_meeting_id") or "").strip()
+        title = str(mtg.get("subject") or mtg.get("title") or mtg.get("topic") or f"会议-{meeting_id}").strip()
         detail_obj: Dict[str, Any] = {}
         try:
-            detail = run_wecom_cli(["meeting", "get", "--meeting-ids", json.dumps([meeting_id])])
+            id_item: Dict[str, Any] = {"meeting_id": meeting_id}
+            if sub_meeting_id:
+                id_item["sub_meeting_id"] = sub_meeting_id
+            detail = run_wecom_cli(["meeting", "get", "--meeting-ids", json.dumps([id_item])])
             items = detail.get("meetings") or detail.get("meeting_info_list") or []
             if isinstance(items, list) and items and isinstance(items[0], dict):
                 detail_obj = items[0]
@@ -313,8 +329,14 @@ def fetch_meetings(req: MeetingsFetchRequest):
 
         transcript_chunks: List[str] = []
         try:
-            orig = run_wecom_cli(["meeting", "original", "get", "--meeting-id", meeting_id, "--limit", "500"])
+            orig_args = ["meeting", "original", "get", "--meeting-id", meeting_id, "--limit", "500"]
+            if sub_meeting_id:
+                orig_args.extend(["--sub-meeting-id", sub_meeting_id])
+            orig = run_wecom_cli(orig_args)
             if isinstance(orig, dict):
+                orig_data = str(orig.get("original_data") or "").strip()
+                if orig_data:
+                    transcript_chunks.append(orig_data)
                 for key in ("paragraphs", "segments", "records", "transcripts", "items"):
                     arr = orig.get(key)
                     if isinstance(arr, list):
@@ -332,25 +354,40 @@ def fetch_meetings(req: MeetingsFetchRequest):
         except Exception:
             pass
 
-        minutes_text = str(
+        note_parts: List[str] = []
+        todo_parts: List[str] = []
+        for n in detail_obj.get("notes") or []:
+            if isinstance(n, dict):
+                nc = str(n.get("note_content") or "").strip()
+                tc = str(n.get("todo_content") or "").strip()
+                if nc:
+                    note_parts.append(nc)
+                if tc:
+                    todo_parts.append(tc)
+        minutes_text = "\n\n".join(note_parts).strip() or str(
             detail_obj.get("summary")
             or detail_obj.get("minutes")
+            or detail_obj.get("description")
             or detail_obj.get("remark")
             or mtg.get("summary")
             or ""
         ).strip()
-        summary_url = str(detail_obj.get("summary_url") or detail_obj.get("minutes_url") or "").strip()
+        todo_text = "\n\n".join(todo_parts).strip()
+        summary_url = str(detail_obj.get("note_url") or detail_obj.get("summary_url") or detail_obj.get("minutes_url") or "").strip()
         transcript_text = "\n".join(transcript_chunks).strip()
 
-        if not minutes_text and not transcript_text and not summary_url:
+        if not minutes_text and not todo_text and not transcript_text and not summary_url:
             continue
 
+        begin_t = detail_obj.get("begin_time") or mtg.get("begin_time") or detail_obj.get("start_time") or mtg.get("start_time", "")
+        end_t = detail_obj.get("end_time") or mtg.get("end_time") or ""
+        room_loc = detail_obj.get("meeting_room") or detail_obj.get("location") or mtg.get("meeting_room") or mtg.get("location") or "线上会议"
         lines = [
             f"# {title}",
             "",
             f"- 会议 ID：{meeting_id}",
-            f"- 时间：{detail_obj.get('start_time') or mtg.get('start_time', '')} ~ {detail_obj.get('end_time') or mtg.get('end_time', '')}",
-            f"- 地点/会议室：{detail_obj.get('location') or mtg.get('location') or '线上会议'}",
+            f"- 时间：{begin_t} ~ {end_t}",
+            f"- 地点/会议室：{room_loc}",
             "",
         ]
         if summary_url:
@@ -358,6 +395,8 @@ def fetch_meetings(req: MeetingsFetchRequest):
             lines.append("")
         if minutes_text:
             lines.extend(["## 会议纪要 / 备注", "", minutes_text, ""])
+        if todo_text:
+            lines.extend(["## 会议待办事项", "", todo_text, ""])
         if transcript_text:
             lines.extend(["## 语音转写原文", "", transcript_text, ""])
 
@@ -367,13 +406,40 @@ def fetch_meetings(req: MeetingsFetchRequest):
             "title": title,
             "file_name": f"{title}.md",
             "text": "\n".join(lines),
-            "updated_at": str(detail_obj.get("end_time") or mtg.get("end_time") or mtg.get("start_time") or ""),
+            "updated_at": str(end_t or begin_t or ""),
             "metadata": {
                 "meeting_id": meeting_id,
                 "source_system": "wecom_meeting",
             },
         })
     return {"ok": True, "documents": documents}
+
+
+def _collect_disk_children(folder_id_or_url: str, max_files: int, depth: int = 0) -> List[Dict[str, Any]]:
+    args = ["disk", "files", "list", "--scope", "folder_children", "--limit", str(max_files)]
+    if folder_id_or_url.startswith("http://") or folder_id_or_url.startswith("https://"):
+        args.extend(["--url", folder_id_or_url])
+    else:
+        args.extend(["--folder-id", folder_id_or_url])
+    listing = run_wecom_cli(args)
+    items = listing.get("files") or listing.get("file_list") or listing.get("items") or []
+    results: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        itype = str(item.get("type") or "").lower()
+        if itype == "folder" and depth < 2 and len(results) < max_files:
+            fid = str(item.get("id") or "").strip()
+            if fid:
+                try:
+                    results.extend(_collect_disk_children(fid, max_files - len(results), depth + 1))
+                except Exception:
+                    pass
+        else:
+            results.append(item)
+        if len(results) >= max_files:
+            break
+    return results
 
 
 @app.post("/wedrive/fetch", dependencies=[Depends(verify_bearer)])
@@ -383,23 +449,53 @@ def fetch_wedrive(req: WeDriveFetchRequest):
     folder_id = req.folder_id.strip()
     space_id = req.space_id.strip()
 
-    if folder_id:
-        cli_args = ["disk", "files", "list", "--scope", "folder_children", "--limit", str(max_files)]
-        if folder_id.startswith("http://") or folder_id.startswith("https://"):
-            cli_args.extend(["--url", folder_id])
-        else:
-            cli_args.extend(["--folder-id", folder_id])
-    elif space_id:
-        cli_args = ["disk", "files", "search", "--space-keywords", space_id, "--limit", str(max_files)]
-    else:
-        cli_args = ["disk", "files", "list", "--scope", "recent_files", "--limit", str(max_files)]
-
+    files: List[Dict[str, Any]] = []
     try:
-        listing = run_wecom_cli(cli_args)
+        if folder_id:
+            files = _collect_disk_children(folder_id, max_files)
+        elif space_id:
+            if space_id.startswith(("sp", "fi", "http://", "https://")):
+                files = _collect_disk_children(space_id, max_files)
+            else:
+                # 按空间名称先在可见空间中精确/模糊匹配，再拉取该空间下文件
+                sp_list = run_wecom_cli(["disk", "files", "list", "--scope", "visible_spaces", "--limit", "50"])
+                matched_spaces = [
+                    x for x in (sp_list.get("files") or [])
+                    if isinstance(x, dict) and space_id in str(x.get("file_name") or "")
+                ]
+                if matched_spaces:
+                    for sp in matched_spaces:
+                        sid = str(sp.get("id") or sp.get("space_id") or "").strip()
+                        if sid and len(files) < max_files:
+                            files.extend(_collect_disk_children(sid, max_files - len(files)))
+                else:
+                    listing = run_wecom_cli(["disk", "files", "search", "--space-keywords", space_id, "--limit", str(max_files)])
+                    files = listing.get("files") or listing.get("file_list") or listing.get("items") or []
+        else:
+            seen_fids = set()
+            recent = run_wecom_cli(["disk", "files", "list", "--scope", "recent_files", "--limit", str(max_files)])
+            for x in recent.get("files") or []:
+                fid = str(x.get("id") or "")
+                if fid and fid not in seen_fids:
+                    seen_fids.add(fid)
+                    files.append(x)
+            if len(files) < max_files:
+                sp_list = run_wecom_cli(["disk", "files", "list", "--scope", "visible_spaces", "--limit", "20"])
+                for sp in sp_list.get("files") or []:
+                    sid = str(sp.get("id") or sp.get("space_id") or "").strip()
+                    if not sid or len(files) >= max_files:
+                        continue
+                    try:
+                        for x in _collect_disk_children(sid, max_files - len(files)):
+                            fid = str(x.get("id") or "")
+                            if fid and fid not in seen_fids:
+                                seen_fids.add(fid)
+                                files.append(x)
+                    except Exception:
+                        continue
     except Exception as exc:
         return {"ok": False, "error": "wedrive_list_failed", "detail": str(exc)}
 
-    files = listing.get("files") or listing.get("file_list") or listing.get("items") or []
     documents = []
     with tempfile.TemporaryDirectory(prefix="wecom-wd-") as tmp:
         workdir = Path(tmp)
@@ -426,6 +522,7 @@ def fetch_wedrive(req: WeDriveFetchRequest):
                 run_wecom_cli(dl_args, timeout=180)
 
                 out_file: Optional[Path] = None
+                inline_content: Optional[bytes] = None
                 if resp_file.is_file():
                     meta = json.loads(resp_file.read_text(encoding="utf-8"))
                     candidate_path = str(
@@ -435,17 +532,24 @@ def fetch_wedrive(req: WeDriveFetchRequest):
                     ).replace("\\\\?\\", "")
                     if candidate_path and Path(candidate_path).is_file():
                         out_file = Path(candidate_path)
-                if out_file is None:
+                    elif meta.get("file_content"):
+                        inline_content = str(meta["file_content"]).encode("utf-8")
+                if out_file is None and inline_content is None:
                     for p in sub.iterdir():
                         if p.is_file() and p.name != "download.json":
                             out_file = p
                             break
-                if out_file is None or not out_file.is_file():
+                if out_file is not None and out_file.is_file():
+                    size = out_file.stat().st_size
+                    if size == 0 or size > MAX_WEDRIVE_FILE_BYTES:
+                        continue
+                    raw = out_file.read_bytes()
+                elif inline_content:
+                    if len(inline_content) > MAX_WEDRIVE_FILE_BYTES:
+                        continue
+                    raw = inline_content
+                else:
                     continue
-                size = out_file.stat().st_size
-                if size == 0 or size > MAX_WEDRIVE_FILE_BYTES:
-                    continue
-                raw = out_file.read_bytes()
                 documents.append({
                     "external_id": file_id or file_url,
                     "source_type": "wedrive",

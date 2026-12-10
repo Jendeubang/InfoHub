@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -71,9 +72,17 @@ func (s *Service) pollDueConfigs(ctx context.Context) {
 			continue
 		}
 		tCtx := context.WithValue(ctx, types.TenantIDContextKey, cfg.TenantID)
-		if _, sErr := s.SyncConfig(tCtx, cfg.TenantID, cfg.ID); sErr != nil {
-			logger.Warnf(ctx, "[WecomWorkspaceSync] scheduled sync failed config=%s err=%v", cfg.ID, sErr)
-		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Errorf(ctx, "[WecomWorkspaceSync] panic recovered config=%s panic=%v", cfg.ID, r)
+					s.store.UpdateConfigRunStatus(ctx, cfg.ID, "failed", fmt.Sprintf("panic: %v", r))
+				}
+			}()
+			if _, sErr := s.SyncConfig(tCtx, cfg.TenantID, cfg.ID); sErr != nil {
+				logger.Warnf(ctx, "[WecomWorkspaceSync] scheduled sync failed config=%s err=%v", cfg.ID, sErr)
+			}
+		}()
 	}
 }
 
@@ -201,7 +210,11 @@ func (s *Service) SyncConfig(ctx context.Context, tenantID uint64, configID stri
 			continue
 		}
 		if oldKnowledgeID != "" {
-			_ = s.knowledge.DeleteKnowledge(ctx, oldKnowledgeID)
+			delCtx := ctx
+			if granted, gErr := access.WithKBTaskWrite(ctx, &types.KnowledgeBase{ID: cfg.TargetKBID, TenantID: tenantID}, tenantID); gErr == nil {
+				delCtx = granted
+			}
+			_ = s.knowledge.DeleteKnowledge(delCtx, oldKnowledgeID)
 			res.Updated++
 		} else {
 			res.Created++

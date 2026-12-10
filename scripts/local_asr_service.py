@@ -115,7 +115,12 @@ def decode_audio_to_numpy(path: str) -> np.ndarray:
 
 def _run_transcribe_sync(tmp_path: str, language: Optional[str]) -> str:
     audio = decode_audio_to_numpy(tmp_path)
-    segments, _info = get_model().transcribe(audio, language=language if language else None)
+    segments, _info = get_model().transcribe(
+        audio,
+        language=language if language else None,
+        vad_filter=True,
+        condition_on_previous_text=False,
+    )
     return "".join(seg.text for seg in segments).strip()
 
 

@@ -105,14 +105,21 @@ func (s *Service) pollOnce(ctx context.Context) {
 			}
 			tCtx := context.WithValue(ctx, types.TenantIDContextKey, gcfg.TenantID)
 			hours := maxInt(1, (gcfg.SummaryWindowMinutes+59)/60)
-			if _, err := s.Import(tCtx, gcfg.TenantID, ImportRequest{
-				GroupID:     gcfg.ChatID,
-				Hours:       hours,
-				KBID:        gcfg.TargetKBID,
-				CaptureMode: gcfg.CaptureMode,
-			}); err != nil {
-				logger.Warnf(ctx, "[ChatCapture] poll group %s failed: %v", gcfg.ChatID, err)
-			}
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						logger.Errorf(ctx, "[ChatCapture] panic recovered group=%s panic=%v", gcfg.ChatID, r)
+					}
+				}()
+				if _, err := s.Import(tCtx, gcfg.TenantID, ImportRequest{
+					GroupID:     gcfg.ChatID,
+					Hours:       hours,
+					KBID:        gcfg.TargetKBID,
+					CaptureMode: gcfg.CaptureMode,
+				}); err != nil {
+					logger.Warnf(ctx, "[ChatCapture] poll group %s failed: %v", gcfg.ChatID, err)
+				}
+			}()
 		}
 		return
 	}
