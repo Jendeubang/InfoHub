@@ -533,3 +533,26 @@ func TestRollupHandlesDelayedVoiceASRBackfill(t *testing.T) {
 		t.Fatalf("expected 0 pending after ASR backfill, got %d", len(pending))
 	}
 }
+
+func TestParseBridgeSendTimeFormats(t *testing.T) {
+	loc := archiveLocation()
+	cases := []struct {
+		name string
+		raw  any
+		want string
+	}{
+		{"unix_sec_float", float64(1765260184), time.Unix(1765260184, 0).In(loc).Format("2006-01-02 15:04:05")},
+		{"unix_ms_str", "1765260184000", time.Unix(1765260184, 0).In(loc).Format("2006-01-02 15:04:05")},
+		{"cn_local_str", "2026-12-09 14:03:04", "2026-12-09 14:03:04"},
+		{"rfc3339_utc", "2026-12-09T06:03:04Z", "2026-12-09 14:03:04"},
+	}
+	for _, tc := range cases {
+		got, ok := parseBridgeSendTime(tc.raw)
+		if !ok {
+			t.Fatalf("%s: expected ok=true", tc.name)
+		}
+		if gotStr := got.In(loc).Format("2006-01-02 15:04:05"); gotStr != tc.want {
+			t.Fatalf("%s: got %q want %q", tc.name, gotStr, tc.want)
+		}
+	}
+}

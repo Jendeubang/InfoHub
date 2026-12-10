@@ -195,6 +195,9 @@
             <template #status="{ row }">
               <t-tag :theme="statusTheme(row.status)" variant="light">{{ statusLabel(row.status) }}</t-tag>
             </template>
+            <template #created_at="{ row }">
+              <span>{{ formatTime(row.created_at) }}</span>
+            </template>
           </t-table>
         </t-card>
       </t-tab-panel>
@@ -315,6 +318,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { formatDateTime } from '@/utils'
 import { SENSITIVITY_LEVELS, getSensitivityMeta, type SensitivityLevel } from '@/config/sensitivityLevel'
 import { listKBs, type KBItem } from '@/extensions/api/doc-governance'
 import {
@@ -407,7 +411,7 @@ const candidateColumns = computed(() => [
   { colKey: 'sender', title: '发言人', width: 120, ellipsis: true },
   { colKey: 'content', title: '内容 / 语音转写', cell: 'content' },
   { colKey: 'status', title: '状态', width: 96, cell: 'status' },
-  { colKey: 'created_at', title: '采集时间', width: 175 },
+  { colKey: 'created_at', title: '采集时间', width: 175, cell: 'created_at' },
 ])
 
 const archiveColumns = computed(() => [
@@ -501,10 +505,7 @@ function periodTheme(periodType: string) {
 }
 
 function formatTime(raw?: string) {
-  if (!raw) return '—'
-  const d = new Date(raw)
-  if (Number.isNaN(d.getTime())) return raw
-  return d.toLocaleString('zh-CN', { hour12: false })
+  return formatDateTime(raw)
 }
 
 function openArchivePreview(row: PeriodArchive) {

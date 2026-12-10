@@ -397,6 +397,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
+import { formatDateTime } from '@/utils'
 import {
   ALL_CONTENT_TYPES,
   type ContentResult,
@@ -513,11 +514,7 @@ const filteredJobs = computed(() => jobs.value.filter((j) => {
 const metrics = computed(() => jobMetrics(jobs.value))
 
 function formatTime(value?: string | null): string {
-  if (!value) return '—'
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return value
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  return formatDateTime(value)
 }
 
 function stateLabel(state?: string): string {

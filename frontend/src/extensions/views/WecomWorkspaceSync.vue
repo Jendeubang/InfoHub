@@ -40,6 +40,7 @@
             <template #last_sync="{ row }">
               <div class="sync-status-cell">
                 <span>{{ row.last_sync_status || '尚未同步' }}</span>
+                <span v-if="row.last_sync_at" class="sub-text">{{ formatDateTime(row.last_sync_at) }}</span>
                 <span v-if="row.last_sync_message" class="sub-text">{{ row.last_sync_message }}</span>
               </div>
             </template>
@@ -69,6 +70,9 @@
               <t-tag :theme="row.status === 'synced' ? 'success' : 'danger'" variant="light">
                 {{ row.status === 'synced' ? '已入库' : '失败' }}
               </t-tag>
+            </template>
+            <template #synced_at="{ row }">
+              <span>{{ formatDateTime(row.synced_at) }}</span>
             </template>
           </t-table>
         </t-card>
@@ -129,6 +133,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { formatDateTime } from '@/utils'
 import { SENSITIVITY_LEVELS, getSensitivityMeta, type SensitivityLevel } from '@/config/sensitivityLevel'
 import { listKBs, type KBItem } from '@/extensions/api/doc-governance'
 import {
@@ -197,7 +202,7 @@ const itemColumns = computed(() => [
   { colKey: 'external_id', title: '外部主键', width: 180, ellipsis: true },
   { colKey: 'target_kb_id', title: '目标知识库', width: 170, ellipsis: true, cell: 'target_kb_id' },
   { colKey: 'status', title: '状态', width: 95, cell: 'status' },
-  { colKey: 'synced_at', title: '同步时间', width: 180 },
+  { colKey: 'synced_at', title: '同步时间', width: 180, cell: 'synced_at' },
 ])
 
 async function loadKBs() {

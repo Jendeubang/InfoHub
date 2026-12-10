@@ -76,6 +76,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     export GO_VERSION="$(go version)"; \
+    if [ -z "$BUILD_TIME" ] || [ "$BUILD_TIME" = "unknown" ]; then \
+        export BUILD_TIME="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"; \
+    fi; \
     if [ "$WITH_ANYDOC" = "1" ]; then \
         make build-prod GO_BUILD_TAGS=anydoc; \
     else \

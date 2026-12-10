@@ -31,6 +31,12 @@
           <template #status="{ row }">
             <t-tag :theme="statusTheme(row.status)" variant="light">{{ statusLabel(row.status) }}</t-tag>
           </template>
+          <template #effective_from="{ row }">
+            <span>{{ formatDateOnly(row.effective_from) }}</span>
+          </template>
+          <template #effective_to="{ row }">
+            <span>{{ formatDateOnly(row.effective_to) }}</span>
+          </template>
           <template #op="{ row }">
             <t-button size="small" variant="text" theme="primary" @click="openReview(row)">{{ t("docGovernance.chooseAction") }}</t-button>
           </template>
@@ -45,7 +51,7 @@
           <div class="review-doc">
             <strong>{{ selected.doc_no }} {{ selected.doc_version }}</strong>
             <t-tag :theme="statusTheme(selected.status)" variant="light">{{ statusLabel(selected.status) }}</t-tag>
-            <span v-if="selected.effective_from">{{ t("docGovernance.effective") }}：{{ selected.effective_from.slice(0, 10) }}</span>
+            <span v-if="selected.effective_from">{{ t("docGovernance.effective") }}：{{ formatDateOnly(selected.effective_from) }}</span>
           </div>
           <t-form :data="transitionForm" label-width="110px" style="max-width: 520px">
             <t-form-item :label="t('docGovernance.action')">
@@ -119,6 +125,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 import { MessagePlugin } from 'tdesign-vue-next'
+import { formatDateOnly } from '@/utils'
 import {
   listLedger, transition, listDepartments, listUsers, listKBs, getVisibility, setVisibility,
   listGrants, setGrants, listWhitelist, setWhitelist, type LifecycleRow,

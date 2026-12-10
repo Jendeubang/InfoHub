@@ -242,6 +242,7 @@
 import { ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { formatDateTime } from '@/utils'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   listSystemSettings,
@@ -606,12 +607,7 @@ function isDirty(item: SystemSettingItem): boolean {
 }
 
 function formatDate(isoString: string): string {
-  try {
-    const d = new Date(isoString)
-    return d.toLocaleString('zh-CN', { hour12: false })
-  } catch {
-    return isoString
-  }
+  return formatDateTime(isoString, isoString)
 }
 
 // placeholderFor renders the current effective value (DB / ENV / default)

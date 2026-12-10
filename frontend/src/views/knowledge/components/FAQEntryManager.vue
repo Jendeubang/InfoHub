@@ -2314,6 +2314,7 @@ const formatImportTime = (timeStr?: string) => {
   if (!timeStr) return ''
   try {
     const date = new Date(timeStr)
+    if (Number.isNaN(date.getTime()) || date.getFullYear() <= 1) return ''
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
   } catch (e) {
     return timeStr
@@ -2499,7 +2500,9 @@ const downloadExportBlob = (blob: Blob, ext: 'csv' | 'json') => {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `faq_export_${new Date().toISOString().slice(0, 10)}.${ext}`
+  const now = new Date()
+  const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  link.download = `faq_export_${localDate}.${ext}`
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)

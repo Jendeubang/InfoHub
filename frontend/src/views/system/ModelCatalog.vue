@@ -753,6 +753,7 @@ const overrideSummary = (overlay: CatalogOverlay) => {
 function formatDate(value?: string) {
   if (!value) return '—'
   const date = new Date(value)
+  if (Number.isNaN(date.getTime()) || date.getFullYear() <= 1) return '—'
   const pad = (part: number) => String(part).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }

@@ -75,7 +75,7 @@
           <p class="desc">{{ $t('system.buildTimeDescription') }}</p>
         </div>
         <div class="setting-control">
-          <span class="info-value">{{ systemInfo.build_time }}</span>
+          <span class="info-value">{{ formatBuildTime(systemInfo.build_time) }}</span>
         </div>
       </div>
 
@@ -216,6 +216,7 @@ import type { SystemInfo } from '@/api/system'
 import { useEditorResourcesStore } from '@/stores/editorResources'
 import { useI18n } from 'vue-i18n'
 import { docsUrl } from '@/utils/docsUrl'
+import { formatDateTime, parseDateSafe } from '@/utils'
 
 const { t, locale } = useI18n()
 
@@ -243,10 +244,14 @@ const displayUptimeSeconds = computed(() => {
   return null
 })
 
+function formatBuildTime(raw?: string): string {
+  if (!raw || raw === 'unknown') return t('system.unknown')
+  const parsed = parseDateSafe(raw)
+  return parsed ? formatDateTime(parsed) : raw
+}
+
 function formatStartedAt(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString(locale.value)
+  return formatDateTime(iso, iso)
 }
 
 function formatUptime(totalSeconds: number): string {

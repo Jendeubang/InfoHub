@@ -110,6 +110,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { formatDateTime as formatDateTimeSafe } from '@/utils'
 import { getObservabilitySummary, listObservabilityTraces } from '@/extensions/api/observability'
 import type {
   ObservabilitySummary,
@@ -127,13 +128,7 @@ const selectedTrace = ref<ObservabilityTrace | null>(null)
 
 const formatNumber = (value?: number) => (value ?? 0).toLocaleString('zh-CN')
 const formatCost = (value?: number) => (value ?? 0).toFixed(4)
-const formatDateTime = (value?: string) => {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
+const formatDateTime = (value?: string) => formatDateTimeSafe(value)
 
 const modelRows = computed(() =>
   Object.entries(summary.value?.by_model || {}).map(([name, stat]) => ({ name, ...stat }))

@@ -682,7 +682,7 @@
               </div>
               <div class="shared-detail-row">
                 <span class="shared-detail-label">{{ $t('knowledgeList.detail.sharedAt') }}</span>
-                <span class="shared-detail-value">{{ formatStringDate(new Date(currentSharedKbForDetail.shared_at))
+                <span class="shared-detail-value">{{ formatStringDate(currentSharedKbForDetail.shared_at)
                 }}</span>
               </div>
               <div class="shared-detail-row">
@@ -1131,7 +1131,7 @@ const showKbListContextualGuide = computed(
 const applyKbListData = (data: any[]) => {
   kbs.value = data.map((kb: any) => ({
     ...kb,
-    updated_at: kb.updated_at ? formatStringDate(new Date(kb.updated_at)) : '',
+    updated_at: kb.updated_at ? formatStringDate(kb.updated_at) : '',
     isProcessing: kb.is_processing || false,
     processing_count: kb.processing_count || 0
   }))

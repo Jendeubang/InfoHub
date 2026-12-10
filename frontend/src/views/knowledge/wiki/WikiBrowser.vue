@@ -3825,8 +3825,9 @@ function toggleArrows() {
 function formatDate(dateStr: string) {
   if (!dateStr) return ''
   const d = new Date(dateStr)
+  if (Number.isNaN(d.getTime()) || d.getFullYear() <= 1) return ''
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
 // Convert slug like "entity/acme-corp" to a readable label "acme-corp"

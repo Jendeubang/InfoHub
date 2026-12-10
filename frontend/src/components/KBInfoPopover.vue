@@ -29,7 +29,7 @@
             </div>
             <div v-if="kbInfo.created_at" class="kb-info-card-row">
               <span class="kb-info-card-label">{{ t('knowledgeBase.infoCard.createdAt') }}</span>
-              <span class="kb-info-card-value">{{ formatStringDate(new Date(kbInfo.created_at)) }}</span>
+              <span class="kb-info-card-value">{{ formatStringDate(kbInfo.created_at) }}</span>
             </div>
             <div v-if="hasDistinctUpdate" class="kb-info-card-row">
               <span class="kb-info-card-label">{{ t('knowledgeBase.accessInfo.lastUpdated') }}</span>
@@ -63,7 +63,7 @@
               <span class="kb-info-card-label">{{ t('knowledgeBase.accessInfo.fromOrg') }}</span>
               <span class="kb-info-card-value">
                 「{{ currentSharedKb.org_name }}」 · {{ t('knowledgeBase.accessInfo.sharedAt') }}
-                {{ formatStringDate(new Date(currentSharedKb.shared_at)) }}
+                {{ formatStringDate(currentSharedKb.shared_at) }}
               </span>
             </div>
             <div v-else-if="effectiveKBPermission" class="kb-info-card-row">
@@ -256,7 +256,7 @@ const hasDistinctUpdate = computed<boolean>(() => {
 
 const lastUpdatedLabel = computed<string>(() => {
   const raw = props.kbInfo?.updated_at
-  return raw ? formatStringDate(new Date(raw)) : ''
+  return raw ? formatStringDate(raw) : ''
 })
 
 const supportedFileTypesSorted = computed<string[]>(() => {

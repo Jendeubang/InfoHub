@@ -23,6 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
@@ -49,6 +50,49 @@ SUPPORTED_EXTENSIONS = {".md", ".txt", ".pdf", ".docx", ".doc", ".xlsx", ".xlsm"
 ALLOWED_CHAT_IDS = {
     x.strip() for x in os.getenv("WECOM_SIDECAR_ALLOWED_CHAT_IDS", "").split(",") if x.strip()
 }
+
+
+def _local_tz() -> dt.tzinfo:
+    tz_name = os.getenv("TZ", "Asia/Shanghai").strip() or "Asia/Shanghai"
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:
+        return dt.timezone(dt.timedelta(hours=8))
+
+
+def _now_local() -> dt.datetime:
+    return dt.datetime.now(tz=_local_tz())
+
+
+def _normalize_send_time_rfc3339(raw: Any) -> str:
+    """将企微返回的时间（Unix 秒/毫秒、YYYY-MM-DD HH:MM:SS 或 ISO）统一转为带时区的 RFC3339。"""
+    if raw is None or raw == "":
+        return ""
+    tz = _local_tz()
+    try:
+        if isinstance(raw, (int, float)) or (isinstance(raw, str) and raw.strip().isdigit()):
+            ts = float(raw)
+            if ts > 1e12:
+                ts /= 1000.0
+            if ts > 0:
+                return dt.datetime.fromtimestamp(ts, tz=tz).isoformat()
+    except Exception:
+        pass
+    s = str(raw).strip()
+    if not s:
+        return ""
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M:%S"):
+        try:
+            return dt.datetime.strptime(s, fmt).replace(tzinfo=tz).isoformat()
+        except ValueError:
+            continue
+    try:
+        parsed = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=tz)
+        return parsed.isoformat()
+    except Exception:
+        return ""
 
 app = FastAPI(title="WeCom CLI Containerized Sidecar")
 
@@ -171,7 +215,7 @@ def capture_chat(req: CaptureRequest):
         return {"ok": False, "error": "group_not_allowed"}
 
     hours = max(1, min(int(req.hours or 24), 168))
-    now = dt.datetime.now()
+    now = _now_local()
     begin_s = (now - dt.timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
     end_s = now.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -213,7 +257,8 @@ def capture_chat(req: CaptureRequest):
                 except Exception:
                     asr_text = ""
 
-            candidates.append({
+            created_at = _normalize_send_time_rfc3339(msg.get("send_time") or msg.get("msgtime") or msg.get("create_time"))
+            cand = {
                 "msgid": str(msg.get("msgid") or f"{chat_id}-{msg.get('send_time', '')}-{idx}"),
                 "group_id": chat_id,
                 "sender": str(msg.get("user_name") or msg.get("sender") or ""),
@@ -221,7 +266,10 @@ def capture_chat(req: CaptureRequest):
                 "message_type": "voice" if is_voice else "text",
                 "text": text[:2000],
                 "asr_text": asr_text[:2000],
-            })
+            }
+            if created_at:
+                cand["created_at"] = created_at
+            candidates.append(cand)
     return {"ok": True, "window": f"{begin_s} ~ {end_s}", "messages": candidates}
 
 
@@ -229,7 +277,7 @@ def capture_chat(req: CaptureRequest):
 def fetch_meetings(req: MeetingsFetchRequest):
     """Fetch recent WeCom meetings, details & original transcripts via official `@wecom/cli`."""
     hours = max(1, min(int(req.hours or 72), 720))
-    now = dt.datetime.now()
+    now = _now_local()
     begin_s = (now - dt.timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
     end_s = now.strftime("%Y-%m-%d %H:%M:%S")
 

@@ -682,7 +682,7 @@ function formatTaskTime(value?: string): string {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   })
 }
 
@@ -921,7 +921,7 @@ async function load(showSpinner: boolean) {
     models.value = resp.models || []
     modelLimiterAvailable.value = Boolean(resp.model_limiter_available)
     updatedAt.value = new Date((resp.timestamp || Date.now() / 1000) * 1000)
-      .toLocaleTimeString(locale.value, { hour12: false })
+      .toLocaleTimeString(locale.value, { hourCycle: 'h23' })
     error.value = ''
     loadedOnce.value = true
   } catch (err: any) {

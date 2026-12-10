@@ -2,6 +2,7 @@
 import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatFileSize } from '@/utils/files';
+import { parseDateSafe } from '@/utils';
 import { formatReferenceSnippet } from '@/utils/referenceSources';
 import KnowledgeTagPopover from './KnowledgeTagPopover.vue';
 import DocumentFileIcon from './DocumentFileIcon.vue';
@@ -136,15 +137,14 @@ const inFlightCardStatusText = (item: KnowledgeCard): string => {
 
 // --- Display helpers ---
 const formatDocTime = (time?: string) => {
-  if (!time) return '--';
-  const d = new Date(time);
-  if (Number.isNaN(d.getTime())) return '--';
-  const yy = String(d.getFullYear()).slice(2);
+  const d = parseDateSafe(time);
+  if (!d) return '--';
+  const yyyy = d.getFullYear();
   const MM = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${yy}-${MM}-${dd} ${hh}:${mm}`;
+  return `${yyyy}-${MM}-${dd} ${hh}:${mm}`;
 };
 
 const getKnowledgeType = (item: KnowledgeCard) => {

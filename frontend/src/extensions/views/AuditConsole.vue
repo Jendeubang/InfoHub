@@ -17,9 +17,9 @@
       <t-input v-model="keyword" placeholder="输入操作内容" clearable @enter="load(true)" />
       <t-select v-model="action" placeholder="全部类型" clearable :options="actionOptions" />
       <span class="date-sep">从</span>
-      <t-input v-model="from" placeholder="请选择开始日期" clearable />
+      <t-date-picker v-model="from" value-type="YYYY-MM-DD" placeholder="请选择开始日期" clearable />
       <span class="date-sep">至</span>
-      <t-input v-model="to" placeholder="请选择结束日期" clearable />
+      <t-date-picker v-model="to" value-type="YYYY-MM-DD" placeholder="请选择结束日期" clearable />
       <t-button theme="primary" class="search-btn" @click="load(true)">搜索</t-button>
     </section>
 
@@ -147,6 +147,7 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listAllUsers } from '@/api/system'
 import { useAuthStore } from '@/stores/auth'
+import { formatDateTime as formatDateTimeUtil, parseDateSafe } from '@/utils'
 import {
   approveApprovalRequest,
   claimApprovalToken,
@@ -443,14 +444,28 @@ const columns = computed(() => [
   { colKey: 'ip', title: 'IP地址', width: 130 },
 ])
 
+function toBoundaryRFC3339(raw: string, endOfDay: boolean): string | undefined {
+  const s = (raw || '').trim()
+  if (!s) return undefined
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.split('-').map(Number)
+    const dt = endOfDay
+      ? new Date(y, m - 1, d, 23, 59, 59, 999)
+      : new Date(y, m - 1, d, 0, 0, 0, 0)
+    return dt.toISOString()
+  }
+  const parsed = parseDateSafe(s)
+  return parsed ? parsed.toISOString() : s
+}
+
 function currentQuery(): AuditQuery {
   return {
     keyword: keyword.value || undefined,
     actor: actor.value || undefined,
     ip: ip.value || undefined,
     action: action.value || undefined,
-    from: from.value || undefined,
-    to: to.value || undefined,
+    from: toBoundaryRFC3339(from.value, false),
+    to: toBoundaryRFC3339(to.value, true),
     limit: 50,
   }
 }
@@ -486,11 +501,7 @@ async function loadUsers() {
 }
 
 function formatTime(value?: string) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  return formatDateTimeUtil(value)
 }
 
 function openDetail(row: AuditRow) {

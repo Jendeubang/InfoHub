@@ -259,9 +259,14 @@ func (s *Service) CheckExpiringOnce(ctx context.Context) int {
 		defer func() { _ = s.db.Exec("SELECT pg_advisory_unlock(?)", lockKey).Error }()
 	}
 
-	now := time.Now().UTC()
+	loc, locErr := time.LoadLocation("Asia/Shanghai")
+	if locErr != nil {
+		loc = time.FixedZone("CST", 8*3600)
+	}
+	nowLocal := time.Now().In(loc)
+	now := nowLocal.UTC()
 	horizon := now.Add(time.Duration(s.expiryDays) * 24 * time.Hour)
-	todayKey := now.Format("2006-01-02")
+	todayKey := nowLocal.Format("2006-01-02")
 
 	var rows []struct {
 		TenantID    uint64     `gorm:"column:tenant_id"`
@@ -304,7 +309,7 @@ func (s *Service) CheckExpiringOnce(ctx context.Context) int {
 		}
 		md := fmt.Sprintf(
 			"**【受控文档即将过期预警】**\n> 文档：%s\n> 到期日期：%s（剩余 %d 天）\n\n请及时组织评审续期或发布新版替代。",
-			label, r.EffectiveTo.Format("2006-01-02"), daysLeft,
+			label, r.EffectiveTo.In(loc).Format("2006-01-02"), daysLeft,
 		)
 		recipients := s.resolveDeptApproverWecomIDs(ctx, r.TenantID, r.OwnerDeptID, "")
 		s.dispatch(ctx, recipients, md)

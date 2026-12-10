@@ -285,6 +285,7 @@ function capabilityGroupsForKey(key: TenantAPIKey) {
 function formatDate(value?: string) {
   if (!value) return t('platformApiKeys.never')
   const date = new Date(value)
+  if (Number.isNaN(date.getTime()) || date.getFullYear() <= 1) return t('platformApiKeys.never')
   const pad = (part: number) => String(part).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }

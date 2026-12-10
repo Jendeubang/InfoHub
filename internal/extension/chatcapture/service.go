@@ -691,6 +691,7 @@ func buildDeterministicSummary(groupName, groupID string, hours int, messages []
 	fmt.Fprintf(&b, "# 群聊阶段汇总：%s\n\n", groupName)
 	fmt.Fprintf(&b, "- 群 ID：%s\n- 时间窗：最近 %d 小时\n- 有效消息数：%d（含文字与语音转写）\n\n", groupID, hours, len(messages))
 	b.WriteString("## 关键内容摘要\n\n")
+	loc := archiveLocation()
 	for _, m := range messages {
 		tag := "文字"
 		body := strings.TrimSpace(m.Text)
@@ -698,7 +699,7 @@ func buildDeterministicSummary(groupName, groupID string, hours int, messages []
 			tag = "语音转写"
 			body = strings.TrimSpace(m.ASRText)
 		}
-		fmt.Fprintf(&b, "- **[%s] %s（%s）**：%s\n", m.CreatedAt.Format("2006-01-02 15:04"), m.Sender, tag, body)
+		fmt.Fprintf(&b, "- **[%s] %s（%s）**：%s\n", m.CreatedAt.In(loc).Format("2006-01-02 15:04"), m.Sender, tag, body)
 	}
 	return b.String()
 }
@@ -714,18 +715,23 @@ func isControlled(text string) bool {
 }
 
 func renderMarkdown(items []Candidate, reviewer string) string {
+	loc := archiveLocation()
 	if len(items) == 1 && items[0].RecordKind == RecordKindSummary {
 		return fmt.Sprintf("%s\n\n---\n> 审核人：%s | 来源群：%s | 生成时间：%s\n",
-			strings.TrimSpace(items[0].Text), reviewer, items[0].GroupID, items[0].CreatedAt.Format(time.RFC3339))
+			strings.TrimSpace(items[0].Text), reviewer, items[0].GroupID, items[0].CreatedAt.In(loc).Format("2006-01-02 15:04:05"))
 	}
 	var b strings.Builder
 	b.WriteString("# 群聊沉淀候选\n\n")
 	fmt.Fprintf(&b, "> 审核人：%s  \n", reviewer)
 	fmt.Fprintf(&b, "> 候选数：%d  \n\n", len(items))
 	for _, item := range items {
+		ts := item.CreatedAt
+		if ts.IsZero() {
+			ts = item.UpdatedAt
+		}
 		fmt.Fprintf(&b, "## %s\n\n", item.MsgID)
 		fmt.Fprintf(&b, "- 群：%s\n- 发言人：%s\n- 时间：%s\n- 类型：%s\n\n",
-			item.GroupID, item.Sender, item.UpdatedAt.Format(time.RFC3339), item.MessageType)
+			item.GroupID, item.Sender, ts.In(loc).Format("2006-01-02 15:04:05"), item.MessageType)
 		if strings.TrimSpace(item.Text) != "" {
 			fmt.Fprintf(&b, "### 文字\n\n%s\n\n", item.Text)
 		}
@@ -829,10 +835,14 @@ func (p *BridgeProvider) Fetch(ctx context.Context, tenantID uint64, groupID str
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("chatcapture bridge status %d: %s", resp.StatusCode, string(body[:minInt(len(body), 300)]))
 	}
+	type bridgeMessage struct {
+		Candidate
+		SendTime any `json:"send_time"`
+	}
 	var result struct {
-		OK       bool        `json:"ok"`
-		Error    string      `json:"error"`
-		Messages []Candidate `json:"messages"`
+		OK       bool            `json:"ok"`
+		Error    string          `json:"error"`
+		Messages []bridgeMessage `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, err
@@ -840,7 +850,58 @@ func (p *BridgeProvider) Fetch(ctx context.Context, tenantID uint64, groupID str
 	if !result.OK {
 		return nil, fmt.Errorf("chatcapture bridge: %s", result.Error)
 	}
-	return result.Messages, nil
+	out := make([]Candidate, 0, len(result.Messages))
+	for _, m := range result.Messages {
+		c := m.Candidate
+		if c.CreatedAt.IsZero() {
+			if parsed, ok := parseBridgeSendTime(m.SendTime); ok {
+				c.CreatedAt = parsed
+			}
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// parseBridgeSendTime 兼容企微 Sidecar / Bridge 返回的 Unix 秒/毫秒、本地日期时间字符串与 RFC3339。
+func parseBridgeSendTime(raw any) (time.Time, bool) {
+	if raw == nil {
+		return time.Time{}, false
+	}
+	loc := archiveLocation()
+	switch v := raw.(type) {
+	case float64:
+		if v <= 0 {
+			return time.Time{}, false
+		}
+		if v > 1e12 {
+			return time.UnixMilli(int64(v)).UTC(), true
+		}
+		return time.Unix(int64(v), 0).UTC(), true
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return time.Time{}, false
+		}
+		var n int64
+		if _, err := fmt.Sscanf(s, "%d", &n); err == nil && fmt.Sprintf("%d", n) == s && n > 0 {
+			if n > 1e12 {
+				return time.UnixMilli(n).UTC(), true
+			}
+			return time.Unix(n, 0).UTC(), true
+		}
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if t, err := time.Parse(layout, s); err == nil {
+				return t.UTC(), true
+			}
+		}
+		for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04", "2006/01/02 15:04:05"} {
+			if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+				return t.UTC(), true
+			}
+		}
+	}
+	return time.Time{}, false
 }
 
 func minInt(a, b int) int {

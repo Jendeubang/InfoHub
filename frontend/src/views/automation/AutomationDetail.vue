@@ -286,7 +286,7 @@ const runDateFormatter = computed(() => new Intl.DateTimeFormat(locale.value, {
   timeZone: props.automation?.trigger.timezone || 'UTC', year: 'numeric', month: 'long', day: 'numeric',
 }))
 const runTimeFormatter = computed(() => new Intl.DateTimeFormat(locale.value, {
-  timeZone: props.automation?.trigger.timezone || 'UTC', hour: '2-digit', minute: '2-digit', hour12: false,
+  timeZone: props.automation?.trigger.timezone || 'UTC', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 }))
 const runTime = (iso: string) => runTimeFormatter.value.format(new Date(iso))
 const runGroups = computed(() => {
