@@ -40,6 +40,7 @@ func deploymentCapabilitiesFromRouter(params RouterParams, extRegs ...*registry.
 		HybridRouting:         extReg.IsEnabled(registry.ModHybridRouting) && params.HybridRouterHandler != nil,
 		BatchImport:           extReg.IsEnabled(registry.ModBatchImport) && params.BatchImportHandler != nil,
 		OpenAPI:               extReg.IsEnabled(registry.ModOpenAPI),
+		WecomWorkspace:        extReg.IsEnabled(registry.ModWecomWorkspace) && params.WecomWorkspaceHandler != nil,
 		LexiangSync:           extReg.IsEnabled(registry.ModLexiangSync) && params.LexiangSyncHandler != nil,
 		ImageSearch:           extReg.IsEnabled(registry.ModImageSearch),
 	})

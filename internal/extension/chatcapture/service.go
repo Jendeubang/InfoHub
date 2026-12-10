@@ -668,7 +668,11 @@ func (p *BridgeProvider) Fetch(ctx context.Context, tenantID uint64, groupID str
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if token := strings.TrimSpace(os.Getenv("WEKNORA_CHAT_CAPTURE_BRIDGE_TOKEN")); token != "" {
+	token := strings.TrimSpace(os.Getenv("WEKNORA_CHAT_CAPTURE_BRIDGE_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("WEKNORA_WECOM_SIDECAR_TOKEN"))
+	}
+	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := &http.Client{Timeout: 120 * time.Second}

@@ -32,6 +32,7 @@ var DeploymentCapabilityKeys = []string{
 	"extension.hybrid_routing",
 	"extension.batch_import",
 	"extension.open_api",
+	"extension.wecom_workspace",
 	"extension.lexiang_sync",
 	"extension.image_search",
 }
@@ -71,6 +72,7 @@ type DeploymentFeatureAvailability struct {
 	HybridRouting         bool
 	BatchImport           bool
 	OpenAPI               bool
+	WecomWorkspace        bool
 	LexiangSync           bool
 	ImageSearch           bool
 }
@@ -160,6 +162,7 @@ func BuildDeploymentCapabilities(
 			"extension.hybrid_routing":         featureGatedCapability(available.HybridRouting),
 			"extension.batch_import":           featureGatedCapability(available.BatchImport),
 			"extension.open_api":               featureGatedCapability(available.OpenAPI),
+			"extension.wecom_workspace":        featureGatedCapability(available.WecomWorkspace),
 			"extension.lexiang_sync":           featureGatedCapability(available.LexiangSync),
 			"extension.image_search":           featureGatedCapability(available.ImageSearch),
 		},

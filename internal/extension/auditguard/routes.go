@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/extension/wecomnotify"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
@@ -79,6 +80,16 @@ func RegisterRoutes(v1 *gin.RouterGroup, g routeGuards, store *Store, users user
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create approval request"})
 			return
 		}
+		wecomnotify.NotifyDualControl(ctx, wecomnotify.DualControlEvent{
+			TenantID:    tenantID,
+			RequestID:   req.ID,
+			Operation:   req.Operation,
+			TargetRef:   req.TargetRef,
+			Reason:      req.Reason,
+			Stage:       "created",
+			InitiatorID: initiator,
+			ActorID:     initiator,
+		})
 		c.JSON(http.StatusCreated, gin.H{"success": true, "data": req})
 	})
 
@@ -153,6 +164,20 @@ func RegisterRoutes(v1 *gin.RouterGroup, g routeGuards, store *Store, users user
 				Details:     types.JSON(approvalDetails),
 			})
 		}
+		stage := "approved_step1"
+		if justApproved {
+			stage = "approved_final"
+		}
+		wecomnotify.NotifyDualControl(ctx, wecomnotify.DualControlEvent{
+			TenantID:    row.TenantID,
+			RequestID:   row.ID,
+			Operation:   row.Operation,
+			TargetRef:   row.TargetRef,
+			Reason:      row.Reason,
+			Stage:       stage,
+			InitiatorID: row.InitiatorID,
+			ActorID:     approverID,
+		})
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 	})
 
@@ -169,6 +194,15 @@ func RegisterRoutes(v1 *gin.RouterGroup, g routeGuards, store *Store, users user
 			c.JSON(status, gin.H{"error": err.Error()})
 			return
 		}
+		wecomnotify.NotifyDualControl(ctx, wecomnotify.DualControlEvent{
+			TenantID:    row.TenantID,
+			RequestID:   row.ID,
+			Operation:   row.Operation,
+			TargetRef:   row.TargetRef,
+			Stage:       "rejected",
+			InitiatorID: row.InitiatorID,
+			ActorID:     actorID,
+		})
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 	})
 

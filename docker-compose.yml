@@ -335,7 +335,7 @@ services:
       # DB host would skip the 5432 port block.)
       # doris-be: Stream Load follows FE→BE redirects that must receive Basic
       # credentials on whitelisted BE hosts.
-      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio,asr}
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio,asr,wecom-cli}
       # 仅允许白名单出站（默认关闭）。开启前请把所有需要访问的地址加入白名单，
       # 见 website-docs/01-getting-started/04-configuration.md「开启 SSRF_DNS_WHITELIST_ONLY 之前」。
       - SSRF_DNS_WHITELIST_ONLY=${SSRF_DNS_WHITELIST_ONLY:-}
@@ -422,8 +422,14 @@ services:
       - FEATURE_OBSERVABILITY_ENABLED=${FEATURE_OBSERVABILITY_ENABLED:-}
       - FEATURE_BATCH_IMPORT_ENABLED=${FEATURE_BATCH_IMPORT_ENABLED:-}
       - FEATURE_OPEN_API_ENABLED=${FEATURE_OPEN_API_ENABLED:-true}
+      - FEATURE_WECOM_WORKSPACE_ENABLED=${FEATURE_WECOM_WORKSPACE_ENABLED:-false}
       - FEATURE_LEXIANG_SYNC_ENABLED=${FEATURE_LEXIANG_SYNC_ENABLED:-false}
       - FEATURE_IMAGE_SEARCH_ENABLED=${FEATURE_IMAGE_SEARCH_ENABLED:-false}
+      - WEKNORA_WECOM_SIDECAR_URL=${WEKNORA_WECOM_SIDECAR_URL:-}
+      - WEKNORA_WECOM_SIDECAR_TOKEN=${WEKNORA_WECOM_SIDECAR_TOKEN:-}
+      - WEKNORA_APPROVAL_NOTIFY_ENABLED=${WEKNORA_APPROVAL_NOTIFY_ENABLED:-false}
+      - WEKNORA_APPROVAL_NOTIFY_EXPIRY_DAYS=${WEKNORA_APPROVAL_NOTIFY_EXPIRY_DAYS:-30}
+      - WEKNORA_APPROVAL_NOTIFY_FALLBACK_CHAT_ID=${WEKNORA_APPROVAL_NOTIFY_FALLBACK_CHAT_ID:-}
       - WEKNORA_BRAND_NAME=${WEKNORA_BRAND_NAME:-}
       - WEKNORA_BRAND_KB_NAME=${WEKNORA_BRAND_KB_NAME:-}
       - WEKNORA_BRAND_PAGE_TITLE=${WEKNORA_BRAND_PAGE_TITLE:-}
@@ -1169,6 +1175,32 @@ services:
       - asr
       - full
 
+  wecom-cli:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.wecom-cli
+      args:
+        - NPM_REGISTRY=${NPM_REGISTRY:-https://registry.npmjs.org}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-https://pypi.org/simple}
+    container_name: WeKnora-wecom-cli
+    ports:
+      - "${WECOM_SIDECAR_BIND:-127.0.0.1}:${WECOM_SIDECAR_PORT:-8766}:8766"
+    environment:
+      - WECOM_SIDECAR_HOST=0.0.0.0
+      - WECOM_SIDECAR_PORT=8766
+      - WECOM_SIDECAR_TOKEN=${WEKNORA_WECOM_SIDECAR_TOKEN:-}
+      - WECOM_SIDECAR_ALLOWED_CHAT_IDS=${WEKNORA_CHAT_CAPTURE_ALLOWED_GROUPS:-}
+      - ASR_URL=${ASR_URL:-http://asr:9000/v1/audio/transcriptions}
+      - ASR_AUTH_TOKEN=${ASR_AUTH_TOKEN:-}
+    volumes:
+      - wecom_cli_config:/root/.wecom-cli
+    networks:
+      - WeKnora-network
+    restart: unless-stopped
+    profiles:
+      - wecom-cli
+      - full
+
   mcp:
     build:
       context: ./mcp-server
@@ -1218,3 +1250,4 @@ volumes:
   langfuse_minio_data:
   searxng_config:
   asr_models:
+  wecom_cli_config:

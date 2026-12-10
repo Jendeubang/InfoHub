@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
+	"github.com/Tencent/WeKnora/internal/extension/wecomnotify"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -96,6 +97,18 @@ func (h *Handler) Transition(c *gin.Context) {
 		"status": row.Status,
 		"doc_no": row.DocNo,
 		"reason": body.Reason,
+	})
+	wecomnotify.NotifyDocTransition(ctx, wecomnotify.DocTransitionEvent{
+		TenantID:    tenantID,
+		KnowledgeID: req.KnowledgeID,
+		DocNo:       row.DocNo,
+		DocVersion:  row.DocVersion,
+		Event:       body.Event,
+		Status:      row.Status,
+		ActorID:     actorID,
+		SubmitterID: row.ReviewedBy,
+		OwnerDeptID: row.OwnerDeptID,
+		Reason:      body.Reason,
 	})
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }

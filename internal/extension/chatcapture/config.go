@@ -42,6 +42,9 @@ func DefaultConfig() Config {
 		cfg.AutoPublishGroups[id] = struct{}{}
 	}
 	cfg.BridgeURL = strings.TrimSpace(os.Getenv("WEKNORA_CHAT_CAPTURE_BRIDGE_URL"))
+	if cfg.BridgeURL == "" {
+		cfg.BridgeURL = strings.TrimSpace(os.Getenv("WEKNORA_WECOM_SIDECAR_URL"))
+	}
 	cfg.AutoPublishEnabled = envBool("WEKNORA_CHAT_CAPTURE_AUTO_PUBLISH_ENABLED", false)
 	cfg.PollEnabled = envBool("WEKNORA_CHAT_CAPTURE_POLL_ENABLED", false)
 	if raw := strings.TrimSpace(os.Getenv("WEKNORA_CHAT_CAPTURE_POLL_INTERVAL")); raw != "" {

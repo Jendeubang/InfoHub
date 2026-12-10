@@ -30,9 +30,10 @@ const (
 	ModHybridRouting = "hybrid_routing"
 	ModObservability = "observability"
 	ModBatchImport   = "batch_import"
-	ModOpenAPI       = "open_api"
-	ModLexiangSync   = "lexiang_sync"
-	ModImageSearch   = "image_search"
+	ModOpenAPI        = "open_api"
+	ModWecomWorkspace = "wecom_workspace"
+	ModLexiangSync    = "lexiang_sync"
+	ModImageSearch    = "image_search"
 )
 
 // ResolveEdition 解析当前部署的发行档位，非法或留空时回退 enterprise 保持平滑兼容。
@@ -58,8 +59,8 @@ func moduleEnvKey(name string) string {
 // editionDefault 返回某版本档位下该模块的默认开关状态。
 func editionDefault(ed Edition, name string) bool {
 	switch name {
-	case ModLexiangSync, ModImageSearch:
-		// 二期能力全档位默认关闭，需显式开启 FEATURE_*_ENABLED=true。
+	case ModLexiangSync, ModImageSearch, ModWecomWorkspace:
+		// 二期能力与企微办公空间插件包默认关闭，需按客户采购清单显式开启 FEATURE_*_ENABLED=true。
 		return false
 	case ModOpenAPI:
 		// 数据中台开放网关在所有发行档位默认开启，可通过 FEATURE_OPEN_API_ENABLED=false 关闭。

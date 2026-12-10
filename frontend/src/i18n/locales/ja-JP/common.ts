@@ -52,6 +52,7 @@ export default {
     observability: '運用ダッシュボード',
     auditConsole: 'ログ監査',
     hybridRouting: 'ハイブリッドルーティング',
+    wecomWorkspace: 'WeCom会議・ドライブ同期',
     lexiangSync: 'Lexiang 同期',
     chatCapture: 'チャット取り込み',
     imageSearch: '画像検索',

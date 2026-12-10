@@ -28,6 +28,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
+	"github.com/Tencent/WeKnora/internal/extension/wecomsync"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -60,6 +61,7 @@ type RouterParams struct {
 	AuditGuardStore              *auditguard.Store    `optional:"true"`
 	HybridRouterHandler          *modelrouter.Handler `optional:"true"`
 	OpenAPIHandler               *openapi.Handler     `optional:"true"`
+	WecomWorkspaceHandler        *wecomsync.Handler   `optional:"true"`
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -406,6 +408,14 @@ func NewRouter(params RouterParams) *gin.Engine {
 				IsEnabled:  registry.ModuleEnabled(registry.ModChatCapture),
 				RouteRegistrar: func(g *gin.RouterGroup) {
 					chatcapture.RegisterRoutes(g, params.ChatCaptureHandler, rbacGuards)
+				},
+			},
+			registry.FuncModule{
+				ModuleName: registry.ModWecomWorkspace,
+				Capability: "extension.wecom_workspace",
+				IsEnabled:  registry.ModuleEnabled(registry.ModWecomWorkspace) && params.WecomWorkspaceHandler != nil,
+				RouteRegistrar: func(g *gin.RouterGroup) {
+					wecomsync.RegisterRoutes(g, params.WecomWorkspaceHandler, rbacGuards)
 				},
 			},
 			registry.FuncModule{

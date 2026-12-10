@@ -1,0 +1,33 @@
+# Containerized WeCom CLI Sidecar (official `@wecom/cli` + FastAPI HTTP gateway)
+# Eliminates host Windows/Git-Bash/Python dependencies for batch product delivery.
+FROM node:20-slim
+
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    WECOM_SIDECAR_HOST=0.0.0.0 \
+    WECOM_SIDECAR_PORT=8766 \
+    ASR_URL=http://asr:9000/v1/audio/transcriptions
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3 python3-pip ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm config set registry "${NPM_REGISTRY}" \
+    && npm install -g @wecom/cli \
+    && pip3 install --break-system-packages --index-url "${PIP_INDEX_URL}" \
+        fastapi "uvicorn[standard]" pydantic
+
+COPY scripts/wecom_cli_sidecar.py /app/wecom_cli_sidecar.py
+
+RUN mkdir -p /root/.wecom-cli
+
+EXPOSE 8766
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/health', timeout=3)" || exit 1
+
+CMD ["python3", "/app/wecom_cli_sidecar.py"]

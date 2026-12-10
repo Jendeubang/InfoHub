@@ -642,6 +642,7 @@ export default {
     observability: 'Панель мониторинга',
     auditConsole: 'Журнал аудита',
     hybridRouting: 'Гибридная маршрутизация',
+    wecomWorkspace: 'Синхронизация WeCom',
     lexiangSync: 'Синхронизация Lexiang',
     chatCapture: 'Захват чата',
     imageSearch: 'Поиск по изображению',

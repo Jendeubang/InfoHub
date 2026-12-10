@@ -47,4 +47,11 @@ export const extensionRoutes: RouteRecordRaw[] = [
     component: () => import('./views/ChatCapture.vue'),
     meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true, requiredCapability: 'extension.chat_capture' },
   },
+  // 企微会议纪要与微盘自动同步（可插拔插件包，受 FEATURE_WECOM_WORKSPACE_ENABLED 控制）。
+  {
+    path: 'wecom-workspace',
+    name: 'wecomWorkspace',
+    component: () => import('./views/WecomWorkspaceSync.vue'),
+    meta: { requiresInit: true, requiresAuth: true, requiresAdmin: true, requiredCapability: 'extension.wecom_workspace' },
+  },
 ]

@@ -20,6 +20,7 @@ export const DEPLOYMENT_CAPABILITY_KEYS = [
   'extension.hybrid_routing',
   'extension.batch_import',
   'extension.open_api',
+  'extension.wecom_workspace',
   'extension.lexiang_sync',
   'extension.image_search',
 ] as const
@@ -61,6 +62,7 @@ export function isDeploymentCapabilitySupported(
     || key === 'settings.sandbox.host'
     || key === 'settings.sandbox.remote'
     || key === 'settings.sandbox.user_allocation'
+    || key === 'extension.wecom_workspace'
     || key === 'extension.lexiang_sync'
     || key === 'extension.image_search'
   ) {

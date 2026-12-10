@@ -97,6 +97,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
+	"github.com/Tencent/WeKnora/internal/extension/wecomnotify"
+	"github.com/Tencent/WeKnora/internal/extension/wecomsync"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
 	imPkg "github.com/Tencent/WeKnora/internal/im"
@@ -381,6 +383,54 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			return nil
 		}
 		return openapi.NewHandler(store, kbSvc, knowledgeSvc, sessionSvc, auditSvc)
+	}))
+	// 企微会议纪要 & 微盘自动同步可插拔插件（受 FEATURE_WECOM_WORKSPACE_ENABLED 控制）。
+	must(container.Provide(func(db *gorm.DB) *wecomsync.Store {
+		return wecomsync.NewStore(db)
+	}))
+	must(container.Provide(func(
+		store *wecomsync.Store,
+		knowledge interfaces.KnowledgeService,
+		cleaner interfaces.ResourceCleaner,
+	) *wecomsync.Service {
+		if !registry.ModuleEnabled(registry.ModWecomWorkspace) {
+			return nil
+		}
+		svc := wecomsync.NewService(store, knowledge, wecomsync.DefaultProviderFromEnv())
+		syncCtx, syncCancel := context.WithCancel(context.Background())
+		svc.StartPollLoop(syncCtx)
+		cleaner.RegisterWithName("WecomWorkspaceSyncLoop", func() error {
+			syncCancel()
+			return nil
+		})
+		return svc
+	}))
+	must(container.Provide(func(svc *wecomsync.Service, store *wecomsync.Store) *wecomsync.Handler {
+		if svc == nil {
+			return nil
+		}
+		return wecomsync.NewHandler(svc, store)
+	}))
+	// 审批企微主动通知（文档流转审批 + 到期预警 + 双人复核工单，通过 wecom-cli Sidecar 异步非阻塞投递）。
+	must(container.Invoke(func(db *gorm.DB, cleaner interfaces.ResourceCleaner) {
+		ncfg := wecomnotify.ConfigFromEnv()
+		if !ncfg.Enabled {
+			return
+		}
+		notifier := wecomnotify.NewService(
+			db,
+			wecomnotify.NewSidecarSender(ncfg.SidecarURL, ncfg.SidecarToken),
+			ncfg.FallbackChatID,
+			ncfg.ExpiryDays,
+		)
+		wecomnotify.SetGlobalNotifier(notifier)
+		nCtx, nCancel := context.WithCancel(context.Background())
+		notifier.StartExpiryReminderLoop(nCtx)
+		cleaner.RegisterWithName("WecomApprovalNotifyLoop", func() error {
+			nCancel()
+			wecomnotify.SetGlobalNotifier(nil)
+			return nil
+		})
 	}))
 	// WeKnora → 乐享单向同步已降级为二期能力，默认通过 FEATURE_LEXIANG_SYNC_ENABLED=false 关闭，
 	// 避免首期启动多余的适配器、路由与后台 Reaper 协程；启用时仍保持原有 fail-fast 校验。

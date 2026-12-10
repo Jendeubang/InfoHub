@@ -41,6 +41,7 @@ export const useMenuStore = defineStore('menuStore', () => {
     // 乐享同步：二期能力（FEATURE_LEXIANG_SYNC_ENABLED=true 且 systemAdmin 时暴露入口）。
     { title: '', titleKey: 'menu.lexiangSync', icon: 'file', path: 'lexiang-sync', requiredCapability: 'extension.lexiang_sync' },
     { title: '', titleKey: 'menu.chatCapture', icon: 'file', path: 'chat-capture', requiredCapability: 'extension.chat_capture' },
+    { title: '', titleKey: 'menu.wecomWorkspace', icon: 'file', path: 'wecom-workspace', requiredCapability: 'extension.wecom_workspace' },
     { title: '', titleKey: 'menu.observability', icon: 'file', path: 'observability', requiredCapability: 'extension.observability' },
     { title: '', titleKey: 'menu.auditConsole', icon: 'file', path: 'audit-console' },
     { title: '', titleKey: 'menu.hybridRouting', icon: 'file', path: 'hybrid-routing', requiredCapability: 'extension.hybrid_routing' },
@@ -99,7 +100,7 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (item.path === 'doc-governance' && !authStore.hasRole('contributor') && !authStore.isSystemAdmin) {
         return false
       }
-      if (item.path === 'observability' && !authStore.hasRole('admin') && !authStore.isSystemAdmin) {
+      if ((item.path === 'observability' || item.path === 'wecom-workspace') && !authStore.hasRole('admin') && !authStore.isSystemAdmin) {
         return false
       }
       if ((item.path === 'audit-console' || item.path === 'hybrid-routing') && !authStore.isSystemAdmin && !authStore.isSystemAuditor) {
