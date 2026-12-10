@@ -66,6 +66,25 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 	chatManage.RewriteQuery = chatManage.Query
 
 	hasImages := len(chatManage.Images) > 0
+	// 高置信度非知识库提问（纯问候、纯数学计算、机器人自我介绍等）零 Token 快判：
+	// 直接跳过改写 LLM、向量检索与 Rerank，避免浪费思考时间和 Token，也防止模型异常时误吐无关知识库片段。
+	if !hasImages && len(chatManage.Attachments) == 0 {
+		if fastIntent, matched := intentfix.FastClassifyNonKB(chatManage.Query); matched {
+			chatManage.Intent = fastIntent
+			imintent.Record(chatManage.SessionID, chatManage.Intent)
+			if p.config != nil {
+				applyIntentPromptOverride(chatManage, p.config.Conversation.IntentSystemPrompts)
+			}
+			pipelineInfo(ctx, "QueryUnderstand", "fast_path", map[string]interface{}{
+				"session_id":          chatManage.SessionID,
+				"user_query":          chatManage.Query,
+				"intent":              chatManage.Intent,
+				"has_prompt_override": chatManage.SystemPromptOverride != "",
+			})
+			return next()
+		}
+	}
+
 	needRewrite := chatManage.EnableRewrite
 	if !needRewrite && !hasImages {
 		pipelineInfo(ctx, "QueryUnderstand", "skip", map[string]interface{}{
