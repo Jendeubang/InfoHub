@@ -1,6 +1,16 @@
-# 文档已迁至 website-docs
+# 企业知识中台文档索引
 
-产品、部署、API 和开发文档统一维护在 [website-docs](../website-docs/README.md)。已迁移、重复和过时的旧手写文档已删除；历史内容可从 Git 历史查看。
+## 核心交付文档（与代码变更强制同步维护）
+
+- [技术开发文档（产品设计与技术实现说明）](./技术开发文档.md)
+- [用户操作手册（含实机界面配图）](./用户操作手册.md)
+- [产品宣传材料（售前客户推介版）](./产品宣传材料.md)
+
+---
+
+## 上游文档与工程资源说明
+
+上游基础框架文档统一维护在 [website-docs](../website-docs/README.md)：
 
 - [常见问题与升级排障](../website-docs/01-getting-started/05-troubleshooting.md)
 - [API 参考](../website-docs/04-api/01-api-overview.md)
