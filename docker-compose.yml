@@ -1167,6 +1167,7 @@ services:
       - WHISPER_COMPUTE=${WHISPER_COMPUTE:-int8}
       - ASR_AUTH_TOKEN=${ASR_AUTH_TOKEN:-}
       - ASR_MAX_UPLOAD_MB=${ASR_MAX_UPLOAD_MB:-50}
+      - ASR_PRELOAD_MODEL=${ASR_PRELOAD_MODEL:-true}
     volumes:
       - asr_models:/models/huggingface
     networks:

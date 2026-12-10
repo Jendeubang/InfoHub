@@ -18,6 +18,7 @@
     Response: {"text": "转写文本"}
 """
 import asyncio
+from contextlib import asynccontextmanager
 import hmac
 import os
 import subprocess
@@ -45,12 +46,28 @@ PORT = int(os.getenv("ASR_PORT", "9000"))
 ASR_AUTH_TOKEN = os.getenv("ASR_AUTH_TOKEN", "").strip()
 MAX_UPLOAD_MB = max(1, int(os.getenv("ASR_MAX_UPLOAD_MB", "50")))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+PRELOAD_MODEL = os.getenv("ASR_PRELOAD_MODEL", "true").strip().lower() not in ("0", "false", "no")
 
-app = FastAPI(title="Local Whisper ASR (OpenAI compatible)")
-
-# 懒加载模型（首次请求时才加载，避免启动慢）
+# 后台预热 + 懒加载兜底，避免容器重启后首条群聊语音遭遇 45s 冷加载等待
 _model = None
 _model_lock = threading.Lock()
+
+
+def _preload_model_bg():
+    try:
+        get_model()
+    except Exception as exc:
+        print(f"[ASR] background preload failed (will retry on first request): {exc}", flush=True)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if PRELOAD_MODEL:
+        threading.Thread(target=_preload_model_bg, name="asr-preload", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Local Whisper ASR (OpenAI compatible)", lifespan=lifespan)
 
 
 def verify_auth(authorization: Optional[str] = Header(default=None)):

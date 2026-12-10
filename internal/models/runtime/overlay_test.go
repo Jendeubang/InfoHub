@@ -181,3 +181,17 @@ func TestLoadOverlay_ResolvesIconRelativeToConfigDir(t *testing.T) {
 	assert.Equal(t, testSVG, string(lab.Icon))
 	assert.Equal(t, []types.ModelType{types.ModelTypeKnowledgeQA}, lab.ModelTypes)
 }
+
+func TestDeploymentModelsJSONOverlay_KimiK3OmitsTemperature(t *testing.T) {
+	registerTestVendors(t)
+	configDir := filepath.Join("..", "..", "..", "config")
+	data, err := os.ReadFile(filepath.Join(configDir, "models.json"))
+	require.NoError(t, err)
+	require.NoError(t, modelruntime.ApplyOverlay(data, configDir))
+
+	for _, id := range []string{"kimi-k3.1-pro", "kimi-k3"} {
+		r, err := modelruntime.Resolve(modelruntime.Ref{Provider: "aliyun", Model: id})
+		require.NoError(t, err)
+		assert.False(t, r.OpenAICompletions.SupportsTemperature, "%s must omit temperature", id)
+	}
+}
