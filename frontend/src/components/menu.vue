@@ -481,6 +481,10 @@ const isMenuItemActive = (itemPath: string): boolean => {
             return currentRoute === 'lexiangSync';
         case 'chat-capture':
             return currentRoute === 'chatCapture';
+        case 'wecom-workspace':
+            return currentRoute === 'wecomWorkspace';
+        case 'hybrid-routing':
+            return currentRoute === 'hybridRouting';
         case 'creatChat':
             return currentRoute === 'kbCreatChat' || currentRoute === 'globalCreatChat';
         case 'settings':
@@ -507,7 +511,7 @@ const getIconActiveState = (itemPath: string) => {
 };
 
 // 分离上下两部分菜单（使用 visibleMenuArr 以便 lite 模式过滤 logout）
-const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'organizations', 'doc-governance', 'observability', 'image-search', 'audit-console', 'lexiang-sync', 'chat-capture']);
+const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'organizations', 'doc-governance', 'observability', 'image-search', 'audit-console', 'hybrid-routing', 'lexiang-sync', 'chat-capture', 'wecom-workspace']);
 
 const topMenuItems = computed<MenuItem[]>(() => {
     return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => TOP_MENU_PATHS.has(item.path));
