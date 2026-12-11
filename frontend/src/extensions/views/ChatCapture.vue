@@ -9,7 +9,7 @@
     </header>
 
     <t-alert theme="info" class="compliance-alert">
-      敏感群（SENSITIVE / RESTRICTED）总结自动强制走本地 LLM；语音消息经本地 Whisper ASR 转写后与文字一并沉淀。配置「总结纪要 + 免审核自动沉淀」后，系统自动维护「日报 / 周报 / 月报」三级唯一文档（同日/同周/同月增量自动替换更新、无碎片），可直接向知识库提问「这周/这个月群里发生了什么」。
+      标为「内部敏感 / 核心机密」的群总结自动强制走内网本地 AI；语音消息经本地 Whisper ASR 转写后与文字一并沉淀。配置「总结纪要 + 免审核自动沉淀」后，系统自动维护「日报 / 周报 / 月报」三级唯一文档（同日/同周/同月增量自动替换更新、无碎片），可直接向知识库提问「这周/这个月群里发生了什么」。
     </t-alert>
 
     <t-tabs v-model="activeTab">
@@ -64,6 +64,9 @@
               <t-tag :theme="periodTheme(row.period_type)" variant="light">
                 {{ periodLabel(row.period_type) }}
               </t-tag>
+            </template>
+            <template #period_key="{ row }">
+              <span>{{ formatPeriodKey(row.period_type, row.period_key) }}</span>
             </template>
             <template #group_name="{ row }">
               <span>{{ row.group_name || row.chat_id }}</span>
@@ -418,7 +421,7 @@ const candidateColumns = computed(() => [
 
 const archiveColumns = computed(() => [
   { colKey: 'period_type', title: '归档层级', width: 100, cell: 'period_type' },
-  { colKey: 'period_key', title: '时间周期', width: 130 },
+  { colKey: 'period_key', title: '时间周期', width: 225, cell: 'period_key' },
   { colKey: 'group_name', title: '群名称', width: 180, ellipsis: true, cell: 'group_name' },
   { colKey: 'target_kb_id', title: '目标知识库', width: 180, ellipsis: true, cell: 'target_kb_id' },
   { colKey: 'source_count', title: '覆盖消息', width: 100, cell: 'source_count' },
@@ -506,12 +509,41 @@ function periodTheme(periodType: string) {
   return map[periodType] || 'default'
 }
 
+function formatPeriodKey(periodType: string, periodKey?: string) {
+  const key = (periodKey || '').trim()
+  if (!key) return '-'
+  if (periodType === 'daily') {
+    const m = key.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    if (m) return `${m[1]}年${Number(m[2])}月${Number(m[3])}日`
+  }
+  if (periodType === 'monthly') {
+    const m = key.match(/^(\d{4})-(\d{2})$/)
+    if (m) return `${m[1]}年${Number(m[2])}月`
+  }
+  if (periodType === 'weekly') {
+    const m = key.match(/^(\d{4})-W(\d{2})$/i)
+    if (m) {
+      const year = Number(m[1])
+      const week = Number(m[2])
+      // 按 ISO 8601 推算该周周一至周日：每年 1 月 4 日恒在第 1 周内
+      const jan4 = new Date(Date.UTC(year, 0, 4))
+      const dow = jan4.getUTCDay() || 7
+      const mon = new Date(Date.UTC(year, 0, 4 - (dow - 1) + (week - 1) * 7))
+      const sun = new Date(mon.getTime() + 6 * 86400 * 1000)
+      const fmt = (d: Date) =>
+        `${String(d.getUTCMonth() + 1).padStart(2, '0')}.${String(d.getUTCDate()).padStart(2, '0')}`
+      return `${year}年第${String(week).padStart(2, '0')}周 (${fmt(mon)}~${fmt(sun)})`
+    }
+  }
+  return key
+}
+
 function formatTime(raw?: string) {
   return formatDateTime(raw)
 }
 
 function openArchivePreview(row: PeriodArchive) {
-  previewTitle.value = `${periodLabel(row.period_type)} · ${row.group_name || row.chat_id}（${row.period_key}）`
+  previewTitle.value = `${periodLabel(row.period_type)} · ${row.group_name || row.chat_id}（${formatPeriodKey(row.period_type, row.period_key)}）`
   previewContent.value = row.summary_markdown || '（无正文内容）'
   previewVisible.value = true
 }
