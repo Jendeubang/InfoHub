@@ -134,6 +134,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import {
   CLOUD_ELIGIBLE_LEVELS,
   SENSITIVITY_LEVELS,
@@ -306,6 +307,11 @@ async function saveDept(row: DeptTableRow) {
 }
 
 onMounted(loadAll)
+
+useAssistantPageContext(() => ({
+  page: 'hybrid_routing',
+  section: activeTab.value,
+}))
 </script>
 
 <style scoped>

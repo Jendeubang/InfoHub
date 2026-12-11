@@ -178,6 +178,7 @@ import InputField from '@/components/Input-field.vue'
 import PanelResizeHandle from '@/components/PanelResizeHandle.vue'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import AssistantContextMenu from './AssistantContextMenu.vue'
+import { getExtensionAssistantPage } from '@/extensions/config/assistantExtensionPages'
 import AssistantSelectionChip from './AssistantSelectionChip.vue'
 import AssistantAccessPicker from './AssistantAccessPicker.vue'
 import { createSessions, getSessionsList, getSession, type SessionSummary } from '@/api/chat'
@@ -305,6 +306,11 @@ const welcomeContent = computed(() => {
   if (c?.page === 'mcp_services') return {
     description: t('assistant.welcomeDescriptions.mcp'),
     starters: [t('assistant.starters.mcpFind'), t('assistant.starters.mcpSetup'), t('assistant.starters.mcpExamples')],
+  }
+  const extPage = getExtensionAssistantPage(c?.page)
+  if (extPage) return {
+    description: extPage.description,
+    starters: extPage.starters,
   }
   if (c?.page === 'settings') return settingsWelcome(c.section || 'fallback')
   if (route.name === 'settings') {

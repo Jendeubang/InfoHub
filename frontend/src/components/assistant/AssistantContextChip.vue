@@ -20,6 +20,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAssistantStore } from '@/stores/assistant'
+import { getExtensionAssistantPage } from '@/extensions/config/assistantExtensionPages'
 
 const { t } = useI18n()
 const assistant = useAssistantStore()
@@ -42,6 +43,12 @@ function pageSegments(): string[] {
   if (c.modelId) return [t('assistant.context.pages.settings_models'), c.modelName || c.modelId]
   if (c.mcpServiceId) return [t('assistant.context.pages.mcp_services'), c.mcpServiceName || c.mcpServiceId]
   if (c.agentId) return [c.agentName || c.agentId]
+  const extPage = getExtensionAssistantPage(c.page)
+  if (extPage) {
+    const secLabel = c.section ? extPage.sections[c.section] : ''
+    const parts = [extPage.title, secLabel, c.knowledgeTitle].filter((s): s is string => !!s)
+    return parts.length ? parts : [extPage.title]
+  }
   if (!c.knowledgeBaseId && c.page) return [t(`assistant.context.pages.${c.page}`)]
   const leaf = c.wikiTitle || c.wikiSlug || c.knowledgeTitle
   const path = [c.knowledgeBaseName, leaf].filter((s): s is string => !!s)

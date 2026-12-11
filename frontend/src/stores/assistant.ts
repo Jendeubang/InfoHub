@@ -20,6 +20,12 @@ export type AssistantPageId =
   | 'mcp_services'
   | 'settings'
   | 'chat'
+  | 'doc_governance'
+  | 'hybrid_routing'
+  | 'chat_capture'
+  | 'wecom_workspace'
+  | 'observability'
+  | 'audit_console'
 
 /** What the user has open, as published by the pages that know it. */
 export interface AssistantPageContext {

@@ -156,6 +156,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateTime } from '@/utils'
+import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import { SENSITIVITY_LEVELS, getSensitivityMeta, type SensitivityLevel } from '@/config/sensitivityLevel'
 import { listKBs, type KBItem } from '@/extensions/api/doc-governance'
 import {
@@ -375,6 +376,11 @@ async function removeConfig(row: WecomSyncConfig) {
 }
 
 onMounted(refreshAll)
+
+useAssistantPageContext(() => ({
+  page: 'wecom_workspace',
+  section: activeTab.value,
+}))
 </script>
 
 <style scoped>

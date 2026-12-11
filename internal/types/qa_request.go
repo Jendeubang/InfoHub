@@ -64,17 +64,25 @@ const MaxPageContextIssues = 20
 
 // Page identifiers a client may report in PageContext.Page.
 const (
-	PageKnowledgeBase = "knowledge_base"
-	PageWiki          = "wiki"
-	PageAgentEditor   = "agent_editor"
-	PageModelSettings = "settings_models"
-	PageMCPServices   = "mcp_services"
-	PageChat          = "chat"
+	PageKnowledgeBase  = "knowledge_base"
+	PageWiki           = "wiki"
+	PageAgentEditor    = "agent_editor"
+	PageModelSettings  = "settings_models"
+	PageMCPServices    = "mcp_services"
+	PageChat           = "chat"
+	PageDocGovernance  = "doc_governance"
+	PageHybridRouting  = "hybrid_routing"
+	PageChatCapture    = "chat_capture"
+	PageWecomWorkspace = "wecom_workspace"
+	PageObservability  = "observability"
+	PageAuditConsole   = "audit_console"
 )
 
 var pageContextPages = map[string]struct{}{
 	PageKnowledgeBase: {}, PageWiki: {}, PageAgentEditor: {},
 	PageModelSettings: {}, PageMCPServices: {}, PageChat: {},
+	PageDocGovernance: {}, PageHybridRouting: {}, PageChatCapture: {},
+	PageWecomWorkspace: {}, PageObservability: {}, PageAuditConsole: {},
 }
 
 // IsPageContextPage reports whether page is a known page identifier.

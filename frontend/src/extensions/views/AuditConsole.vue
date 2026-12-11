@@ -147,6 +147,7 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listAllUsers } from '@/api/system'
 import { useAuthStore } from '@/stores/auth'
+import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import { formatDateTime as formatDateTimeUtil, parseDateSafe } from '@/utils'
 import {
   approveApprovalRequest,
@@ -179,6 +180,11 @@ const error = ref('')
 const detailVisible = ref(false)
 const detail = ref<AuditRow | null>(null)
 const approvalVisible = ref(false)
+
+useAssistantPageContext(() => ({
+  page: 'audit_console',
+  section: approvalVisible.value ? 'approvals' : 'logs',
+}))
 const approvalLoading = ref(false)
 const approvalReason = ref('')
 const approvalRequests = ref<ApprovalRequestItem[]>([])

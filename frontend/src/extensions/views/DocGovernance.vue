@@ -219,6 +219,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateOnly } from '@/utils'
+import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import {
   downKnowledgeDetails,
   getKnowledgeDetails,
@@ -511,6 +512,18 @@ async function downloadPreviewDoc() {
 }
 
 onBeforeUnmount(revokePreviewUrl)
+
+useAssistantPageContext(() => ({
+  page: 'doc_governance',
+  section: activeTab.value,
+  ...(previewVisible.value && previewDoc.value
+    ? {
+        knowledgeId: previewDoc.value.knowledge_id,
+        knowledgeTitle: previewDoc.value.title || previewDoc.value.file_name || previewDoc.value.doc_no,
+        knowledgeBaseId: previewDoc.value.knowledge_base_id,
+      }
+    : {}),
+}))
 
 async function doTransition() {
   if (!selected.value) return

@@ -343,6 +343,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateTime } from '@/utils'
+import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import { SENSITIVITY_LEVELS, getSensitivityMeta, type SensitivityLevel } from '@/config/sensitivityLevel'
 import { listKBs, type KBItem } from '@/extensions/api/doc-governance'
 import { reparseKnowledgeDoc } from '@/extensions/api/wecomWorkspace'
@@ -366,6 +367,11 @@ import {
 } from '@/extensions/api/chatCapture'
 
 const activeTab = ref('archives')
+
+useAssistantPageContext(() => ({
+  page: 'chat_capture',
+  section: activeTab.value,
+}))
 const kbList = ref<KBItem[]>([])
 const groupConfigs = ref<GroupCaptureConfig[]>([])
 const candidates = ref<ChatCandidate[]>([])

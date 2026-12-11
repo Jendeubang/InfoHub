@@ -153,6 +153,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateTime as formatDateTimeSafe } from '@/utils'
+import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import {
   getObservabilitySummary,
   getObservabilityTraceDetail,
@@ -318,6 +319,14 @@ const showDetail = async (row: ObservabilityTrace) => {
 
 watch(limit, () => load())
 onMounted(load)
+
+useAssistantPageContext(() => ({
+  page: 'observability',
+  section: detailVisible.value ? 'trace_detail' : 'overview',
+  ...(detailVisible.value && selectedTrace.value?.session_id
+    ? { chatSessionId: selectedTrace.value.session_id }
+    : {}),
+}))
 </script>
 
 <style scoped>
