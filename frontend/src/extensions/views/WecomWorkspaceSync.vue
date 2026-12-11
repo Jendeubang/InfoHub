@@ -28,9 +28,11 @@
               <span>{{ kbNameMap.get(row.target_kb_id) || row.target_kb_id }}</span>
             </template>
             <template #sensitivity_level="{ row }">
-              <t-tag :theme="getSensitivityMeta(row.sensitivity_level).theme" variant="light">
-                {{ getSensitivityMeta(row.sensitivity_level).label }}
-              </t-tag>
+              <t-tooltip :content="getSensitivityMeta(row.sensitivity_level).description">
+                <t-tag :theme="getSensitivityMeta(row.sensitivity_level).theme" variant="light">
+                  {{ getSensitivityMeta(row.sensitivity_level).label }}
+                </t-tag>
+              </t-tooltip>
             </template>
             <template #enabled="{ row }">
               <t-tag :theme="row.enabled ? 'success' : 'default'" variant="light">
@@ -100,13 +102,13 @@
             <t-option v-for="kb in kbList" :key="kb.id" :value="kb.id" :label="kb.name" />
           </t-select>
         </t-form-item>
-        <t-form-item label="内容密级">
+        <t-form-item label="数据密级" :help="getSensitivityMeta(form.sensitivity_level).description">
           <t-select v-model="form.sensitivity_level">
             <t-option
               v-for="lv in SENSITIVITY_LEVELS"
               :key="lv.value"
               :value="lv.value"
-              :label="`${lv.label} (${lv.value})`"
+              :label="lv.label"
             />
           </t-select>
         </t-form-item>
@@ -189,7 +191,7 @@ const configColumns = computed(() => [
   { colKey: 'name', title: '策略名称', width: 170, ellipsis: true },
   { colKey: 'source_type', title: '来源', width: 105, cell: 'source_type' },
   { colKey: 'target_kb_id', title: '目标知识库', width: 170, ellipsis: true, cell: 'target_kb_id' },
-  { colKey: 'sensitivity_level', title: '密级', width: 100, cell: 'sensitivity_level' },
+  { colKey: 'sensitivity_level', title: '数据密级', width: 175, cell: 'sensitivity_level' },
   { colKey: 'sync_interval_minutes', title: '周期(分)', width: 90 },
   { colKey: 'enabled', title: '状态', width: 90, cell: 'enabled' },
   { colKey: 'last_sync', title: '最近同步结果', cell: 'last_sync' },

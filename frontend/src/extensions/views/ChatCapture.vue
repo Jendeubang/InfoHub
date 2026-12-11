@@ -225,9 +225,11 @@
               </t-tag>
             </template>
             <template #sensitivity_level="{ row }">
-              <t-tag :theme="sensitivityTheme(row.sensitivity_level)" variant="light">
-                {{ sensitivityLabel(row.sensitivity_level) }}
-              </t-tag>
+              <t-tooltip :content="getSensitivityMeta(row.sensitivity_level).description">
+                <t-tag :theme="sensitivityTheme(row.sensitivity_level)" variant="light">
+                  {{ sensitivityLabel(row.sensitivity_level) }}
+                </t-tag>
+              </t-tooltip>
             </template>
             <template #enabled="{ row }">
               <t-tag :theme="row.enabled ? 'success' : 'default'" variant="light">
@@ -285,13 +287,13 @@
         >
           已激活零审核日/周/月分层归档：同日新消息自动覆盖更新当天日报，同步刷新本周周报与本月月报，知识库无重复碎片。
         </t-alert>
-        <t-form-item label="内容密级">
+        <t-form-item label="数据密级" :help="getSensitivityMeta(groupForm.sensitivity_level).description">
           <t-select v-model="groupForm.sensitivity_level">
             <t-option
               v-for="lv in SENSITIVITY_LEVELS"
               :key="lv.value"
               :value="lv.value"
-              :label="`${lv.label} (${lv.value})`"
+              :label="lv.label"
             />
           </t-select>
         </t-form-item>
@@ -431,7 +433,7 @@ const groupColumns = computed(() => [
   { colKey: 'target_kb_id', title: '目标知识库', width: 170, ellipsis: true, cell: 'target_kb_id' },
   { colKey: 'capture_mode', title: '沉淀模式', width: 110, cell: 'capture_mode' },
   { colKey: 'publish_mode', title: '发布方式', width: 110, cell: 'publish_mode' },
-  { colKey: 'sensitivity_level', title: '密级', width: 95, cell: 'sensitivity_level' },
+  { colKey: 'sensitivity_level', title: '数据密级', width: 175, cell: 'sensitivity_level' },
   { colKey: 'summary_window_minutes', title: '窗口(分)', width: 85 },
   { colKey: 'enabled', title: '状态', width: 85, cell: 'enabled' },
   { colKey: 'op', title: '操作', width: 260, cell: 'op' },

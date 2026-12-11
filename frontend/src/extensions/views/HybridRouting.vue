@@ -2,16 +2,16 @@
   <div class="hybrid-routing">
     <div class="section-header">
       <h2>{{ t('menu.hybridRouting') }}</h2>
-      <span class="section-desc">可见性决定「谁能看」；敏感级别决定「数据去哪算」——S2/S3 及未标密知识库永久强制本地推理。</span>
+      <span class="section-desc">「部门授权」管谁能看；「数据密级」管能不能发给云端大模型——标注「仅限本地AI」的资料绝不出企业内网。</span>
     </div>
 
     <t-alert
       :theme="cloudEffective ? 'warning' : 'success'"
       :message="cloudEffective
-        ? '当前云端推理通道已开启（仅 PUBLIC / INTERNAL 且不超过最高允许密级的非敏感流量可走云，S2/S3 永久强制本地）。'
+        ? '当前云端大模型已开启：仅「公开」「内部普通」资料可使用云端 AI，所有「内部敏感」「核心机密」资料永久锁定内网本地模型。'
         : (cloudEnvUnlocked
-          ? '部署级云门禁已解锁，但应用层云开关关闭——当前全部流量均走本地推理池。'
-          : '部署级云门禁（HYBRID_CLOUD_EGRESS_ENABLED）未开启——当前处于纯本地安全模式，所有推理请求强制本地。')"
+          ? '服务器云端通道已允许，但下方应用开关处于关闭状态——当前全部问答均仅走内网本地模型。'
+          : '服务器处于纯本地安全模式（HYBRID_CLOUD_EGRESS_ENABLED 未开启）——当前全部问答强制仅走内网本地模型，绝不出内网。')"
     />
 
     <t-tabs v-model="activeTab" style="margin-top: 16px">
@@ -23,9 +23,10 @@
           </t-form-item>
 
           <t-form-item label="允许走云最高敏感级别">
-            <t-select v-model="form.cloud_allowed_max_level" :disabled="!isSystemAdmin" style="width: 280px">
+            <t-select v-model="form.cloud_allowed_max_level" :disabled="!isSystemAdmin" style="width: 300px">
               <t-option v-for="lv in CLOUD_ELIGIBLE_LEVELS" :key="lv.value" :value="lv.value" :label="lv.label" />
             </t-select>
+            <span class="hint">{{ getSensitivityMeta(form.cloud_allowed_max_level).description }}</span>
           </t-form-item>
 
           <t-form-item label="本地对话模型 (LLM)">
@@ -65,20 +66,22 @@
 
       <t-tab-panel value="kb" label="知识库敏感级别">
         <div class="hint" style="margin: 10px 0">
-          未配置敏感级别的知识库按 Fail-Closed 默认视为 S3 受控（强制本地）；且知识库级别不得低于其授权部门基线。
+          未单独设置密级的知识库默认按最高保护「核心机密 · 仅限本地AI」处理；且知识库密级不能低于其所属部门的最低要求。
         </div>
         <t-table row-key="id" :data="kbTableRows" :columns="kbColumns" :loading="loading" size="small" stripe hover>
           <template #level="{ row }">
-            <t-tag :theme="getSensitivityMeta(row.level).theme" variant="light">
-              {{ getSensitivityMeta(row.level).label }}
-            </t-tag>
+            <t-tooltip :content="getSensitivityMeta(row.level).description">
+              <t-tag :theme="getSensitivityMeta(row.level).theme" variant="light">
+                {{ getSensitivityMeta(row.level).label }}
+              </t-tag>
+            </t-tooltip>
           </template>
           <template #op="{ row }">
             <div class="inline-op">
               <t-select
                 v-model="row.draftLevel"
                 size="small"
-                style="width: 190px"
+                style="width: 220px"
                 :disabled="!isSystemAdmin"
               >
                 <t-option v-for="lv in SENSITIVITY_LEVELS" :key="lv.value" :value="lv.value" :label="lv.label" />
@@ -91,20 +94,22 @@
 
       <t-tab-panel value="dept" label="部门敏感基线">
         <div class="hint" style="margin: 10px 0">
-          财务、人事、法务、质量等高敏部门建议设为 S2 敏感或 S3 受控，旗下成员查询与授权知识库自动继承下限。
+          给财务、人事、法务、质量等高敏部门设为「内部敏感」或「核心机密」后，该部门相关知识库与成员问答会自动强制仅用本地 AI。
         </div>
         <t-table row-key="id" :data="deptTableRows" :columns="deptColumns" :loading="loading" size="small" stripe hover>
           <template #level="{ row }">
-            <t-tag :theme="getSensitivityMeta(row.level).theme" variant="light">
-              {{ getSensitivityMeta(row.level).label }}
-            </t-tag>
+            <t-tooltip :content="getSensitivityMeta(row.level).description">
+              <t-tag :theme="getSensitivityMeta(row.level).theme" variant="light">
+                {{ getSensitivityMeta(row.level).label }}
+              </t-tag>
+            </t-tooltip>
           </template>
           <template #op="{ row }">
             <div class="inline-op">
               <t-select
                 v-model="row.draftLevel"
                 size="small"
-                style="width: 190px"
+                style="width: 220px"
                 :disabled="!isSystemAdmin"
               >
                 <t-option v-for="lv in SENSITIVITY_LEVELS" :key="lv.value" :value="lv.value" :label="lv.label" />
@@ -178,17 +183,17 @@ const kbTableRows = ref<KBTableRow[]>([])
 const deptTableRows = ref<DeptTableRow[]>([])
 
 const kbColumns = [
-  { colKey: 'name', title: '知识库名称', width: 240 },
-  { colKey: 'id', title: 'KB ID', width: 280 },
-  { colKey: 'level', title: '当前敏感级别', width: 180 },
-  { colKey: 'op', title: '调整级别' },
+  { colKey: 'name', title: '知识库名称', width: 220 },
+  { colKey: 'id', title: 'KB ID', width: 260 },
+  { colKey: 'level', title: '当前数据密级', width: 210 },
+  { colKey: 'op', title: '调整密级' },
 ]
 
 const deptColumns = [
-  { colKey: 'id', title: '部门 ID', width: 120 },
-  { colKey: 'name', title: '部门名称', width: 240 },
-  { colKey: 'level', title: '当前基线级别', width: 180 },
-  { colKey: 'op', title: '调整基线' },
+  { colKey: 'id', title: '部门 ID', width: 110 },
+  { colKey: 'name', title: '部门名称', width: 220 },
+  { colKey: 'level', title: '当前最低密级', width: 210 },
+  { colKey: 'op', title: '调整最低密级' },
 ]
 
 function localModels(modelType: string) {
