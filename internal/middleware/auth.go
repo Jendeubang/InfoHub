@@ -51,10 +51,13 @@ var noAuthAPI = map[string][]string{
 	"/api/v1/auth/oidc/url":           {"GET"},
 	"/api/v1/auth/oidc/start":         {"GET"},
 	"/api/v1/auth/oidc/callback":      {"GET"},
-	// WeCom web-app OAuth (T-07): browser arrives from WeCom without a
-	// WeKnora token; protected by a signed one-time state (CSRF/replay).
+	// WeCom web-app OAuth & QR SSO: browser arrives before login;
+	// config is read-only metadata, start/callback are protected by signed one-time state.
+	"/api/v1/ext/wecom/oauth/config":   {"GET"},
 	"/api/v1/ext/wecom/oauth/start":    {"GET"},
 	"/api/v1/ext/wecom/oauth/callback": {"GET"},
+	// Ops backup/cron alert webhook: authenticated via constant-time X-Ops-Token in handler.
+	"/api/v1/ext/ops/notify-alert": {"POST"},
 	// MCP OAuth provider redirect: the third-party authorization server
 	// redirects the browser here without a WeKnora bearer token. The request
 	// is authenticated by the opaque, single-use `state` parameter instead.

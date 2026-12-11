@@ -2,10 +2,18 @@
   <div class="observability-page">
     <div class="section-header">
       <h2>{{ t('menu.observability') }}</h2>
-      <span class="section-desc">问答链路、模型用量与成本概览</span>
-      <t-button size="small" variant="outline" :loading="loading" @click="load">刷新</t-button>
+      <span class="section-desc">问答链路、模型用量、成本与员工反馈盲区治理</span>
+      <t-button v-if="activeTab === 'overview'" size="small" variant="outline" :loading="loading" @click="load">刷新</t-button>
     </div>
 
+    <t-tabs v-model="activeTab" style="margin-bottom: 16px">
+      <t-tab-panel value="overview" label="链路与成本监控" />
+      <t-tab-panel value="feedback_gaps" label="问答反馈与知识盲区" />
+    </t-tabs>
+
+    <QaFeedbackGapPanel v-if="activeTab === 'feedback_gaps'" />
+
+    <template v-else>
     <div class="stat-grid">
       <div class="stat-card">
         <div class="stat-label">请求数</div>
@@ -94,6 +102,7 @@
         </template>
       </t-table>
     </section>
+    </template>
 
     <t-drawer v-model:visible="detailVisible" :header="`问答链路详情 · ${selectedTrace?.id || ''}`" size="760px" :footer="false">
       <div v-if="selectedTrace" class="trace-detail">
@@ -154,6 +163,7 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateTime as formatDateTimeSafe } from '@/utils'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
+import QaFeedbackGapPanel from '@/extensions/components/QaFeedbackGapPanel.vue'
 import {
   getObservabilitySummary,
   getObservabilityTraceDetail,
@@ -167,6 +177,7 @@ import type {
 } from '@/extensions/api/observability'
 
 const { t } = useI18n()
+const activeTab = ref('overview')
 const loading = ref(false)
 const summary = ref<ObservabilitySummary | null>(null)
 const traces = ref<ObservabilityTrace[]>([])
@@ -322,7 +333,7 @@ onMounted(load)
 
 useAssistantPageContext(() => ({
   page: 'observability',
-  section: detailVisible.value ? 'trace_detail' : 'overview',
+  section: detailVisible.value ? 'trace_detail' : activeTab.value,
   ...(detailVisible.value && selectedTrace.value?.session_id
     ? { chatSessionId: selectedTrace.value.session_id }
     : {}),

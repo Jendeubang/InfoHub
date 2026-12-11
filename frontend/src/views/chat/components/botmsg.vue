@@ -90,6 +90,14 @@
                     :title="$t('agent.addToKnowledgeBase')">
                     <ChatActionIcon name="bookmark-add" />
                 </t-button>
+                <QaFeedbackButtons
+                    v-if="!embeddedMode"
+                    :session-id="sessionId"
+                    :message-id="persistedAssistantId(session) || session?.id || ''"
+                    :request-id="session?.request_id || ''"
+                    :query-text="userQuery"
+                    :answer-text="session?.content || content || ''"
+                />
                 <!-- Skill artifact download: only shown when this reply's
                      assistant message actually recorded any generated files.
                      Emptiness is the default: the button stays hidden for
@@ -155,6 +163,7 @@ import RagPipelineProgress from './RagPipelineProgress.vue';
 import ChatActionIcon from '@/components/ChatActionIcon.vue';
 import AssistantActionsButton from '@/components/assistant/AssistantActionsButton.vue';
 import ChatRequestInfoButton from '@/components/ChatRequestInfoButton.vue';
+import QaFeedbackButtons from '@/extensions/components/QaFeedbackButtons.vue';
 import ChatCitationFloat from '@/components/ChatCitationFloat.vue';
 import picturePreview from '@/components/picture-preview.vue';
 import ChatArtifactsDrawer from './ChatArtifactsDrawer.vue';

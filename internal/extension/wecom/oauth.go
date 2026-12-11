@@ -19,7 +19,10 @@ import (
 //
 // 采用 snsapi_base：企微工作台内静默授权、无确认页——
 // 符合 SPEC-ID-01「无登录闪烁，≤2s 到达会话」。
-const wecomOAuthBase = "https://open.weixin.qq.com"
+const (
+	wecomOAuthBase   = "https://open.weixin.qq.com"
+	wecomQRLoginBase = "https://login.work.weixin.qq.com"
+)
 
 type wecomAccessTokenResponse struct {
 	ErrCode     int    `json:"errcode"`
@@ -35,7 +38,7 @@ type wecomUserInfoResponse struct {
 	OpenID  string `json:"openid"`
 }
 
-// BuildOAuthURL 构造带签名 state 的企微授权地址（防 CSRF）。
+// BuildOAuthURL 构造带签名 state 的企微工作台静默授权地址（防 CSRF）。
 func BuildOAuthURL(corpID, redirectURI, state string) string {
 	q := url.Values{}
 	q.Set("corpid", corpID)
@@ -45,6 +48,18 @@ func BuildOAuthURL(corpID, redirectURI, state string) string {
 	q.Set("state", state)
 	// 企微授权端点需带 #wechat_redirect 后缀。
 	return wecomOAuthBase + "/connect/oauth2/authorize?" + q.Encode() + "#wechat_redirect"
+}
+
+// BuildQRLoginURL 构造企业微信官方 PC 浏览器扫码免登（Web SSO）地址。
+// 协议文档：https://developer.work.weixin.qq.com/document/path/98152
+func BuildQRLoginURL(corpID, agentID, redirectURI, state string) string {
+	q := url.Values{}
+	q.Set("login_type", "CorpApp")
+	q.Set("appid", corpID)
+	q.Set("agentid", agentID)
+	q.Set("redirect_uri", redirectURI)
+	q.Set("state", state)
+	return wecomQRLoginBase + "/wwlogin/sso/login?" + q.Encode()
 }
 
 // ExchangeOAuthCode 按企微官方标准协议（gettoken → auth/getuserinfo）用授权码换取企微 userid。

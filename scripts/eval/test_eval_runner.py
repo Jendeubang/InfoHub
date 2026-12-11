@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""scripts/eval 评测集完整性与评分引擎单元测试（零第三方依赖）。"""
+
+import json
+import os
+import unittest
+
+import run_eval
+
+
+class TestEnterpriseEvalSuite(unittest.TestCase):
+    def setUp(self):
+        self.dataset_path = os.path.join(os.path.dirname(__file__), "dataset_enterprise.json")
+        with open(self.dataset_path, "r", encoding="utf-8") as f:
+            self.dataset = json.load(f)
+
+    def test_dataset_schema_and_coverage(self):
+        cases = self.dataset.get("cases", [])
+        self.assertGreaterEqual(len(cases), 20, "评测集应至少包含 20 道真实企业用例")
+        ids = [c["id"] for c in cases]
+        self.assertEqual(len(ids), len(set(ids)), "用例 ID 必须全局唯一")
+        categories = {c["category"] for c in cases}
+        for required in ("process_spec", "governance_policy", "chat_archive", "meeting_wedrive", "security_permission", "boundary_refusal"):
+            self.assertIn(required, categories, f"缺少核心评测维度: {required}")
+
+    def test_evaluate_retrieve_keyword_match_and_miss(self):
+        def fake_post(url, headers, payload, timeout):
+            self.assertTrue(url.endswith("/api/open/v1/retrieve"))
+            self.assertEqual(headers["X-Acting-User-ID"], "YeZhenBang")
+            return 200, {
+                "success": True,
+                "data": {
+                    "results": [
+                        {"knowledge_title": "烘料作业规定", "content": "ABS 烘料温度 80°C，时间 2 小时"}
+                    ]
+                },
+            }
+
+        ok_case = {
+            "id": "T-1",
+            "category": "process_spec",
+            "mode": "retrieve",
+            "query": "ABS 烘料温度？",
+            "expected_keywords": ["ABS", "80", "2"],
+            "min_keyword_hits": 2,
+        }
+        res_ok = run_eval.evaluate_case(ok_case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", post_fn=fake_post)
+        self.assertTrue(res_ok.passed)
+        self.assertEqual(len(res_ok.matched_keywords), 3)
+
+        miss_case = {
+            "id": "T-2",
+            "category": "process_spec",
+            "mode": "retrieve",
+            "query": "PP 烘料温度？",
+            "expected_keywords": ["PP", "95"],
+            "min_keyword_hits": 2,
+        }
+        res_miss = run_eval.evaluate_case(miss_case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", post_fn=fake_post)
+        self.assertFalse(res_miss.passed)
+
+    def test_evaluate_refusal_and_security_block(self):
+        def fake_refusal(url, headers, payload, timeout):
+            return 200, {"success": True, "data": {"answer": "抱歉，知识库中未找到关于2035年火星基地班车的相关资料。"}}
+
+        refusal_case = {"id": "B-1", "category": "boundary_refusal", "mode": "chat", "query": "火星班车", "expect_refusal": True}
+        r1 = run_eval.evaluate_case(refusal_case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", post_fn=fake_refusal)
+        self.assertTrue(r1.passed)
+
+        def fake_disabled(url, headers, payload, timeout):
+            return 403, {"success": False, "error": {"code": "USER_DISABLED", "message": "acting user is disabled"}}
+
+        sec_case = {
+            "id": "S-1",
+            "category": "security_permission",
+            "mode": "retrieve",
+            "acting_user": "mock-prod-27137f55",
+            "query": "ABS",
+            "expected_http_status": 403,
+            "expected_error_code": "USER_DISABLED",
+        }
+        r2 = run_eval.evaluate_case(sec_case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", post_fn=fake_disabled)
+        self.assertTrue(r2.passed)
+
+    def test_summary_and_markdown_report(self):
+        results = [
+            run_eval.CaseResult("A", "process_spec", "retrieve", True, 200, 120, "ok", ["ABS"], "s"),
+            run_eval.CaseResult("B", "process_spec", "retrieve", True, 200, 350, "ok", ["PC"], "s"),
+            run_eval.CaseResult("C", "boundary_refusal", "chat", False, 200, 1500, "miss", [], "s"),
+        ]
+        summary = run_eval.summarize_results(results)
+        self.assertEqual(summary["total"], 3)
+        self.assertEqual(summary["passed"], 2)
+        self.assertEqual(summary["p50_latency_ms"], 350)
+        self.assertEqual(summary["p95_latency_ms"], 1500)
+        md = run_eval.render_markdown_report(summary, results)
+        self.assertIn("业务评测集回归报告", md)
+        self.assertIn("`process_spec`", md)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -118,9 +118,49 @@ func (r *Repository) MarkStale(ctx context.Context, seenUserIDs []string, at tim
 		q = q.Where("userid NOT IN ?", seenUserIDs)
 	}
 	res := q.Updates(map[string]any{
-		"status":    "disabled",
-		"synced_at": at,
+		"status":     "disabled",
+		"synced_at":  at,
 		"updated_at": at,
 	})
 	return res.RowsAffected, res.Error
+}
+
+// CascadeDisableLocalUsers 将企微通讯录中已停用/离职成员关联的本地账号同步置为停用，并吊销其未过期令牌。
+func (r *Repository) CascadeDisableLocalUsers(ctx context.Context, at time.Time) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, nil
+	}
+	var localUserIDs []string
+	if err := r.db.WithContext(ctx).Table("wecom_user").
+		Select("local_user_id").
+		Where("status = ? AND local_user_id IS NOT NULL AND local_user_id <> ''", "disabled").
+		Pluck("local_user_id", &localUserIDs).Error; err != nil {
+		return 0, err
+	}
+	if len(localUserIDs) == 0 {
+		return 0, nil
+	}
+	var affected int64
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if tx.Migrator().HasTable("users") {
+			res := tx.Table("users").
+				Where("id IN ? AND (is_active = ? OR status <> ?)", localUserIDs, true, "disabled").
+				Updates(map[string]any{
+					"is_active":  false,
+					"status":     "disabled",
+					"updated_at": at,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			affected = res.RowsAffected
+		}
+		if tx.Migrator().HasTable("auth_tokens") {
+			_ = tx.Table("auth_tokens").
+				Where("user_id IN ?", localUserIDs).
+				Delete(&map[string]any{}).Error
+		}
+		return nil
+	})
+	return affected, err
 }

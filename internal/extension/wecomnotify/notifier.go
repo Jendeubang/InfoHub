@@ -136,9 +136,21 @@ func (s *Service) dispatch(ctx context.Context, recipients []string, markdown st
 		}()
 		sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		delivered := 0
+		usedFallback := false
 		for _, target := range targets {
+			if target == s.fallbackChatID {
+				usedFallback = true
+			}
 			if err := s.sender.SendMarkdown(sendCtx, target, markdown); err != nil {
 				logger.Warnf(sendCtx, "[WecomNotify] send to %s failed: %v", target, err)
+			} else {
+				delivered++
+			}
+		}
+		if delivered == 0 && !usedFallback && s.fallbackChatID != "" {
+			if err := s.sender.SendMarkdown(sendCtx, s.fallbackChatID, markdown); err != nil {
+				logger.Warnf(sendCtx, "[WecomNotify] fallback send to %s failed: %v", s.fallbackChatID, err)
 			}
 		}
 	}
@@ -245,7 +257,7 @@ func (s *Service) StartExpiryReminderLoop(ctx context.Context) {
 	}()
 }
 
-// CheckExpiringOnce 扫描即将失效的已发布文档并按日去重发送企微续期预警。
+// CheckExpiringOnce 扫描已过期及即将失效的已发布受控文档，按「已逾期 / 紧急临期(≤7天) / 常规临期」分级并按日去重发送企微预警。
 func (s *Service) CheckExpiringOnce(ctx context.Context) int {
 	if s == nil || s.db == nil || s.sender == nil {
 		return 0
@@ -276,11 +288,14 @@ func (s *Service) CheckExpiringOnce(ctx context.Context) int {
 		OwnerDeptID *int64     `gorm:"column:owner_dept_id"`
 		EffectiveTo *time.Time `gorm:"column:effective_to"`
 	}
-	if err := s.db.WithContext(ctx).Table("doc_lifecycle").
-		Select("tenant_id, knowledge_id, doc_no, doc_version, owner_dept_id, effective_to").
-		Where("status = ? AND effective_to IS NOT NULL AND effective_to >= ? AND effective_to <= ?",
-			"published", now, horizon).
-		Find(&rows).Error; err != nil {
+	q := s.db.WithContext(ctx).Table("doc_lifecycle AS dl").
+		Select("dl.tenant_id, dl.knowledge_id, dl.doc_no, dl.doc_version, dl.owner_dept_id, dl.effective_to").
+		Where("dl.status = ? AND dl.effective_to IS NOT NULL AND dl.effective_to <= ?", "published", horizon)
+	// 若存在 knowledges 表，过滤已软删除的文档，避免误报。
+	if s.db.Migrator().HasTable("knowledges") {
+		q = q.Joins("JOIN knowledges AS k ON k.id = dl.knowledge_id AND k.deleted_at IS NULL")
+	}
+	if err := q.Find(&rows).Error; err != nil {
 		return 0
 	}
 
@@ -289,27 +304,42 @@ func (s *Service) CheckExpiringOnce(ctx context.Context) int {
 		if r.EffectiveTo == nil {
 			continue
 		}
+		diffHours := r.EffectiveTo.Sub(now).Hours()
+		tier := "warning"
+		title := "**【受控文档临期预警】**"
+		var statusLine string
+		if diffHours < 0 {
+			overdueDays := int((-diffHours)/24) + 1
+			tier = "expired"
+			title = "**【受控文档已过期告警】**"
+			statusLine = fmt.Sprintf("已逾期 %d 天（失效日期：%s）", overdueDays, r.EffectiveTo.In(loc).Format("2006-01-02"))
+		} else {
+			daysLeft := int(diffHours / 24)
+			if daysLeft <= 7 {
+				tier = "urgent"
+				title = "**【受控文档紧急临期提醒（≤7天）】**"
+			}
+			statusLine = fmt.Sprintf("到期日期：%s（剩余 %d 天）", r.EffectiveTo.In(loc).Format("2006-01-02"), daysLeft)
+		}
+
+		dedupeKey := r.KnowledgeID + ":" + tier
 		s.alertMu.Lock()
-		already := s.alertedToday[r.KnowledgeID] == todayKey
+		already := s.alertedToday[dedupeKey] == todayKey
 		if !already {
-			s.alertedToday[r.KnowledgeID] = todayKey
+			s.alertedToday[dedupeKey] = todayKey
 		}
 		s.alertMu.Unlock()
 		if already {
 			continue
 		}
 
-		daysLeft := int(r.EffectiveTo.Sub(now).Hours() / 24)
-		if daysLeft < 0 {
-			daysLeft = 0
-		}
 		label := emptyOr(r.DocNo, r.KnowledgeID)
 		if r.DocVersion != "" {
 			label += " (" + r.DocVersion + ")"
 		}
 		md := fmt.Sprintf(
-			"**【受控文档即将过期预警】**\n> 文档：%s\n> 到期日期：%s（剩余 %d 天）\n\n请及时组织评审续期或发布新版替代。",
-			label, r.EffectiveTo.In(loc).Format("2006-01-02"), daysLeft,
+			"%s\n> 文档：%s\n> 状态：%s\n\n请责任部门及时前往「文档治理台」完成评审续期、换版发布或归档停用。",
+			title, label, statusLine,
 		)
 		recipients := s.resolveDeptApproverWecomIDs(ctx, r.TenantID, r.OwnerDeptID, "")
 		s.dispatch(ctx, recipients, md)
@@ -318,7 +348,7 @@ func (s *Service) CheckExpiringOnce(ctx context.Context) int {
 	return sent
 }
 
-func (s *Service) resolveUserWecomIDs(ctx context.Context, tenantID uint64, localUserIDs []string) []string {
+func (s *Service) resolveUserWecomIDs(ctx context.Context, _ uint64, localUserIDs []string) []string {
 	if s.db == nil || len(localUserIDs) == 0 {
 		return nil
 	}
@@ -326,33 +356,28 @@ func (s *Service) resolveUserWecomIDs(ctx context.Context, tenantID uint64, loca
 	if len(cleaned) == 0 {
 		return nil
 	}
+	// 单企业模式下 wecom_user 为全局企微通讯录表（无 tenant_id 列），按 local_user_id 精确关联活跃成员。
 	var ids []string
-	q := s.db.WithContext(ctx).Table("wecom_user").
+	_ = s.db.WithContext(ctx).Table("wecom_user").
 		Select("userid").
-		Where("local_user_id IN ? AND status = ? AND deleted_at IS NULL", cleaned, "active")
-	if tenantID > 0 {
-		q = q.Where("tenant_id = ?", tenantID)
-	}
-	_ = q.Pluck("userid", &ids).Error
+		Where("local_user_id IN ? AND status = ? AND deleted_at IS NULL", cleaned, "active").
+		Pluck("userid", &ids).Error
 	return dedupeNonEmpty(ids)
 }
 
-func (s *Service) resolveDeptApproverWecomIDs(ctx context.Context, tenantID uint64, deptID *int64, excludeLocalUserID string) []string {
+func (s *Service) resolveDeptApproverWecomIDs(ctx context.Context, _ uint64, deptID *int64, excludeLocalUserID string) []string {
 	if s.db == nil {
 		return nil
 	}
 	var ids []string
-	// 优先通知同租户内具备管理员身份且归属该部门（或系统管理员）的活跃企微成员。
+	// 关联真实表 user_dept_map (user_id -> wecom_user.id, dept_id)，查找归属该部门的活跃企微成员。
 	if deptID != nil && *deptID > 0 {
 		q := s.db.WithContext(ctx).Table("wecom_user AS wu").
 			Select("wu.userid").
-			Joins("JOIN wecom_user_dept AS wud ON wud.wecom_user_id = wu.id").
-			Where("wu.status = ? AND wu.deleted_at IS NULL AND wud.dept_id = ?", "active", *deptID)
-		if tenantID > 0 {
-			q = q.Where("wu.tenant_id = ?", tenantID)
-		}
+			Joins("JOIN user_dept_map AS udm ON udm.user_id = wu.id").
+			Where("wu.status = ? AND wu.deleted_at IS NULL AND udm.dept_id = ?", "active", *deptID)
 		if excludeLocalUserID != "" {
-			q = q.Where("wu.local_user_id != ?", excludeLocalUserID)
+			q = q.Where("(wu.local_user_id IS NULL OR wu.local_user_id != ?)", excludeLocalUserID)
 		}
 		_ = q.Limit(20).Pluck("wu.userid", &ids).Error
 	}

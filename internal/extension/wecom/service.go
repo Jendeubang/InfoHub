@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	syncCronSpec = "0 0 */1 * * *" // hourly — AC-04 requires <=1h deactivation
-	envCorpID    = "WECOM_CORP_ID"
-	envCorpSecret = "WECOM_CORP_SECRET"
+	syncCronSpec   = "0 0 */1 * * *" // hourly — AC-04 requires <=1h deactivation
+	envCorpID      = "WECOM_CORP_ID"
+	envCorpSecret  = "WECOM_CORP_SECRET"
+	envAgentID     = "WECOM_AGENT_ID"
 	envSyncEnabled = "WECOM_DIR_SYNC_ENABLED"
 )
 
@@ -55,7 +56,11 @@ func loadConfig() (Config, error) {
 		}
 		secret = plain
 	}
-	return Config{CorpID: corpID, CorpSecret: secret}, nil
+	return Config{
+		CorpID:     corpID,
+		CorpSecret: secret,
+		AgentID:    strings.TrimSpace(os.Getenv(envAgentID)),
+	}, nil
 }
 
 // SyncEnabled 判断是否需要启动周期同步。
@@ -113,12 +118,17 @@ func (s *SyncService) SyncOnce(ctx context.Context) (*SyncStats, error) {
 	stats.Users = len(userList)
 	stats.Disabled = disabled
 
-	// 3）停用本次未出现的成员（离职，AC-04）
+	// 3）停用本次未出现的成员（离职，AC-04）并联动吊销本地账号与会话令牌。
 	stale, err := s.repo.MarkStale(ctx, ids, started)
 	if err != nil {
 		return nil, fmt.Errorf("mark stale: %w", err)
 	}
 	stats.Disabled += int(stale)
+	if cascaded, cErr := s.repo.CascadeDisableLocalUsers(ctx, started); cErr != nil {
+		logger.Warnf(ctx, "[WecomDir] cascade disable local users failed: %v", cErr)
+	} else if cascaded > 0 {
+		logger.Infof(ctx, "[WecomDir] cascaded deactivation to %d bound local user(s)", cascaded)
+	}
 	stats.Duration = time.Since(started).String()
 
 	logger.Infof(ctx, "[WecomDir] sync done: depts=%d users=%d disabled=%d in %s",

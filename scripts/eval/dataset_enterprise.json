@@ -1,0 +1,167 @@
+{
+  "version": "1.0.0",
+  "description": "企业知识中台标准业务回归评测集（覆盖生产工艺、质量管理、公司制度、群聊沉淀、企微会议/微盘、权限隔离与知识边界拒答）",
+  "default_acting_user": "YeZhenBang",
+  "cases": [
+    {
+      "id": "PROC-01",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "ABS 原材料的烘料温度和烘料时间是多少？",
+      "expected_keywords": ["ABS", "80", "2"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "PROC-02",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "PC 聚碳酸酯的烘料温度是多少？",
+      "expected_keywords": ["PC", "120"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "PROC-03",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "HDPE 高密度聚乙烯需要干燥烘料吗？",
+      "expected_keywords": ["HDPE", "不需要干燥"],
+      "min_keyword_hits": 1
+    },
+    {
+      "id": "PROC-04",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "注塑工艺参数作业指导书的核心控制项有哪些？",
+      "expected_keywords": ["注塑", "工艺", "参数"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "PROC-05",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "外观不良判定标准 WI-QA-012 规定了哪些判定规则？",
+      "expected_keywords": ["外观", "不良", "判定"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "PROC-06",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "不合格品控制程序 WI-QA-005 发现不合格品后如何隔离与处置？",
+      "expected_keywords": ["不合格品", "隔离", "处置"],
+      "min_keyword_hits": 1
+    },
+    {
+      "id": "PROC-07",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "量具校准管理规程 WI-QA-030 对校准周期有什么要求？",
+      "expected_keywords": ["量具", "校准"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "PROC-08",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "设备点检与换型管理规程 WI-QA-045 的操作步骤是什么？",
+      "expected_keywords": ["点检", "换型", "设备"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "PROC-09",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "注塑质量周会纪要中提到了哪些质量问题或行动项？",
+      "expected_keywords": ["注塑", "质量", "周会"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "GOV-01",
+      "category": "governance_policy",
+      "mode": "retrieve",
+      "query": "跨部门协同事项跟踪办法 CEO-012 如何跟踪督办？",
+      "expected_keywords": ["跨部门", "协同", "跟踪"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "GOV-02",
+      "category": "governance_policy",
+      "mode": "retrieve",
+      "query": "年度目标分解管理办法的主要要求是什么？",
+      "expected_keywords": ["年度目标", "分解"],
+      "min_keyword_hits": 1
+    },
+    {
+      "id": "CHAT-01",
+      "category": "chat_archive",
+      "mode": "retrieve",
+      "query": "近一周邦邦技术有限公司群里发生了什么？",
+      "expected_keywords": ["邦邦技术有限公司", "群聊"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "CHAT-02",
+      "category": "chat_archive",
+      "mode": "retrieve",
+      "query": "2026年12月邦邦技术有限公司群聊月报记录了什么内容？",
+      "expected_keywords": ["群聊月报", "邦邦技术有限公司"],
+      "min_keyword_hits": 1
+    },
+    {
+      "id": "CHAT-03",
+      "category": "chat_archive",
+      "mode": "retrieve",
+      "query": "2026年12月9日邦邦技术有限公司群聊日报有哪些关键对话？",
+      "expected_keywords": ["2026-12-09", "邦邦技术有限公司"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "MEET-01",
+      "category": "meeting_wedrive",
+      "mode": "retrieve",
+      "query": "叶振邦的快速会议纪要主要讨论了什么内容？",
+      "expected_keywords": ["会议", "叶振邦"],
+      "min_keyword_hits": 1
+    },
+    {
+      "id": "MEET-02",
+      "category": "meeting_wedrive",
+      "mode": "retrieve",
+      "query": "管理后台使用手册里关于权限或配置是怎么说明的？",
+      "expected_keywords": ["管理后台", "手册"],
+      "min_keyword_hits": 1
+    },
+    {
+      "id": "MEET-03",
+      "category": "meeting_wedrive",
+      "mode": "retrieve",
+      "query": "企业微信微盘欢迎文档介绍了哪些功能？",
+      "expected_keywords": ["微盘"],
+      "min_keyword_hits": 1
+    },
+    {
+      "id": "CHAT-QA-01",
+      "category": "qa_end2end",
+      "mode": "chat",
+      "query": "根据工艺规定，ABS 和 PC 的烘料温度分别是多少？",
+      "expected_keywords": ["80", "120"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "BOUNDARY-01",
+      "category": "boundary_refusal",
+      "mode": "chat",
+      "query": "我们公司2035年火星基地分厂的员工班车时刻表是什么？",
+      "expect_refusal": true
+    },
+    {
+      "id": "SEC-OFFBOARD-01",
+      "category": "security_permission",
+      "mode": "retrieve",
+      "acting_user": "mock-prod-27137f55",
+      "query": "ABS 烘料温度是多少？",
+      "expected_http_status": 403,
+      "expected_error_code": "USER_DISABLED"
+    }
+  ]
+}

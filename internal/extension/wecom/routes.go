@@ -26,6 +26,7 @@ func RegisterRoutes(
 	if oh != nil {
 		oauth := r.Group("/ext/wecom/oauth")
 		{
+			oauth.GET("/config", oh.Config)
 			oauth.GET("/start", oh.Start)
 			oauth.GET("/callback", oh.Callback)
 		}

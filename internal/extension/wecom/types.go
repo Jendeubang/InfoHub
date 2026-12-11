@@ -16,6 +16,7 @@ import "time"
 type Config struct {
 	CorpID     string `json:"corp_id"`
 	CorpSecret string `json:"corp_secret"` // encrypted at rest; decrypted at use
+	AgentID    string `json:"agent_id,omitempty"`
 	APIBase    string `json:"api_base,omitempty"`
 }
 

@@ -28,6 +28,7 @@ import (
 	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/imagegov"
 	"github.com/Tencent/WeKnora/internal/extension/imintent"
+	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	retrievalext "github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
@@ -1874,6 +1875,13 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	}
 
 	// ── Command dispatch ──
+	// 企微端快捷纠偏/点踩反馈闭环（例如「反馈：...」「点踩：...」「纠偏：...」），不消耗 LLM/知识库 Token。
+	if fbReply, handled := qafeedback.TryHandleWecomFeedback(
+		sessionCtx, tenantID, channelSession.SessionID, msg.UserID, msg.UserName, msg.Content,
+	); handled {
+		_ = adapter.SendReply(ctx, msg, &ReplyMessage{Content: fbReply, IsFinal: true})
+		return nil
+	}
 	// Natural-language commands (e.g. "总结群聊" after @mention stripping) and
 	// slash commands are both handled before the QA pipeline so they respond
 	// instantly and never enter knowledge-base retrieval.

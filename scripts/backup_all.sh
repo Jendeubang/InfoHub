@@ -11,6 +11,25 @@ DB_USER="postgres"
 DB_NAME="WeKnora"
 INSTALL_CRON="false"
 CRON_EXPR="30 2 * * *"
+ALERT_ENDPOINT="${WEKNORA_OPS_ALERT_URL:-http://127.0.0.1:8080/api/v1/ext/ops/notify-alert}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+notify_backup_failure() {
+  local rc=$?
+  local line_no="${1:-unknown}"
+  local tok="${WEKNORA_WECOM_SIDECAR_TOKEN:-}"
+  if [[ -z "${tok}" && -f "${REPO_ROOT}/.env" ]]; then
+    tok="$(grep -E '^WEKNORA_WECOM_SIDECAR_TOKEN=' "${REPO_ROOT}/.env" | head -n1 | cut -d= -f2- | tr -d '\r\"'\'' ')"
+  fi
+  if [[ -n "${tok}" ]]; then
+    curl -sS --max-time 8 -X POST "${ALERT_ENDPOINT}" \
+      -H "Content-Type: application/json" \
+      -H "X-Ops-Token: ${tok}" \
+      -d "{\"level\":\"critical\",\"category\":\"backup\",\"title\":\"Linux 每日全量定时备份失败\",\"detail\":\"脚本在第 ${line_no} 行退出 (exit=${rc})，目标目录=${SNAP_DIR:-$BACKUP_ROOT}\",\"action_hint\":\"请登录服务器检查磁盘空间与 Docker 容器状态并重试 backup_all.sh。\"}" >/dev/null 2>&1 || true
+  fi
+  exit "${rc}"
+}
+trap 'notify_backup_failure $LINENO' ERR
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

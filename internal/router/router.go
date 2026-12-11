@@ -25,9 +25,11 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/openapi"
+	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
+	"github.com/Tencent/WeKnora/internal/extension/wecomnotify"
 	"github.com/Tencent/WeKnora/internal/extension/wecomsync"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
@@ -60,8 +62,10 @@ type RouterParams struct {
 	AdmissionHandler             *uploadadm.Handler
 	AuditGuardStore              *auditguard.Store    `optional:"true"`
 	HybridRouterHandler          *modelrouter.Handler `optional:"true"`
-	OpenAPIHandler               *openapi.Handler     `optional:"true"`
-	WecomWorkspaceHandler        *wecomsync.Handler   `optional:"true"`
+	OpenAPIHandler               *openapi.Handler        `optional:"true"`
+	WecomWorkspaceHandler        *wecomsync.Handler      `optional:"true"`
+	OpsAlertHandler              *wecomnotify.OpsHandler `optional:"true"`
+	QAFeedbackHandler            *qafeedback.Handler     `optional:"true"`
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -460,6 +464,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
 		auditguard.RegisterRoutes(v1, rbacGuards, params.AuditGuardStore, params.UserService, params.AuditLogService)
+		wecomnotify.RegisterOpsRoutes(v1, params.OpsAlertHandler, rbacGuards)
+		qafeedback.RegisterRoutes(v1, params.QAFeedbackHandler, rbacGuards)
 		extRegistry.RegisterAllRoutes(v1)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

@@ -208,9 +208,16 @@
                 </t-button>
               </div>
 
-              <div v-if="oidcEnabled" class="oidc-divider">
+              <div v-if="oidcEnabled || wecomSsoEnabled" class="oidc-divider">
                 <span>{{ $t('auth.orContinueWith') }}</span>
               </div>
+
+              <t-button v-if="wecomSsoEnabled" theme="success" variant="outline" size="large" block
+                :loading="wecomSsoLoading" :disabled="loading" class="oidc-button wecom-sso-button"
+                @click="handleWecomSsoLogin">
+                <template #icon><t-icon name="qrcode" /></template>
+                {{ wecomSsoLoading ? '正在跳转企业微信...' : wecomSsoButtonText }}
+              </t-button>
 
               <t-button v-if="oidcEnabled" theme="default" size="large" block :loading="oidcLoading" :disabled="loading"
                 class="oidc-button" @click="handleOIDCLogin">
@@ -400,6 +407,11 @@ const isRegisterMode = ref(false)
 const showLanguageMenu = ref(false)
 const oidcEnabled = ref(false)
 const oidcProviderName = ref('')
+const wecomSsoEnabled = ref(false)
+const wecomQrEnabled = ref(false)
+const wecomSsoLoading = ref(false)
+const isWecomClient = typeof navigator !== 'undefined' && /wxwork/i.test(navigator.userAgent)
+const wecomSsoButtonText = computed(() => (isWecomClient ? '企业微信一键免登' : '企业微信扫码登录'))
 // Wait for configuration before showing a registration entry.
 const registrationMode = ref('')
 const registrationEnabled = computed(() => canRegister(registrationMode.value, !!inviteLookup.value))
@@ -600,6 +612,27 @@ const loadOIDCConfig = async () => {
     oidcEnabled.value = false
     oidcProviderName.value = ''
   }
+  try {
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/ext/wecom/oauth/config`, { credentials: 'include' })
+    if (res.ok) {
+      const body = await res.json()
+      wecomSsoEnabled.value = !!body?.data?.enabled
+      wecomQrEnabled.value = !!body?.data?.qr_enabled
+    }
+  } catch {
+    wecomSsoEnabled.value = false
+    wecomQrEnabled.value = false
+  }
+}
+
+const handleWecomSsoLogin = () => {
+  wecomSsoLoading.value = true
+  if (inviteToken.value) {
+    sessionStorage.setItem('weknora_pending_invite_token', inviteToken.value)
+  }
+  const mode = isWecomClient ? 'oauth' : (wecomQrEnabled.value ? 'qr' : 'oauth')
+  const redirect = encodeURIComponent('/platform/knowledge-bases')
+  window.location.href = `${getApiBaseUrl()}/api/v1/ext/wecom/oauth/start?mode=${mode}&redirect_uri=${redirect}`
 }
 
 // Registration stays hidden if configuration cannot be loaded.

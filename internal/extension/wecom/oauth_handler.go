@@ -2,12 +2,15 @@ package wecom
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,43 +28,77 @@ import (
 )
 
 const (
-	envOAuthFrontendBase = "WEKNORA_FRONTEND_BASE_URL"
-	defaultFrontendBase  = "http://localhost"
+	envOAuthFrontendBase  = "WEKNORA_FRONTEND_BASE_URL"
+	envFrontendBaseAlt    = "FRONTEND_BASE_URL"
+	envDefaultTenantID    = "WEKNORA_DEFAULT_TENANT_ID"
+	defaultFrontendBase   = "http://localhost"
+	defaultEnterpriseTID  = uint64(10000)
 )
 
-// OAuthHandler 实现企微网页 OAuth（T-07，CL-10，ADR-008）。
-// 沿用现有 OIDC 回调契约，使前端的
-// #oidc_result= 处理逻辑无需改动（AC-03：无登录闪烁）。
+// OAuthHandler 实现企业微信工作台静默 OAuth 与 PC 浏览器扫码免登（QR SSO）。
+// 沿用现有 OIDC 回调契约（#oidc_result= / #oidc_error=），使前端无登录闪烁自动进入会话。
 type OAuthHandler struct {
-	db        *gorm.DB
-	userRepo  interfaces.UserRepository
-	tokenRepo interfaces.AuthTokenRepository
-	audit     interfaces.AuditLogService
+	db             *gorm.DB
+	userRepo       interfaces.UserRepository
+	tokenRepo      interfaces.AuthTokenRepository
+	audit          interfaces.AuditLogService
+	exchangeCodeFn func(ctx context.Context, apiBase, corpID, corpSecret, code string) (string, error)
 }
 
 func NewOAuthHandler(
 	db *gorm.DB, userRepo interfaces.UserRepository,
 	tokenRepo interfaces.AuthTokenRepository, audit interfaces.AuditLogService,
 ) *OAuthHandler {
-	return &OAuthHandler{db: db, userRepo: userRepo, tokenRepo: tokenRepo, audit: audit}
+	return &OAuthHandler{
+		db:             db,
+		userRepo:       userRepo,
+		tokenRepo:      tokenRepo,
+		audit:          audit,
+		exchangeCodeFn: ExchangeOAuthCode,
+	}
 }
 
-// Start 把浏览器重定向到企微网页授权。
-// GET /api/ext/wecom/oauth/start?redirect_uri=<前端回调>
+// Config 返回前端登录页渲染「企业微信扫码登录」所需的非敏感公开配置。
+// GET /api/v1/ext/wecom/oauth/config
+func (h *OAuthHandler) Config(c *gin.Context) {
+	cfg, err := loadConfig()
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"data": gin.H{
+				"enabled":       false,
+				"qr_enabled":    false,
+				"oauth_enabled": false,
+			},
+		})
+		return
+	}
+	qrEnabled := strings.TrimSpace(cfg.AgentID) != ""
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"enabled":       true,
+			"qr_enabled":    qrEnabled,
+			"oauth_enabled": true,
+			"corp_id":       cfg.CorpID,
+			"agent_id":      cfg.AgentID,
+		},
+	})
+}
+
+// Start 将浏览器重定向到企业微信扫码登录页（PC）或工作台静默授权页（企微客户端内）。
+// GET /api/v1/ext/wecom/oauth/start?mode=qr|oauth&redirect_uri=<前端相对路径>
 func (h *OAuthHandler) Start(c *gin.Context) {
 	cfg, err := loadConfig()
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": err.Error()})
 		return
 	}
-	redirectURI := strings.TrimSpace(c.Query("redirect_uri"))
-	if redirectURI == "" {
-		redirectURI = frontendBase() + "/"
-	}
+	redirectPath := sanitizeRedirectPath(c.Query("redirect_uri"))
 	// 签署短期 state 绑定当前浏览器（防 CSRF/重放）。
 	state, err := utils.SignOIDCState(&utils.OIDCStatePayload{
 		Nonce:       uuid.New().String(),
-		RedirectURI: redirectURI,
+		RedirectURI: redirectPath,
 		IssuedAt:    time.Now().Unix(),
 	})
 	if err != nil {
@@ -72,17 +109,34 @@ func (h *OAuthHandler) Start(c *gin.Context) {
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie("wecom_oauth_state", state, 600, "/", "", isSecure, true)
 
-	callbackURL := strings.TrimRight(frontendBase(), "/") + "/api/v1/ext/wecom/oauth/callback"
-	target := BuildOAuthURL(cfg.CorpID, callbackURL, state)
+	callbackURL := strings.TrimRight(frontendBaseFromReq(c), "/") + "/api/v1/ext/wecom/oauth/callback"
+	mode := strings.ToLower(strings.TrimSpace(c.Query("mode")))
+	if mode == "" {
+		ua := strings.ToLower(c.GetHeader("User-Agent"))
+		if strings.Contains(ua, "wxwork") {
+			mode = "oauth"
+		} else if strings.TrimSpace(cfg.AgentID) != "" {
+			mode = "qr"
+		} else {
+			mode = "oauth"
+		}
+	}
+
+	var target string
+	if mode == "qr" && strings.TrimSpace(cfg.AgentID) != "" {
+		target = BuildQRLoginURL(cfg.CorpID, cfg.AgentID, callbackURL, state)
+	} else {
+		target = BuildOAuthURL(cfg.CorpID, callbackURL, state)
+	}
 	c.Redirect(http.StatusFound, target)
 }
 
-// Callback 用 code 换 userid，解析已绑定的本地用户，
-// 签发 WeKnora token 并带 #oidc_result= 重定向回前端。
-// GET /api/ext/wecom/oauth/callback?code=&state=
+// Callback 用授权码换取 userid，自动绑定或复用本地账号，签发 WeKnora JWT 并带 #oidc_result= 返回前端。
+// GET /api/v1/ext/wecom/oauth/callback?code=&state=
 func (h *OAuthHandler) Callback(c *gin.Context) {
 	ctx := c.Request.Context()
-	fe := frontendBase() + "/"
+	feBase := strings.TrimRight(frontendBaseFromReq(c), "/")
+	fe := feBase + "/"
 
 	if providerErr := strings.TrimSpace(c.Query("error")); providerErr != "" {
 		c.Redirect(http.StatusFound, fe+"#oidc_error="+url.QueryEscape(providerErr))
@@ -97,10 +151,12 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		h.redirectError(ctx, c, fe, "invalid_state", "state mismatch")
 		return
 	}
-	if _, err := utils.VerifyOIDCState(state); err != nil {
+	statePayload, err := utils.VerifyOIDCState(state)
+	if err != nil {
 		h.redirectError(ctx, c, fe, "invalid_state", err.Error())
 		return
 	}
+	targetFE := feBase + sanitizeRedirectPath(statePayload.RedirectURI)
 
 	code := strings.TrimSpace(c.Query("code"))
 	if code == "" {
@@ -113,40 +169,53 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		h.redirectError(ctx, c, fe, "login_failed", err.Error())
 		return
 	}
-	wecomUserID, err := ExchangeOAuthCode(ctx, cfg.EffectiveAPIBase(), cfg.CorpID, cfg.CorpSecret, code)
+	exchange := h.exchangeCodeFn
+	if exchange == nil {
+		exchange = ExchangeOAuthCode
+	}
+	wecomUserID, err := exchange(ctx, cfg.EffectiveAPIBase(), cfg.CorpID, cfg.CorpSecret, code)
 	if err != nil {
 		h.redirectError(ctx, c, fe, "login_failed", err.Error())
 		return
 	}
 
-	localUserID, status, err := h.resolveLocalUser(ctx, wecomUserID)
+	localUserID, displayName, status, found, err := h.lookupWecomUser(ctx, wecomUserID)
 	if err != nil {
 		h.redirectError(ctx, c, fe, "login_failed", err.Error())
+		return
+	}
+	if !found {
+		h.redirectError(ctx, c, fe, "not_bound", "WeCom account not in enterprise directory")
 		return
 	}
 	if status == "disabled" {
-		h.redirectError(ctx, c, fe, "account_disabled", "account is disabled")
-		return
-	}
-	if localUserID == "" {
-		// 尚未绑定：用户须先在企微 @ 机器人（T-10 自动绑定），
-		// 或由管理员显式绑定（后续工作）。此处 fail-closed。
-		h.redirectError(ctx, c, fe, "not_bound", "WeCom account not linked to a local user")
+		h.redirectError(ctx, c, fe, "account_disabled", "account is disabled or offboarded")
 		return
 	}
 
-	user, err := h.userRepo.GetUserByID(ctx, localUserID)
-	if err != nil || user == nil {
-		h.redirectError(ctx, c, fe, "login_failed", "local user not found")
-		return
+	var user *types.User
+	if localUserID == "" {
+		// 活跃在职员工首次扫码免登：自动创建并幂等绑定本地影子账号，零门槛开箱即用。
+		user, err = h.autoProvisionAndBind(ctx, wecomUserID, displayName)
+		if err != nil {
+			h.redirectError(ctx, c, fe, "login_failed", err.Error())
+			return
+		}
+	} else {
+		user, err = h.userRepo.GetUserByID(ctx, localUserID)
+		if err != nil || user == nil {
+			h.redirectError(ctx, c, fe, "login_failed", "local user not found")
+			return
+		}
 	}
+
 	if !user.IsActive || user.Status == string(types.UserStatusDisabled) {
 		h.redirectError(ctx, c, fe, "account_disabled", "local account is disabled")
 		return
 	}
 
 	// 兜底确保用户存在 tenant_members 记录（防止开启 RBAC 时首次登录 403）。
-	if user.TenantID > 0 {
+	if user.TenantID > 0 && h.db != nil && h.db.Migrator().HasTable("tenant_members") {
 		now := time.Now().UTC()
 		_ = h.db.WithContext(ctx).Table("tenant_members").
 			Clauses(clause.OnConflict{DoNothing: true}).
@@ -178,24 +247,79 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(raw)
-	c.Redirect(http.StatusFound, fe+"#oidc_result="+url.QueryEscape(encoded))
+	c.Redirect(http.StatusFound, targetFE+"#oidc_result="+url.QueryEscape(encoded))
 }
 
-// resolveLocalUser 按企微 userid 查找已绑定的本地用户。
-func (h *OAuthHandler) resolveLocalUser(ctx context.Context, wecomUserID string) (string, string, error) {
-	var localID, status string
-	err := h.db.WithContext(ctx).Table("wecom_user").
-		Where("userid = ? AND deleted_at IS NULL", wecomUserID).
-		Select("COALESCE(local_user_id,'')", "status").
-		Row().Scan(&localID, &status)
-	if err != nil {
-		return "", "", fmt.Errorf("resolve wecom user: %w", err)
+func (h *OAuthHandler) lookupWecomUser(ctx context.Context, wecomUserID string) (localID, name, status string, found bool, err error) {
+	var row struct {
+		ID          string  `gorm:"column:id"`
+		LocalUserID *string `gorm:"column:local_user_id"`
+		Name        string  `gorm:"column:name"`
+		Status      string  `gorm:"column:status"`
 	}
-	return localID, status, nil
+	if err := h.db.WithContext(ctx).Table("wecom_user").
+		Select("id, local_user_id, name, status").
+		Where("userid = ? AND deleted_at IS NULL", wecomUserID).
+		Scan(&row).Error; err != nil {
+		return "", "", "", false, fmt.Errorf("resolve wecom user: %w", err)
+	}
+	if row.ID == "" {
+		return "", "", "", false, nil
+	}
+	if row.LocalUserID != nil {
+		localID = strings.TrimSpace(*row.LocalUserID)
+	}
+	return localID, strings.TrimSpace(row.Name), strings.TrimSpace(row.Status), true, nil
 }
 
-// issueTokens 用 JWT_SECRET 签发 JWT 并持久化（参照上游
-// generateTokensForTenant；保留在此以保持纯增量）。
+func (h *OAuthHandler) autoProvisionAndBind(ctx context.Context, wecomUserID, displayName string) (*types.User, error) {
+	tenantID := resolveDefaultTenantID(ctx, h.db)
+	digest := sha256.Sum256([]byte(wecomUserID))
+	short := hex.EncodeToString(digest[:])[:16]
+	username := "wecom_" + short
+	if displayName != "" {
+		// 保持 username 唯一稳定，避免重名冲突
+		_ = displayName
+	}
+	local := &types.User{
+		ID:           uuid.New().String(),
+		Username:     username,
+		Email:        "wecom+" + short + "@local.invalid",
+		PasswordHash: "!" + hex.EncodeToString(digest[:]),
+		TenantID:     tenantID,
+		IsActive:     true,
+		Status:       string(types.UserStatusActive),
+	}
+	if err := h.userRepo.CreateUser(ctx, local); err != nil {
+		existing, gErr := h.userRepo.GetUserByUsername(ctx, username)
+		if gErr != nil || existing == nil {
+			return nil, fmt.Errorf("auto-provision user for %s: %w", wecomUserID, err)
+		}
+		local = existing
+	}
+
+	res := h.db.WithContext(ctx).Table("wecom_user").
+		Where("userid = ? AND (local_user_id IS NULL OR local_user_id = '')", wecomUserID).
+		Updates(map[string]any{
+			"local_user_id": local.ID,
+			"bound_at":      time.Now().UTC(),
+		})
+	if res.Error != nil {
+		return nil, fmt.Errorf("bind wecom user %s: %w", wecomUserID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		var winner string
+		if e := h.db.WithContext(ctx).Table("wecom_user").
+			Where("userid = ?", wecomUserID).Select("local_user_id").Scan(&winner).Error; e == nil && winner != "" {
+			if u, e2 := h.userRepo.GetUserByID(ctx, winner); e2 == nil && u != nil {
+				return u, nil
+			}
+		}
+	}
+	return local, nil
+}
+
+// issueTokens 用 JWT_SECRET 签发 JWT 并持久化。
 func (h *OAuthHandler) issueTokens(ctx context.Context, user *types.User) (string, string, error) {
 	secret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
 	if secret == "" {
@@ -242,9 +366,51 @@ func (h *OAuthHandler) redirectError(ctx context.Context, c *gin.Context, fe, co
 	c.Redirect(http.StatusFound, fe+"#oidc_error="+url.QueryEscape(code)+"&oidc_error_description="+url.QueryEscape(detail))
 }
 
-func frontendBase() string {
+func sanitizeRedirectPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "/"
+	}
+	// 仅允许站内相对路径（以单斜杠开头且非 //evil.com），严格防开放重定向。
+	if strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.Contains(p, "\\") {
+		return p
+	}
+	return "/"
+}
+
+func frontendBaseFromReq(c *gin.Context) string {
 	if v := strings.TrimSpace(os.Getenv(envOAuthFrontendBase)); v != "" {
 		return v
 	}
+	if v := strings.TrimSpace(os.Getenv(envFrontendBaseAlt)); v != "" {
+		return v
+	}
+	if c != nil && c.Request != nil && c.Request.Host != "" {
+		scheme := "http"
+		if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		return scheme + "://" + c.Request.Host
+	}
 	return defaultFrontendBase
+}
+
+func resolveDefaultTenantID(ctx context.Context, db *gorm.DB) uint64 {
+	if raw := strings.TrimSpace(os.Getenv(envDefaultTenantID)); raw != "" {
+		if v, err := strconv.ParseUint(raw, 10, 64); err == nil && v > 0 {
+			return v
+		}
+	}
+	if db != nil && db.Migrator().HasTable("tenants") {
+		var tid uint64
+		if err := db.WithContext(ctx).Table("tenants").
+			Select("id").
+			Where("deleted_at IS NULL").
+			Order("id ASC").
+			Limit(1).
+			Scan(&tid).Error; err == nil && tid > 0 {
+			return tid
+		}
+	}
+	return defaultEnterpriseTID
 }

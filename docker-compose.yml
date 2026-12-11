@@ -33,6 +33,8 @@ services:
     networks:
       - WeKnora-network
     restart: unless-stopped
+    mem_limit: ${FRONTEND_MEM_LIMIT:-512m}
+    cpus: ${FRONTEND_CPU_LIMIT:-1.0}
 
   app:
     image: wechatopenai/weknora-app:${WEKNORA_VERSION:-latest}
@@ -488,6 +490,8 @@ services:
     networks:
       - WeKnora-network
     restart: unless-stopped
+    mem_limit: ${APP_MEM_LIMIT:-2g}
+    cpus: ${APP_CPU_LIMIT:-2.0}
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -641,6 +645,8 @@ services:
     networks:
       - WeKnora-network
     restart: unless-stopped
+    mem_limit: ${DOCREADER_MEM_LIMIT:-3g}
+    cpus: ${DOCREADER_CPU_LIMIT:-2.0}
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -681,6 +687,8 @@ services:
       retries: 3 # 减少重试次数，让失败更快反馈
       start_period: 30s # 给予初始启动更多时间
     restart: unless-stopped
+    mem_limit: ${POSTGRES_MEM_LIMIT:-2g}
+    cpus: ${POSTGRES_CPU_LIMIT:-2.0}
     # 添加停机时的优雅退出时间
     stop_grace_period: 1m
 
@@ -698,6 +706,8 @@ services:
       timeout: 5s
       retries: 5
     restart: always
+    mem_limit: ${REDIS_MEM_LIMIT:-512m}
+    cpus: ${REDIS_CPU_LIMIT:-1.0}
     networks:
       - WeKnora-network
 
@@ -1173,6 +1183,8 @@ services:
     networks:
       - WeKnora-network
     restart: unless-stopped
+    mem_limit: ${ASR_MEM_LIMIT:-3g}
+    cpus: ${ASR_CPU_LIMIT:-2.0}
     profiles:
       - asr
       - full
@@ -1201,6 +1213,8 @@ services:
     networks:
       - WeKnora-network
     restart: unless-stopped
+    mem_limit: ${WECOM_SIDECAR_MEM_LIMIT:-512m}
+    cpus: ${WECOM_SIDECAR_CPU_LIMIT:-1.0}
     profiles:
       - wecom-cli
       - full
@@ -1228,6 +1242,8 @@ services:
     networks:
       - WeKnora-network
     restart: unless-stopped
+    mem_limit: ${MCP_MEM_LIMIT:-512m}
+    cpus: ${MCP_CPU_LIMIT:-1.0}
     profiles:
       - full
 

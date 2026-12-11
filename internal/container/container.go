@@ -57,6 +57,7 @@ import (
 	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/application/service/credential"
 	"github.com/Tencent/WeKnora/internal/application/service/file"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service/memory"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	"github.com/Tencent/WeKnora/internal/application/service/sandboxalloc"
@@ -93,6 +94,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/openapi"
+	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
@@ -411,26 +413,67 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		return wecomsync.NewHandler(svc, store)
 	}))
-	// 审批企微主动通知（文档流转审批 + 到期预警 + 双人复核工单，通过 wecom-cli Sidecar 异步非阻塞投递）。
-	must(container.Invoke(func(db *gorm.DB, cleaner interfaces.ResourceCleaner) {
+	// 问答点赞/点踩反馈闭环与知识盲区台账（Web + 企微快捷纠偏 -> 一键沉淀 FAQ）。
+	must(container.Provide(func(db *gorm.DB) *qafeedback.Store {
+		store := qafeedback.NewStore(db)
+		qafeedback.SetGlobalStore(store)
+		return store
+	}))
+	must(container.Provide(func(store *qafeedback.Store, kgService interfaces.KnowledgeService) *qafeedback.Handler {
+		return qafeedback.NewHandler(store, kgService)
+	}))
+
+	// 审批与运维企微主动通知（文档流转审批 + 分级临期预警 + 双人复核 + 解析失败/链路异常运维告警 + 瞬态失败自愈）。
+	must(container.Provide(func(db *gorm.DB, cleaner interfaces.ResourceCleaner, kgService interfaces.KnowledgeService, kbService interfaces.KnowledgeBaseService, tenantRepo interfaces.TenantRepository) *wecomnotify.OpsHandler {
 		ncfg := wecomnotify.ConfigFromEnv()
-		if !ncfg.Enabled {
-			return
+		var sender wecomnotify.Sender
+		if ncfg.Enabled {
+			sender = wecomnotify.NewSidecarSender(ncfg.SidecarURL, ncfg.SidecarToken)
 		}
 		notifier := wecomnotify.NewService(
 			db,
-			wecomnotify.NewSidecarSender(ncfg.SidecarURL, ncfg.SidecarToken),
+			sender,
 			ncfg.FallbackChatID,
 			ncfg.ExpiryDays,
 		)
+		reparseFn := func(ctx context.Context, tenantID uint64, knowledgeID string) error {
+			if kgService == nil || kbService == nil {
+				return fmt.Errorf("knowledge service unavailable")
+			}
+			rCtx := context.WithValue(ctx, types.TenantIDContextKey, tenantID)
+			rCtx = types.WithExecutionTenant(rCtx, tenantID)
+			if tenantRepo != nil {
+				if t, err := tenantRepo.GetTenantByID(rCtx, tenantID); err == nil && t != nil {
+					rCtx = context.WithValue(rCtx, types.TenantInfoContextKey, t)
+				}
+			}
+			kg, err := kgService.GetKnowledgeByID(rCtx, knowledgeID)
+			if err != nil || kg == nil {
+				return fmt.Errorf("load knowledge %s: %w", knowledgeID, err)
+			}
+			kb, err := kbService.GetKnowledgeBaseByID(rCtx, kg.KnowledgeBaseID)
+			if err != nil || kb == nil {
+				return fmt.Errorf("load kb %s: %w", kg.KnowledgeBaseID, err)
+			}
+			rCtx, err = access.WithKBTaskWrite(rCtx, kb, tenantID)
+			if err != nil {
+				return fmt.Errorf("grant kb task write: %w", err)
+			}
+			_, err = kgService.ReparseKnowledge(rCtx, knowledgeID, nil)
+			return err
+		}
 		wecomnotify.SetGlobalNotifier(notifier)
 		nCtx, nCancel := context.WithCancel(context.Background())
-		notifier.StartExpiryReminderLoop(nCtx)
-		cleaner.RegisterWithName("WecomApprovalNotifyLoop", func() error {
+		if ncfg.Enabled {
+			notifier.StartExpiryReminderLoop(nCtx)
+		}
+		notifier.StartOpsMonitorLoop(nCtx, reparseFn)
+		cleaner.RegisterWithName("WecomApprovalAndOpsMonitorLoop", func() error {
 			nCancel()
 			wecomnotify.SetGlobalNotifier(nil)
 			return nil
 		})
+		return wecomnotify.NewOpsHandler(notifier, reparseFn, ncfg.SidecarToken)
 	}))
 	// WeKnora → 乐享单向同步已降级为二期能力，默认通过 FEATURE_LEXIANG_SYNC_ENABLED=false 关闭，
 	// 避免首期启动多余的适配器、路由与后台 Reaper 协程；启用时仍保持原有 fail-fast 校验。

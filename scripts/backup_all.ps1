@@ -20,10 +20,54 @@ param(
     [string]$DbName = "WeKnora",
     [switch]$InstallSchedule,
     [string]$ScheduleTime = "02:30",
-    [string]$TaskName = "WeKnora-DailyBackup"
+    [string]$TaskName = "WeKnora-DailyBackup",
+    [string]$AlertEndpoint = "http://127.0.0.1:8080/api/v1/ext/ops/notify-alert",
+    [switch]$NotifyOnSuccess
 )
 
 $ErrorActionPreference = "Stop"
+
+function Get-RepoEnvValue {
+    param([string]$Key)
+    $envVal = [Environment]::GetEnvironmentVariable($Key)
+    if ($envVal) { return $envVal.Trim() }
+    $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.ScriptName)
+    if (-not $repoRoot) { $repoRoot = (Get-Location).Path }
+    $envPath = Join-Path $repoRoot ".env"
+    if (Test-Path $envPath) {
+        foreach ($line in Get-Content $envPath -Encoding UTF8) {
+            if ($line -match "^\s*$([regex]::Escape($Key))\s*=\s*(.+?)\s*$") {
+                return $matches[1].Trim().Trim('"').Trim("'")
+            }
+        }
+    }
+    return ""
+}
+
+function Send-BackupOpsAlert {
+    param(
+        [string]$Level,
+        [string]$Title,
+        [string]$Detail,
+        [string]$ActionHint
+    )
+    try {
+        $tok = Get-RepoEnvValue "WEKNORA_WECOM_SIDECAR_TOKEN"
+        if (-not $tok) { $tok = Get-RepoEnvValue "WEKNORA_CHAT_CAPTURE_BRIDGE_TOKEN" }
+        if (-not $tok) { return }
+        $payload = @{
+            level       = $Level
+            category    = "backup"
+            title       = $Title
+            detail      = $Detail
+            action_hint = $ActionHint
+        } | ConvertTo-Json -Compress
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+        Invoke-RestMethod -Uri $AlertEndpoint -Method Post -Headers @{ "X-Ops-Token" = $tok } -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 8 | Out-Null
+    } catch {
+        Write-Warning "[Alert] 发送企微运维告警失败: $($_.Exception.Message)"
+    }
+}
 
 if ($InstallSchedule) {
     $scriptPath = $MyInvocation.MyCommand.Path
@@ -74,6 +118,7 @@ Write-Host "====================================================================
 Write-Host "  企业知识中台 —— 开始执行全量备份 -> $snapDir" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 
+try {
 # 1. PostgreSQL 逻辑备份 (custom 压缩格式)
 $pgDumpPath = Join-Path $snapDir "postgres.dump"
 Write-Host "[1/4] 备份 PostgreSQL ($DbName)..."
@@ -162,3 +207,12 @@ Write-Host "====================================================================
 Write-Host "[DONE] 全量备份完成: $snapDir" -ForegroundColor Green
 Write-Host "       可立即运行隔离恢复演练: .\scripts\restore_all.ps1 -BackupDir `"$snapDir`" -DrillOnly" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
+
+if ($NotifyOnSuccess) {
+    Send-BackupOpsAlert -Level "info" -Title "每日全量备份成功" -Detail "快照目录: $snapDir | PG=$([math]::Round($pgSize/1KB,1))KB | 文件卷=${filesCount}个 | 企微凭证=${wecomFileCount}个" -ActionHint "无需人工处理，建议每月执行一次 -DrillOnly 恢复演练。"
+}
+} catch {
+    $errMsg = $_.Exception.Message
+    Send-BackupOpsAlert -Level "critical" -Title "每日全量定时备份失败" -Detail "目标目录: $snapDir | 异常信息: $errMsg" -ActionHint "请立即登录宿主机检查磁盘剩余空间、Docker 容器状态并手动重试 .\scripts\backup_all.ps1。"
+    throw
+}
