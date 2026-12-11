@@ -28,6 +28,16 @@
           stripe
           size="small"
         >
+          <template #doc_no="{ row }">
+            <t-tooltip content="点击查看原文档内容">
+              <t-link theme="primary" @click="openDocPreview(row)">{{ row.doc_no }}</t-link>
+            </t-tooltip>
+          </template>
+          <template #title="{ row }">
+            <t-link theme="default" hover="color" @click="openDocPreview(row)">
+              {{ row.title || row.file_name || '—' }}
+            </t-link>
+          </template>
           <template #status="{ row }">
             <t-tag :theme="statusTheme(row.status)" variant="light">{{ statusLabel(row.status) }}</t-tag>
           </template>
@@ -49,9 +59,13 @@
         <div v-if="!selected" class="empty-hint">{{ t("docGovernance.selectDoc") }}</div>
         <div v-else class="review-panel">
           <div class="review-doc">
-            <strong>{{ selected.doc_no }} {{ selected.doc_version }}</strong>
+            <t-link theme="primary" @click="openDocPreview(selected)">
+              <strong>{{ selected.doc_no }} {{ selected.doc_version }}</strong>
+            </t-link>
+            <span v-if="selected.title || selected.file_name" class="review-doc-title">{{ selected.title || selected.file_name }}</span>
             <t-tag :theme="statusTheme(selected.status)" variant="light">{{ statusLabel(selected.status) }}</t-tag>
             <span v-if="selected.effective_from">{{ t("docGovernance.effective") }}：{{ formatDateOnly(selected.effective_from) }}</span>
+            <t-button size="small" variant="outline" theme="primary" @click="openDocPreview(selected)">查看原文档</t-button>
           </div>
           <t-form :data="transitionForm" label-width="110px" style="max-width: 520px">
             <t-form-item :label="t('docGovernance.action')">
@@ -117,15 +131,100 @@
         </div>
       </t-tab-panel>
     </t-tabs>
+
+    <!-- 原文档预览抽屉 -->
+    <t-drawer
+      v-model:visible="previewVisible"
+      size="820px"
+      :footer="false"
+      destroy-on-close
+      @close="closeDocPreview"
+    >
+      <template #header>
+        <div class="preview-header">
+          <div class="preview-header-main">
+            <span class="preview-title">{{ previewDoc?.title || previewDoc?.file_name || previewDoc?.doc_no || '原文档预览' }}</span>
+            <t-tag v-if="previewDoc" :theme="statusTheme(previewDoc.status)" size="small" variant="light">
+              {{ statusLabel(previewDoc.status) }}
+            </t-tag>
+          </div>
+          <t-space size="small">
+            <t-radio-group v-model="previewMode" variant="default-filled" size="small" @change="onPreviewModeChange">
+              <t-radio-button value="original" :disabled="!supportsDirectOriginal">原文件预览</t-radio-button>
+              <t-radio-button value="chunks">解析文本 ({{ previewChunksTotal || previewChunks.length }})</t-radio-button>
+            </t-radio-group>
+            <t-button size="small" theme="primary" variant="outline" :loading="downloading" @click="downloadPreviewDoc">
+              下载原文件
+            </t-button>
+          </t-space>
+        </div>
+      </template>
+
+      <div v-if="previewDoc" class="preview-meta">
+        <span><strong>文件编号：</strong>{{ previewDoc.doc_no }}</span>
+        <span><strong>版本：</strong>{{ previewDoc.doc_version }}</span>
+        <span v-if="previewFileType"><strong>格式：</strong>{{ previewFileType.toUpperCase() }}</span>
+        <span v-if="previewKbName"><strong>所属知识库：</strong>{{ previewKbName }}</span>
+      </div>
+
+      <div v-if="previewLoading" class="preview-loading">
+        <t-loading text="正在加载原文档内容..." />
+      </div>
+
+      <div v-else-if="previewError" class="preview-error">
+        <t-alert theme="warning" :message="previewError" />
+      </div>
+
+      <div v-else class="preview-body">
+        <!-- 原文件预览模式 -->
+        <template v-if="previewMode === 'original'">
+          <div v-if="previewKind === 'image' && previewObjectUrl" class="preview-image-wrap">
+            <img :src="previewObjectUrl" :alt="previewDoc?.title || '原图预览'" class="preview-image" />
+          </div>
+          <iframe
+            v-else-if="previewKind === 'pdf' && previewObjectUrl"
+            :src="previewObjectUrl"
+            class="preview-pdf"
+            title="PDF 原文预览"
+          />
+          <pre v-else-if="previewKind === 'text'" class="preview-text">{{ previewRawText }}</pre>
+          <div v-else class="empty-hint">
+            当前格式不支持浏览器直接渲染原件，已为你展示解析后的完整文本，或点击右上角「下载原文件」查看原件。
+          </div>
+        </template>
+
+        <!-- 解析全文 / 分块模式 -->
+        <template v-else>
+          <div v-if="previewChunks.length === 0" class="empty-hint">暂无已解析文本内容（文档可能仍在解析中或仅含原件，可点击右上角下载原文件）。</div>
+          <div v-else class="chunk-list">
+            <div v-for="(ck, idx) in previewChunks" :key="ck.id || idx" class="chunk-card">
+              <div class="chunk-index">片段 #{{ (ck.chunk_index ?? idx) + 1 }}</div>
+              <pre class="chunk-content">{{ ck.content }}</pre>
+            </div>
+            <div v-if="previewHasMoreChunks" class="chunk-more">
+              <t-button size="small" variant="outline" :loading="loadingMoreChunks" @click="loadMorePreviewChunks">
+                加载更多片段
+              </t-button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </t-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateOnly } from '@/utils'
+import {
+  downKnowledgeDetails,
+  getKnowledgeDetails,
+  getKnowledgeDetailsCon,
+  previewKnowledgeFile,
+} from '@/api/knowledge-base'
 import {
   listLedger, transition, listDepartments, listUsers, listKBs, getVisibility, setVisibility,
   listGrants, setGrants, listWhitelist, setWhitelist, type LifecycleRow,
@@ -156,12 +255,13 @@ const statuses = computed(() => [
 ])
 
 const ledgerColumns = computed(() => [
-  { colKey: 'doc_no', title: t('docGovernance.docNo'), width: 140 },
-  { colKey: 'doc_version', title: t('docGovernance.version'), width: 90 },
-  { colKey: 'status', title: t('docGovernance.status'), width: 120 },
-  { colKey: 'effective_from', title: t('docGovernance.effective'), width: 130 },
-  { colKey: 'effective_to', title: t('docGovernance.expiry'), width: 130 },
-  { colKey: 'op', title: t('docGovernance.op'), width: 90 },
+  { colKey: 'doc_no', title: t('docGovernance.docNo'), width: 210, ellipsis: true },
+  { colKey: 'title', title: '文档名称', minWidth: 220, ellipsis: true },
+  { colKey: 'doc_version', title: t('docGovernance.version'), width: 85 },
+  { colKey: 'status', title: t('docGovernance.status'), width: 105 },
+  { colKey: 'effective_from', title: t('docGovernance.effective'), width: 120 },
+  { colKey: 'effective_to', title: t('docGovernance.expiry'), width: 120 },
+  { colKey: 'op', title: t('docGovernance.op'), width: 95 },
 ])
 
 const transitionForm = ref({ event: '', effective_from: '', reason: '' })
@@ -215,6 +315,202 @@ function openReview(row: LifecycleRow) {
   transitionForm.value = { event: '', effective_from: '', reason: '' }
   activeTab.value = 'review'
 }
+
+// 原文档预览抽屉状态与逻辑
+const previewVisible = ref(false)
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewDoc = ref<LifecycleRow | null>(null)
+const previewMode = ref<'original' | 'chunks'>('original')
+const previewKind = ref<'image' | 'pdf' | 'text' | 'unsupported'>('unsupported')
+const previewFileType = ref('')
+const previewObjectUrl = ref('')
+const previewRawText = ref('')
+const previewChunks = ref<Array<{ id?: string; content: string; chunk_index?: number }>>([])
+const previewChunksTotal = ref(0)
+const previewChunkPage = ref(1)
+const loadingMoreChunks = ref(false)
+const downloading = ref(false)
+
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'])
+const TEXT_EXTS = new Set(['md', 'markdown', 'txt', 'csv', 'json', 'html', 'htm', 'xml', 'log', 'yaml', 'yml'])
+
+const previewKbName = computed(() => {
+  const kbId = previewDoc.value?.knowledge_base_id
+  if (!kbId) return ''
+  return kbs.value.find(k => k.id === kbId)?.name || kbId
+})
+
+const supportsDirectOriginal = computed(() => previewKind.value !== 'unsupported')
+const previewHasMoreChunks = computed(() => previewChunks.value.length < previewChunksTotal.value)
+
+function detectFileExt(row: LifecycleRow, detail?: any): string {
+  const ft = String(detail?.file_type || row.file_type || '').trim().toLowerCase().replace(/^\./, '')
+  if (ft) return ft
+  const name = String(detail?.file_name || detail?.title || row.file_name || row.title || '').trim().toLowerCase()
+  const idx = name.lastIndexOf('.')
+  return idx >= 0 ? name.slice(idx + 1) : ''
+}
+
+function resolvePreviewKind(ext: string): 'image' | 'pdf' | 'text' | 'unsupported' {
+  if (IMAGE_EXTS.has(ext)) return 'image'
+  if (ext === 'pdf') return 'pdf'
+  if (TEXT_EXTS.has(ext)) return 'text'
+  return 'unsupported'
+}
+
+function revokePreviewUrl() {
+  if (previewObjectUrl.value) {
+    URL.revokeObjectURL(previewObjectUrl.value)
+    previewObjectUrl.value = ''
+  }
+}
+
+function closeDocPreview() {
+  revokePreviewUrl()
+  previewVisible.value = false
+}
+
+async function fetchPreviewChunks(knowledgeId: string, pageNum: number, append = false) {
+  const res: any = await getKnowledgeDetailsCon(knowledgeId, pageNum)
+  const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res?.data?.chunks) ? res.data.chunks : [])
+  const total = Number(res?.total ?? res?.data?.total ?? list.length)
+  previewChunksTotal.value = Number.isFinite(total) ? total : list.length
+  if (append) {
+    previewChunks.value = [...previewChunks.value, ...list]
+  } else {
+    previewChunks.value = list
+  }
+  previewChunkPage.value = pageNum
+}
+
+async function loadOriginalContent(knowledgeId: string, kind: 'image' | 'pdf' | 'text') {
+  revokePreviewUrl()
+  const blob = await previewKnowledgeFile(knowledgeId)
+  if (!(blob instanceof Blob) || blob.size === 0) {
+    throw new Error('原文件为空或不可直接预览')
+  }
+  if (kind === 'text') {
+    previewRawText.value = await blob.text()
+    return
+  }
+  const typedBlob = kind === 'pdf' && blob.type !== 'application/pdf'
+    ? new Blob([blob], { type: 'application/pdf' })
+    : blob
+  previewObjectUrl.value = URL.createObjectURL(typedBlob)
+}
+
+async function openDocPreview(row: LifecycleRow) {
+  revokePreviewUrl()
+  previewDoc.value = row
+  previewError.value = ''
+  previewRawText.value = ''
+  previewChunks.value = []
+  previewChunksTotal.value = 0
+  previewChunkPage.value = 1
+  previewVisible.value = true
+  previewLoading.value = true
+
+  try {
+    let detail: any = null
+    try {
+      const detailRes: any = await getKnowledgeDetails(row.knowledge_id)
+      detail = detailRes?.data || null
+      if (detail) {
+        previewDoc.value = {
+          ...row,
+          title: row.title || detail.title,
+          file_name: row.file_name || detail.file_name,
+          file_type: row.file_type || detail.file_type,
+        }
+      }
+    } catch { /* 无额外详情时回退使用台账字段 */ }
+
+    const ext = detectFileExt(row, detail)
+    previewFileType.value = ext
+    const kind = resolvePreviewKind(ext)
+    previewKind.value = kind
+
+    // 并行拉取解析分块计数，便于随时切换查看
+    const chunksTask = fetchPreviewChunks(row.knowledge_id, 1, false).catch(() => {})
+
+    if (kind !== 'unsupported') {
+      previewMode.value = 'original'
+      try {
+        await loadOriginalContent(row.knowledge_id, kind)
+      } catch {
+        // 原文件预览不可用（如手工文档或对象存储未保留原件）时自动回退到解析全文
+        previewKind.value = 'unsupported'
+        previewMode.value = 'chunks'
+      }
+    } else {
+      previewMode.value = 'chunks'
+    }
+    await chunksTask
+  } catch (e: any) {
+    previewError.value = e?.message || '加载原文档失败，请确认文档未被删除且具备访问权限'
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function onPreviewModeChange(val: string | number | boolean) {
+  const mode = val === 'original' ? 'original' : 'chunks'
+  if (!previewDoc.value) return
+  if (mode === 'chunks' && previewChunks.value.length === 0) {
+    previewLoading.value = true
+    try {
+      await fetchPreviewChunks(previewDoc.value.knowledge_id, 1, false)
+    } catch (e: any) {
+      MessagePlugin.error(e?.message || '加载解析文本失败')
+    } finally {
+      previewLoading.value = false
+    }
+  } else if (mode === 'original' && previewKind.value !== 'unsupported' && !previewObjectUrl.value && !previewRawText.value) {
+    previewLoading.value = true
+    try {
+      await loadOriginalContent(previewDoc.value.knowledge_id, previewKind.value)
+    } catch (e: any) {
+      MessagePlugin.error(e?.message || '加载原文件失败')
+    } finally {
+      previewLoading.value = false
+    }
+  }
+}
+
+async function loadMorePreviewChunks() {
+  if (!previewDoc.value || loadingMoreChunks.value) return
+  loadingMoreChunks.value = true
+  try {
+    await fetchPreviewChunks(previewDoc.value.knowledge_id, previewChunkPage.value + 1, true)
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '加载更多片段失败')
+  } finally {
+    loadingMoreChunks.value = false
+  }
+}
+
+async function downloadPreviewDoc() {
+  if (!previewDoc.value || downloading.value) return
+  downloading.value = true
+  try {
+    const blob = await downKnowledgeDetails(previewDoc.value.knowledge_id)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = previewDoc.value.file_name || previewDoc.value.title || `${previewDoc.value.doc_no}.${previewFileType.value || 'txt'}`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '下载原文件失败')
+  } finally {
+    downloading.value = false
+  }
+}
+
+onBeforeUnmount(revokePreviewUrl)
 
 async function doTransition() {
   if (!selected.value) return
@@ -359,15 +655,32 @@ onMounted(async () => {
 </script>
 
 <style scoped lang="less">
-.doc-governance { padding: 24px; }
+.doc-governance { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 24px; }
 .section-header { margin-bottom: 16px; }
 .section-header h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
 .section-desc { color: var(--td-text-color-secondary); font-size: 12px; }
 .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
 .empty-hint { padding: 40px; text-align: center; color: var(--td-text-color-placeholder); }
 .review-panel { padding: 16px; }
-.review-doc { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; }
+.review-doc { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; flex-wrap: wrap; }
+.review-doc-title { color: var(--td-text-color-secondary); font-size: 13px; }
 .dept-tree-wrap { margin-top: 16px; padding: 16px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-md); }
 .dept-hint { margin-bottom: 12px; color: var(--td-text-color-secondary); font-size: 12px; }
 .whitelist-wrap { margin-top: 16px; padding: 16px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-md); }
+.preview-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding-right: 24px; flex-wrap: wrap; }
+.preview-header-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.preview-title { font-size: 15px; font-weight: 600; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-meta { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 12px; margin-bottom: 12px; background: var(--td-bg-color-container-hover); border-radius: 6px; font-size: 12px; color: var(--td-text-color-secondary); }
+.preview-loading { display: flex; justify-content: center; align-items: center; min-height: 260px; }
+.preview-error { padding: 16px 0; }
+.preview-body { height: calc(100vh - 170px); overflow: auto; }
+.preview-image-wrap { display: flex; justify-content: center; padding: 8px; }
+.preview-image { max-width: 100%; max-height: calc(100vh - 200px); object-fit: contain; border: 1px solid var(--td-component-border); border-radius: 6px; }
+.preview-pdf { width: 100%; height: calc(100vh - 190px); border: 1px solid var(--td-component-border); border-radius: 6px; }
+.preview-text { margin: 0; padding: 14px; background: var(--td-bg-color-secondarycontainer); border-radius: 6px; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13px; line-height: 1.65; }
+.chunk-list { display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; }
+.chunk-card { border: 1px solid var(--td-component-border); border-radius: 6px; padding: 10px 12px; background: var(--td-bg-color-container); }
+.chunk-index { font-size: 12px; font-weight: 600; color: var(--td-text-color-secondary); margin-bottom: 6px; }
+.chunk-content { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13px; line-height: 1.6; }
+.chunk-more { text-align: center; padding: 8px 0; }
 </style>

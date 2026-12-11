@@ -63,6 +63,8 @@ type Summary struct {
 	EstimatedCostCNY float64              `json:"estimated_cost_cny"`
 	ByModel          map[string]ModelStat `json:"by_model"`
 	ByKB             map[string]ModelStat `json:"by_kb"`
+	KBNames          map[string]string    `json:"kb_names,omitempty"`
+	ModelNames       map[string]string    `json:"model_names,omitempty"`
 }
 
 // ModelStat 是按模型或知识库聚合的统计。
@@ -450,7 +452,17 @@ func (s *Store) SummaryForTenant(tenantID uint64, days int) Summary {
 		days = maxSummaryDays
 	}
 	if s.db != nil {
-		return s.dbSummary(tenantID, days)
+		summary := s.dbSummary(tenantID, days)
+		kbIDs := make([]string, 0, len(summary.ByKB))
+		for id := range summary.ByKB {
+			kbIDs = append(kbIDs, id)
+		}
+		modelIDs := make([]string, 0, len(summary.ByModel))
+		for id := range summary.ByModel {
+			modelIDs = append(modelIDs, id)
+		}
+		summary.KBNames, summary.ModelNames = s.ResolveCatalogNames(kbIDs, modelIDs)
+		return summary
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

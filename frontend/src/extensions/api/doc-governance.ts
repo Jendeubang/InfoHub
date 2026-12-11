@@ -15,6 +15,9 @@ export interface LifecycleRow {
   reviewed_by?: string
   reviewed_at?: string | null
   published_at?: string | null
+  title?: string
+  file_name?: string
+  file_type?: string
 }
 
 export interface TransitionPayload {

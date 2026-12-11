@@ -33,8 +33,12 @@ type LifecycleRow struct {
 	ReviewedBy      string     `json:"reviewed_by,omitempty"`
 	ReviewedAt      *time.Time `json:"reviewed_at,omitempty"`
 	RejectReason    string     `json:"reject_reason,omitempty"`
-	DeactivateReason string    `json:"deactivate_reason,omitempty"`
-	PublishedAt     *time.Time `json:"published_at,omitempty"`
+	DeactivateReason string     `json:"deactivate_reason,omitempty"`
+	PublishedAt      *time.Time `json:"published_at,omitempty"`
+	// Title / FileName / FileType 由 knowledges 表关联带出，用于台账展示与原文档预览。
+	Title    string `json:"title,omitempty"`
+	FileName string `json:"file_name,omitempty"`
+	FileType string `json:"file_type,omitempty"`
 }
 
 // 状态转换事件（SPEC §6.1 表格）。

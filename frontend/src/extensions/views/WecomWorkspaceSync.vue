@@ -378,7 +378,7 @@ onMounted(refreshAll)
 </script>
 
 <style scoped>
-.wecom-sync-page { padding: 20px 24px; }
+.wecom-sync-page { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 20px 24px; }
 .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .page-header h2 { margin: 0; font-size: 22px; }
 .page-header p { margin: 6px 0 0; color: var(--td-text-color-secondary); }

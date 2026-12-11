@@ -14,5 +14,6 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	}
 	grp := r.Group("/ext/observability", g.Admin())
 	grp.GET("/traces", h.Traces)
+	grp.GET("/traces/:id", h.TraceDetail)
 	grp.GET("/summary", h.Summary)
 }

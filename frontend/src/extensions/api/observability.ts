@@ -15,6 +15,20 @@ export interface ObservabilitySummary {
   estimated_cost_cny: number
   by_model: Record<string, ModelStat>
   by_kb: Record<string, ModelStat>
+  kb_names?: Record<string, string>
+  model_names?: Record<string, string>
+}
+
+export interface ObservabilityTraceDetail {
+  trace: ObservabilityTrace
+  user_name?: string
+  channel?: string
+  user_query?: string
+  rewrite_query?: string
+  intent?: string
+  assistant_answer?: string
+  kb_names?: Record<string, string>
+  model_names?: Record<string, string>
 }
 
 export interface TraceEvent {
@@ -59,4 +73,11 @@ export async function listObservabilityTraces(limit = 50): Promise<Observability
     `/api/v1/ext/observability/traces?limit=${limit}`
   )
   return response.data || []
+}
+
+export async function getObservabilityTraceDetail(traceId: string): Promise<ObservabilityTraceDetail> {
+  const response = await get<Envelope<ObservabilityTraceDetail>>(
+    `/api/v1/ext/observability/traces/${encodeURIComponent(traceId)}`
+  )
+  return response.data
 }

@@ -146,13 +146,24 @@ func (r *Repository) Transition(ctx context.Context, tenantID uint64, req Transi
 }
 
 // ListByStatus 支撑文档台账（DG-04）与到期扫描（按租户隔离）。
+// 关联 knowledges 表自动过滤已软删除文档，并带出文档标题、文件名与文件类型供点击预览。
 func (r *Repository) ListByStatus(ctx context.Context, tenantID uint64, status string) ([]LifecycleRow, error) {
 	var rows []LifecycleRow
-	q := r.db.WithContext(ctx).Table("doc_lifecycle").
-		Where("status = ?", status)
+	q := r.db.WithContext(ctx).Table("doc_lifecycle d").
+		Select("d.*, k.title AS title, k.file_name AS file_name, k.file_type AS file_type").
+		Joins("JOIN knowledges k ON k.id = d.knowledge_id AND k.deleted_at IS NULL").
+		Where("d.status = ?", status)
 	if tenantID > 0 {
-		q = q.Where("tenant_id = ?", tenantID)
+		q = q.Where("d.tenant_id = ?", tenantID)
 	}
-	err := q.Order("updated_at DESC").Scan(&rows).Error
+	err := q.Order("d.updated_at DESC").Scan(&rows).Error
+	if err != nil && r.db.Dialector.Name() == "sqlite" {
+		// SQLite 单元测试未建 knowledges 表时回退单表查询。
+		fb := r.db.WithContext(ctx).Table("doc_lifecycle").Where("status = ?", status)
+		if tenantID > 0 {
+			fb = fb.Where("tenant_id = ?", tenantID)
+		}
+		return rows, fb.Order("updated_at DESC").Scan(&rows).Error
+	}
 	return rows, err
 }

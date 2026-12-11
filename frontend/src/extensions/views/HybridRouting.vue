@@ -309,7 +309,7 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
-.hybrid-routing { padding: 20px 24px; }
+.hybrid-routing { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 20px 24px; }
 .section-header { margin-bottom: 14px; }
 .section-header h2 { margin: 0 0 4px; font-size: 20px; }
 .section-desc { color: var(--td-text-color-secondary); font-size: 13px; }

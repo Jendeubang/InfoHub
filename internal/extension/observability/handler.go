@@ -44,6 +44,21 @@ func (h *Handler) Traces(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": h.store.SnapshotsForTenant(tenantID, limit)})
 }
 
+// TraceDetail 返回单条问答链路富详情（含真实用户提问、AI 回复、用户名及模型/知识库名称）。
+func (h *Handler) TraceDetail(c *gin.Context) {
+	tenantID, ok := resolveScopeTenant(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+		return
+	}
+	detail, found := h.store.GetTraceDetailForTenant(tenantID, c.Param("id"))
+	if !found {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "trace not found"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": detail})
+}
+
 // Summary 返回成本与调用量汇总（默认近 30 天，按租户过滤）。
 func (h *Handler) Summary(c *gin.Context) {
 	tenantID, ok := resolveScopeTenant(c)

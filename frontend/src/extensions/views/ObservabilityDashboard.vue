@@ -73,34 +73,76 @@
         :loading="loading"
         empty="暂无问答链路数据"
       >
+        <template #id="{ row }">
+          <t-tooltip content="点击查看提问与回复内容">
+            <t-link theme="primary" @click="showDetail(row)">{{ row.id }}</t-link>
+          </t-tooltip>
+        </template>
+        <template #query="{ row }">
+          <t-link v-if="extractQueryPreview(row)" theme="default" hover="color" @click="showDetail(row)">
+            {{ extractQueryPreview(row) }}
+          </t-link>
+          <span v-else class="muted-text">—</span>
+        </template>
         <template #status="{ row }">
           <t-tag :theme="row.status === 'failed' ? 'danger' : row.status === 'completed' ? 'success' : 'warning'" variant="light">
             {{ row.status }}
           </t-tag>
         </template>
         <template #op="{ row }">
-          <t-button size="small" variant="text" theme="primary" @click="showDetail(row)">查看链路</t-button>
+          <t-button size="small" variant="text" theme="primary" @click="showDetail(row)">查看详情</t-button>
         </template>
       </t-table>
     </section>
 
-    <t-drawer v-model:visible="detailVisible" header="链路明细" size="620px">
+    <t-drawer v-model:visible="detailVisible" :header="`问答链路详情 · ${selectedTrace?.id || ''}`" size="760px" :footer="false">
       <div v-if="selectedTrace" class="trace-detail">
-        <div class="detail-meta">
-          <div><strong>会话：</strong>{{ selectedTrace.session_id }}</div>
-          <div><strong>用户：</strong>{{ selectedTrace.user_id || '-' }}</div>
-          <div><strong>模型：</strong>{{ (selectedTrace.models || []).join(', ') || '-' }}</div>
+        <div class="detail-meta-grid">
+          <div><strong>提问用户：</strong>{{ formatTraceUser }}</div>
+          <div><strong>来源渠道：</strong>{{ traceDetail?.channel || '-' }}</div>
+          <div><strong>识别意图：</strong>{{ traceDetail?.intent || '-' }}</div>
           <div><strong>耗时：</strong>{{ selectedTrace.duration_ms || 0 }} ms</div>
-          <div><strong>Token：</strong>{{ selectedTrace.prompt_tokens }}/{{ selectedTrace.completion_tokens }}</div>
+          <div><strong>Token / 成本：</strong>{{ selectedTrace.prompt_tokens }} / {{ selectedTrace.completion_tokens }}（¥ {{ formatCost(selectedTrace.cost_cny) }}）</div>
+          <div><strong>会话 ID：</strong>{{ selectedTrace.session_id || '-' }}</div>
+          <div class="meta-span-2"><strong>涉及知识库：</strong>{{ formatTraceKBs }}</div>
+          <div class="meta-span-2"><strong>调用模型：</strong>{{ formatTraceModels }}</div>
         </div>
-        <t-table
-          row-key="index"
-          :data="eventRows"
-          :columns="eventColumns"
-          size="small"
-          hover
-          stripe
-        />
+
+        <t-tabs v-model="detailTab">
+          <t-tab-panel value="qa" label="发了什么 / AI 回复">
+            <div v-if="detailLoading" class="detail-loading">
+              <t-loading text="正在加载真实问答内容..." />
+            </div>
+            <div v-else class="qa-section">
+              <div class="qa-card">
+                <div class="qa-card-title">用户发送内容</div>
+                <pre class="qa-content">{{ displayUserQuery || '（未记录到原始提问文本）' }}</pre>
+                <div v-if="traceDetail?.rewrite_query && traceDetail.rewrite_query !== displayUserQuery" class="qa-sub">
+                  检索改写词：{{ traceDetail.rewrite_query }}
+                </div>
+              </div>
+              <div class="qa-card">
+                <div class="qa-card-title">AI 回复内容</div>
+                <pre v-if="traceDetail?.assistant_answer" class="qa-content">{{ traceDetail.assistant_answer }}</pre>
+                <div v-else class="qa-empty">
+                  {{ selectedTrace.prompt_tokens === 0 && selectedTrace.completion_tokens === 0
+                    ? '本次请求为纯知识检索或未进入模型生成阶段，无 AI 回复正文。'
+                    : '该轮次未持久化助手回复正文，可切换至「完整处理链路」查看各阶段详情。' }}
+                </div>
+              </div>
+            </div>
+          </t-tab-panel>
+          <t-tab-panel value="events" :label="`完整处理链路 (${eventRows.length})`">
+            <t-table
+              row-key="index"
+              :data="eventRows"
+              :columns="eventColumns"
+              size="small"
+              hover
+              stripe
+            />
+          </t-tab-panel>
+        </t-tabs>
       </div>
     </t-drawer>
   </div>
@@ -111,10 +153,15 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateTime as formatDateTimeSafe } from '@/utils'
-import { getObservabilitySummary, listObservabilityTraces } from '@/extensions/api/observability'
+import {
+  getObservabilitySummary,
+  getObservabilityTraceDetail,
+  listObservabilityTraces,
+} from '@/extensions/api/observability'
 import type {
   ObservabilitySummary,
   ObservabilityTrace,
+  ObservabilityTraceDetail,
   TraceEvent,
 } from '@/extensions/api/observability'
 
@@ -124,18 +171,31 @@ const summary = ref<ObservabilitySummary | null>(null)
 const traces = ref<ObservabilityTrace[]>([])
 const limit = ref(50)
 const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailTab = ref('qa')
 const selectedTrace = ref<ObservabilityTrace | null>(null)
+const traceDetail = ref<ObservabilityTraceDetail | null>(null)
 
 const formatNumber = (value?: number) => (value ?? 0).toLocaleString('zh-CN')
 const formatCost = (value?: number) => (value ?? 0).toFixed(4)
 const formatDateTime = (value?: string) => formatDateTimeSafe(value)
 
-const modelRows = computed(() =>
-  Object.entries(summary.value?.by_model || {}).map(([name, stat]) => ({ name, ...stat }))
-)
-const kbRows = computed(() =>
-  Object.entries(summary.value?.by_kb || {}).map(([name, stat]) => ({ name, ...stat }))
-)
+const modelRows = computed(() => {
+  const names = summary.value?.model_names || {}
+  return Object.entries(summary.value?.by_model || {}).map(([id, stat]) => ({
+    name: names[id] || id,
+    rawId: id,
+    ...stat,
+  }))
+})
+const kbRows = computed(() => {
+  const names = summary.value?.kb_names || {}
+  return Object.entries(summary.value?.by_kb || {}).map(([id, stat]) => ({
+    name: names[id] || id,
+    rawId: id,
+    ...stat,
+  }))
+})
 
 const modelColumns = [
   { colKey: 'name', title: '模型', ellipsis: true },
@@ -145,21 +205,22 @@ const modelColumns = [
   { colKey: 'cost_cny', title: '成本', width: 90, cell: (_h: any, { row }: any) => `¥ ${formatCost(row.cost_cny)}` },
 ]
 const kbColumns = [
-  { colKey: 'name', title: '知识库 ID', ellipsis: true },
+  { colKey: 'name', title: '知识库', ellipsis: true },
   { colKey: 'traces', title: '请求数', width: 90 },
   { colKey: 'prompt_tokens', title: '输入 token', width: 110 },
   { colKey: 'completion_tokens', title: '输出 token', width: 110 },
   { colKey: 'cost_cny', title: '成本', width: 90, cell: (_h: any, { row }: any) => `¥ ${formatCost(row.cost_cny)}` },
 ]
 const traceColumns = [
-  { colKey: 'id', title: 'Trace ID', ellipsis: true },
-  { colKey: 'status', title: '状态', width: 100 },
-  { colKey: 'duration_ms', title: '耗时(ms)', width: 100 },
-  { colKey: 'prompt_tokens', title: '输入', width: 80 },
-  { colKey: 'completion_tokens', title: '输出', width: 80 },
-  { colKey: 'error_count', title: '错误', width: 70 },
-  { colKey: 'started_at', title: '开始时间', width: 190, ellipsis: true, cell: (_h: any, { row }: any) => formatDateTime(row.started_at) },
-  { colKey: 'op', title: '操作', width: 100 },
+  { colKey: 'id', title: 'Trace ID', width: 250, ellipsis: true },
+  { colKey: 'query', title: '提问内容', minWidth: 200, ellipsis: true },
+  { colKey: 'status', title: '状态', width: 96 },
+  { colKey: 'duration_ms', title: '耗时(ms)', width: 95 },
+  { colKey: 'prompt_tokens', title: '输入', width: 75 },
+  { colKey: 'completion_tokens', title: '输出', width: 75 },
+  { colKey: 'error_count', title: '错误', width: 65 },
+  { colKey: 'started_at', title: '开始时间', width: 175, ellipsis: true, cell: (_h: any, { row }: any) => formatDateTime(row.started_at) },
+  { colKey: 'op', title: '操作', width: 90 },
 ]
 const eventColumns = [
   { colKey: 'index', title: '#', width: 60 },
@@ -197,9 +258,62 @@ const load = async () => {
   }
 }
 
-const showDetail = (row: ObservabilityTrace) => {
+function extractQueryPreview(trace?: ObservabilityTrace | null): string {
+  if (!trace?.events) return ''
+  for (const ev of trace.events) {
+    const qp = ev.fields?.query_preview
+    if (typeof qp === 'string' && qp.trim()) return qp.trim()
+  }
+  for (const ev of trace.events) {
+    const rq = ev.fields?.rewrite_query
+    if (typeof rq === 'string' && rq.trim()) return rq.trim()
+  }
+  return ''
+}
+
+const displayUserQuery = computed(() =>
+  traceDetail.value?.user_query || extractQueryPreview(selectedTrace.value)
+)
+
+const formatTraceUser = computed(() => {
+  const name = traceDetail.value?.user_name
+  const uid = selectedTrace.value?.user_id
+  if (name && uid) return `${name} (${uid})`
+  return name || uid || '-'
+})
+
+const formatTraceKBs = computed(() => {
+  const ids = selectedTrace.value?.kb_ids || []
+  if (ids.length === 0) return '-'
+  const map = { ...(summary.value?.kb_names || {}), ...(traceDetail.value?.kb_names || {}) }
+  return ids.map(id => map[id] || id).join('、')
+})
+
+const formatTraceModels = computed(() => {
+  const ids = selectedTrace.value?.models || []
+  if (ids.length === 0) return '-'
+  const map = { ...(summary.value?.model_names || {}), ...(traceDetail.value?.model_names || {}) }
+  const uniq = Array.from(new Set(ids.map(id => map[id] || id)))
+  return uniq.join('、')
+})
+
+const showDetail = async (row: ObservabilityTrace) => {
   selectedTrace.value = row
+  traceDetail.value = null
+  detailTab.value = 'qa'
   detailVisible.value = true
+  detailLoading.value = true
+  try {
+    const detail = await getObservabilityTraceDetail(row.id)
+    traceDetail.value = detail
+    if (detail?.trace) {
+      selectedTrace.value = detail.trace
+    }
+  } catch (error: any) {
+    MessagePlugin.warning(error?.message || '未能加载关联问答原文，仅展示链路事件')
+  } finally {
+    detailLoading.value = false
+  }
 }
 
 watch(limit, () => load())
@@ -207,7 +321,7 @@ onMounted(load)
 </script>
 
 <style scoped>
-.observability-page { padding: 24px; }
+.observability-page { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 24px; }
 .section-header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
 .section-header h2 { margin: 0; font-size: 20px; }
 .section-desc { flex: 1; color: var(--td-text-color-secondary); font-size: 13px; }
@@ -221,5 +335,15 @@ onMounted(load)
 .panel-title-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
 .panel-title-row h3 { margin: 0; }
 .traces-panel { margin-top: 4px; }
-.detail-meta { margin-bottom: 16px; line-height: 1.8; font-size: 13px; color: var(--td-text-color-secondary); }
+.trace-detail { max-height: calc(100vh - 96px); overflow-y: auto; padding-right: 4px; }
+.muted-text { color: var(--td-text-color-placeholder); }
+.detail-meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin-bottom: 16px; padding: 12px 14px; border-radius: 6px; background: var(--td-bg-color-container-hover); font-size: 13px; color: var(--td-text-color-secondary); }
+.meta-span-2 { grid-column: span 2; }
+.detail-loading { display: flex; justify-content: center; padding: 48px 0; }
+.qa-section { display: flex; flex-direction: column; gap: 14px; padding-top: 12px; }
+.qa-card { border: 1px solid var(--td-component-border); border-radius: 8px; padding: 14px 16px; background: var(--td-bg-color-container); }
+.qa-card-title { font-size: 13px; font-weight: 600; color: var(--td-text-color-primary); margin-bottom: 8px; }
+.qa-content { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13px; line-height: 1.65; color: var(--td-text-color-primary); max-height: 360px; overflow: auto; }
+.qa-sub { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--td-component-border); font-size: 12px; color: var(--td-text-color-secondary); }
+.qa-empty { font-size: 13px; color: var(--td-text-color-placeholder); }
 </style>

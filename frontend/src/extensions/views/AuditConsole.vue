@@ -602,7 +602,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.audit-console { padding: 20px; }
+.audit-console { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 20px; }
 .audit-header h2 { margin: 0 0 12px; font-size: 20px; }
 .audit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 12px; }
 .audit-filters { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
