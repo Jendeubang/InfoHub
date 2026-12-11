@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/event"
-	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -309,7 +308,6 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 				if response.ResponseType == types.ResponseTypeAnswer {
 					if response.Usage != nil {
 						turnUsage = response.Usage
-						observability.RecordModelUsage(ctx, chatModel.GetModelName(), chatModel.GetModelID(), *response.Usage)
 					}
 					// The finish chunk and the assembler's End emission both
 					// arrive as Done answers; the first is stashed (below) and

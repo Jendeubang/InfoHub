@@ -79,15 +79,19 @@ func (s *Service) pollDueConfigs(ctx context.Context) {
 					s.store.UpdateConfigRunStatus(ctx, cfg.ID, "failed", fmt.Sprintf("panic: %v", r))
 				}
 			}()
-			if _, sErr := s.SyncConfig(tCtx, cfg.TenantID, cfg.ID); sErr != nil {
+			if _, sErr := s.syncConfig(tCtx, cfg.TenantID, cfg.ID, false); sErr != nil {
 				logger.Warnf(ctx, "[WecomWorkspaceSync] scheduled sync failed config=%s err=%v", cfg.ID, sErr)
 			}
 		}()
 	}
 }
 
-// SyncConfig 立即执行一次指定配置的增量同步。
+// SyncConfig 立即执行一次指定配置的增量同步（手动触发时对解析失败文档免冷却立即自愈）。
 func (s *Service) SyncConfig(ctx context.Context, tenantID uint64, configID string) (*SyncResult, error) {
+	return s.syncConfig(ctx, tenantID, configID, true)
+}
+
+func (s *Service) syncConfig(ctx context.Context, tenantID uint64, configID string, forceHeal bool) (*SyncResult, error) {
 	if tenantID == 0 {
 		return nil, fmt.Errorf("tenant_id is required")
 	}
@@ -151,8 +155,13 @@ func (s *Service) SyncConfig(ctx context.Context, tenantID uint64, configID stri
 			continue
 		}
 		if existing != nil && existing.Status == ItemStatusSynced && existing.ContentHash == hash && existing.TargetKBID == cfg.TargetKBID {
-			res.Skipped++
-			continue
+			state := s.store.GetKnowledgeParseState(ctx, tenantID, existing.KnowledgeID)
+			if !shouldHealFailedKnowledge(state, forceHeal, time.Now().UTC()) {
+				res.Skipped++
+				continue
+			}
+			logger.Infof(ctx, "[WecomWorkspaceSync] self-healing knowledge=%s external_id=%s exists=%v parse_status=%s",
+				existing.KnowledgeID, extID, state.Exists, state.ParseStatus)
 		}
 
 		fh, err := buildMultipartFileHeader(fileName, payload)
@@ -231,6 +240,22 @@ func (s *Service) SyncConfig(ctx context.Context, tenantID uint64, configID stri
 	}
 	s.store.UpdateConfigRunStatus(ctx, cfg.ID, status, msg)
 	return res, nil
+}
+
+func shouldHealFailedKnowledge(state KnowledgeParseState, forceHeal bool, now time.Time) bool {
+	if !state.Checked {
+		return false
+	}
+	if !state.Exists {
+		return true
+	}
+	if !strings.EqualFold(state.ParseStatus, "failed") {
+		return false
+	}
+	if forceHeal || state.UpdatedAt.IsZero() {
+		return true
+	}
+	return now.Sub(state.UpdatedAt) >= defaultFailedParseHealCooldown
 }
 
 func sanitizeFilename(name string) string {

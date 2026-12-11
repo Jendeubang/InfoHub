@@ -348,7 +348,12 @@ func (s *Service) upsertPeriodDocument(ctx context.Context, p periodUpsertParams
 		existing.ContentHash == p.ContentHash &&
 		existing.TargetKBID == p.TargetKBID &&
 		strings.TrimSpace(existing.KnowledgeID) != "" {
-		return false, nil
+		state := s.store.GetKnowledgeParseState(ctx, p.TenantID, existing.KnowledgeID)
+		if !shouldHealArchiveKnowledge(state, time.Now().UTC()) {
+			return false, nil
+		}
+		logger.Infof(ctx, "[ChatCapture] self-healing archive knowledge=%s chat=%s period=%s/%s exists=%v parse_status=%s",
+			existing.KnowledgeID, p.ChatID, p.PeriodType, p.PeriodKey, state.Exists, state.ParseStatus)
 	}
 
 	fullMD := p.BuildMarkdown()
@@ -406,6 +411,22 @@ func (s *Service) upsertPeriodDocument(ctx context.Context, p periodUpsertParams
 		}
 	}
 	return true, nil
+}
+
+func shouldHealArchiveKnowledge(state KnowledgeParseState, now time.Time) bool {
+	if !state.Checked {
+		return false
+	}
+	if !state.Exists {
+		return true
+	}
+	if !strings.EqualFold(state.ParseStatus, "failed") {
+		return false
+	}
+	if state.UpdatedAt.IsZero() {
+		return true
+	}
+	return now.Sub(state.UpdatedAt) >= defaultFailedParseHealCooldown
 }
 
 func (s *Service) buildDailyArchiveMarkdown(

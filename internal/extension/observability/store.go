@@ -108,8 +108,55 @@ func NewStoreWithDB(db *gorm.DB) *Store {
 }
 
 func defaultPrices() map[string]Price {
-	// Unknown models stay at zero cost; operators can override via SetPrice.
-	return map[string]Price{}
+	// 常用云端模型参考单价（人民币元 / 1K tokens，本地模型保持 0 费用；可通过 OBS_MODEL_PRICES 随时覆写）。
+	return map[string]Price{
+		"kimi-k3.1-pro":            {InputCNY: 0.004, OutputCNY: 0.016},
+		"kimi-k3":                  {InputCNY: 0.004, OutputCNY: 0.016},
+		"deepseek-v4.1-flash":      {InputCNY: 0.001, OutputCNY: 0.002},
+		"deepseek-v4":              {InputCNY: 0.002, OutputCNY: 0.008},
+		"deepseek-v3":              {InputCNY: 0.002, OutputCNY: 0.008},
+		"deepseek-r1":              {InputCNY: 0.004, OutputCNY: 0.016},
+		"qwen4-max":                {InputCNY: 0.004, OutputCNY: 0.012},
+		"qwen3.8-max":              {InputCNY: 0.0024, OutputCNY: 0.0096},
+		"qwen3.8-flash":            {InputCNY: 0.0003, OutputCNY: 0.0006},
+		"qwen-plus":                {InputCNY: 0.0008, OutputCNY: 0.002},
+		"qwen-turbo":               {InputCNY: 0.0003, OutputCNY: 0.0006},
+		"qwen-max":                 {InputCNY: 0.0024, OutputCNY: 0.0096},
+		"qwen3-vl-plus":            {InputCNY: 0.0015, OutputCNY: 0.0045},
+		"qwen-vl-ocr":              {InputCNY: 0.0015, OutputCNY: 0.0045},
+		"gte-rerank-v2":            {InputCNY: 0.0005, OutputCNY: 0},
+		"qwen3.7-text-embedding":   {InputCNY: 0.0005, OutputCNY: 0},
+		"qwen3-vl-embedding":       {InputCNY: 0.0005, OutputCNY: 0},
+	}
+}
+
+// lookupPrice 依次按精确名、modelID、忽略大小写前缀匹配模型参考单价（本地模型返回 0）。
+func (s *Store) lookupPrice(model, modelID string) Price {
+	for _, key := range []string{model, modelID} {
+		if key == "" {
+			continue
+		}
+		if p, ok := s.prices[key]; ok {
+			return p
+		}
+		lower := strings.ToLower(strings.TrimSpace(key))
+		if p, ok := s.prices[lower]; ok {
+			return p
+		}
+		bestLen := 0
+		var best Price
+		for k, p := range s.prices {
+			kl := strings.ToLower(strings.TrimSpace(k))
+			if kl != "" && strings.HasPrefix(lower, kl) && len(kl) > bestLen {
+				bestLen = len(kl)
+				best = p
+			}
+		}
+		if bestLen > 0 {
+			return best
+		}
+	}
+	return Price{}
 }
 
 // SetPrice 设置模型单价（每 1000 token）。
@@ -304,12 +351,10 @@ func (s *Store) RecordUsage(ctx context.Context, model, modelID string, usage ty
 	if name != "" {
 		trace.Models = appendUnique(trace.Models, name)
 	}
-	price := s.prices[name]
-	if price.InputCNY == 0 && price.OutputCNY == 0 {
-		price = s.prices[modelID]
-	}
-	trace.CostCNY = float64(trace.PromptTok)/1000*price.InputCNY +
-		float64(trace.CompleteTok)/1000*price.OutputCNY
+	price := s.lookupPrice(name, modelID)
+	deltaCost := float64(usage.PromptTokens)/1000*price.InputCNY +
+		float64(usage.CompletionTokens)/1000*price.OutputCNY
+	trace.CostCNY += deltaCost
 	snapshot := cloneTrace(trace)
 	s.mu.Unlock()
 	s.dbUpsert(&snapshot)

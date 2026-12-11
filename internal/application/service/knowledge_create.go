@@ -12,6 +12,7 @@ import (
 	"time"
 
 	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/infrastructure/chunker"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -74,6 +75,14 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 	// FAQ knowledge bases should not accept file uploads — use the FAQ import API instead
 	if kb.Type == types.KnowledgeBaseTypeFAQ {
 		return nil, werrors.NewBadRequestError("FAQ 知识库不支持文件上传，请使用 FAQ 导入功能")
+	}
+
+	// 合规硬守卫：涉密/核心机密知识库严禁在入库阶段使用云端向量模型，防止文档原文向量化出域。
+	if hr := modelrouter.GetGlobalRouter(); hr != nil {
+		if err := hr.ValidateKBEmbeddingForSensitivity(ctx, s.modelService, kb.ID, kb.EmbeddingModelID); err != nil {
+			logger.Warnf(ctx, "Blocked file upload to sensitive KB %s due to cloud embedding: %v", kb.ID, err)
+			return nil, werrors.NewBadRequestError(err.Error())
+		}
 	}
 
 	if err := s.checkStorageEngineConfigured(ctx, kb); err != nil {

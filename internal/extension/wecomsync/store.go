@@ -170,7 +170,101 @@ func (s *Store) ListItems(ctx context.Context, tenantID uint64, configID string,
 	}
 	var rows []SyncItem
 	err := q.Order("synced_at DESC").Limit(limit).Find(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	s.populateParseStates(ctx, tenantID, rows)
+	return rows, nil
+}
+
+// KnowledgeParseState 表示同步台账关联的知识库文档当前解析状态。
+type KnowledgeParseState struct {
+	ParseStatus  string
+	ErrorMessage string
+	UpdatedAt    time.Time
+	Exists       bool
+	Checked      bool
+}
+
+// GetKnowledgeParseState 查询关联知识库文档的实时解析态，用于失败自愈与前端状态展示。
+func (s *Store) GetKnowledgeParseState(ctx context.Context, tenantID uint64, knowledgeID string) KnowledgeParseState {
+	if s.db == nil || strings.TrimSpace(knowledgeID) == "" {
+		return KnowledgeParseState{}
+	}
+	var row struct {
+		ParseStatus  string    `gorm:"column:parse_status"`
+		ErrorMessage string    `gorm:"column:error_message"`
+		UpdatedAt    time.Time `gorm:"column:updated_at"`
+	}
+	err := s.db.WithContext(ctx).Table("knowledges").
+		Select("parse_status, error_message, updated_at").
+		Where("tenant_id = ? AND id = ? AND deleted_at IS NULL", tenantID, strings.TrimSpace(knowledgeID)).
+		Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return KnowledgeParseState{Exists: false, Checked: true}
+	}
+	if err != nil {
+		// SQLite 单元测试未建 knowledges 表时不阻断原有幂等逻辑。
+		return KnowledgeParseState{Exists: true, Checked: false}
+	}
+	return KnowledgeParseState{
+		ParseStatus:  strings.TrimSpace(row.ParseStatus),
+		ErrorMessage: strings.TrimSpace(row.ErrorMessage),
+		UpdatedAt:    row.UpdatedAt,
+		Exists:       true,
+		Checked:      true,
+	}
+}
+
+func (s *Store) populateParseStates(ctx context.Context, tenantID uint64, items []SyncItem) {
+	if s.db == nil || len(items) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, it := range items {
+		kid := strings.TrimSpace(it.KnowledgeID)
+		if kid == "" {
+			continue
+		}
+		if _, ok := seen[kid]; !ok {
+			seen[kid] = struct{}{}
+			ids = append(ids, kid)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	var rows []struct {
+		ID           string `gorm:"column:id"`
+		ParseStatus  string `gorm:"column:parse_status"`
+		ErrorMessage string `gorm:"column:error_message"`
+	}
+	if err := s.db.WithContext(ctx).Table("knowledges").
+		Select("id, parse_status, error_message").
+		Where("tenant_id = ? AND id IN ? AND deleted_at IS NULL", tenantID, ids).
+		Find(&rows).Error; err != nil {
+		return
+	}
+	byID := make(map[string]struct{ status, errMsg string }, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = struct{ status, errMsg string }{
+			status: strings.TrimSpace(r.ParseStatus),
+			errMsg: strings.TrimSpace(r.ErrorMessage),
+		}
+	}
+	for i := range items {
+		kid := strings.TrimSpace(items[i].KnowledgeID)
+		if kid == "" {
+			continue
+		}
+		if st, ok := byID[kid]; ok {
+			items[i].ParseStatus = st.status
+			items[i].ParseError = st.errMsg
+		} else {
+			items[i].ParseStatus = "deleted"
+		}
+	}
 }
 
 // ValidateKBOwnership 校验目标知识库归属当前租户，避免跨租户同步越权。

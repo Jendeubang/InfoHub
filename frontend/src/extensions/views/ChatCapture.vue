@@ -77,11 +77,30 @@
             <template #source_count="{ row }">
               <span>{{ row.source_count }} 条</span>
             </template>
+            <template #parse_status="{ row }">
+              <t-tooltip v-if="row.parse_error" :content="row.parse_error">
+                <t-tag :theme="parseStatusTheme(row.parse_status)" variant="light">
+                  {{ parseStatusLabel(row.parse_status) }}
+                </t-tag>
+              </t-tooltip>
+              <t-tag v-else :theme="parseStatusTheme(row.parse_status)" variant="light">
+                {{ parseStatusLabel(row.parse_status) }}
+              </t-tag>
+            </template>
             <template #updated_at="{ row }">
               <span>{{ formatTime(row.updated_at) }}</span>
             </template>
             <template #op="{ row }">
-              <t-link theme="primary" @click="openArchivePreview(row)">查看归档内容</t-link>
+              <t-space size="small">
+                <t-link theme="primary" @click="openArchivePreview(row)">查看归档</t-link>
+                <t-link
+                  v-if="row.knowledge_id && row.parse_status === 'failed'"
+                  theme="danger"
+                  @click="retryArchiveParse(row)"
+                >
+                  重新解析
+                </t-link>
+              </t-space>
             </template>
           </t-table>
         </t-card>
@@ -326,6 +345,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateTime } from '@/utils'
 import { SENSITIVITY_LEVELS, getSensitivityMeta, type SensitivityLevel } from '@/config/sensitivityLevel'
 import { listKBs, type KBItem } from '@/extensions/api/doc-governance'
+import { reparseKnowledgeDoc } from '@/extensions/api/wecomWorkspace'
 import {
   deleteGroupConfig,
   importChat,
@@ -420,14 +440,14 @@ const candidateColumns = computed(() => [
 ])
 
 const archiveColumns = computed(() => [
-  { colKey: 'period_type', title: '归档层级', width: 100, cell: 'period_type' },
-  { colKey: 'period_key', title: '时间周期', width: 225, cell: 'period_key' },
-  { colKey: 'group_name', title: '群名称', width: 180, ellipsis: true, cell: 'group_name' },
-  { colKey: 'target_kb_id', title: '目标知识库', width: 180, ellipsis: true, cell: 'target_kb_id' },
-  { colKey: 'source_count', title: '覆盖消息', width: 100, cell: 'source_count' },
-  { colKey: 'knowledge_id', title: '知识库文档 ID', width: 180, ellipsis: true },
-  { colKey: 'updated_at', title: '最后更新', width: 170, cell: 'updated_at' },
-  { colKey: 'op', title: '操作', width: 120, cell: 'op' },
+  { colKey: 'period_type', title: '归档层级', width: 96, cell: 'period_type' },
+  { colKey: 'period_key', title: '时间周期', width: 220, cell: 'period_key' },
+  { colKey: 'group_name', title: '群名称', width: 165, ellipsis: true, cell: 'group_name' },
+  { colKey: 'target_kb_id', title: '目标知识库', width: 155, ellipsis: true, cell: 'target_kb_id' },
+  { colKey: 'source_count', title: '覆盖消息', width: 90, cell: 'source_count' },
+  { colKey: 'parse_status', title: '解析状态', width: 100, cell: 'parse_status' },
+  { colKey: 'updated_at', title: '最后更新', width: 165, cell: 'updated_at' },
+  { colKey: 'op', title: '操作', width: 145, cell: 'op' },
 ])
 
 const groupColumns = computed(() => [
@@ -540,6 +560,39 @@ function formatPeriodKey(periodType: string, periodKey?: string) {
 
 function formatTime(raw?: string) {
   return formatDateTime(raw)
+}
+
+function parseStatusLabel(status?: string) {
+  const map: Record<string, string> = {
+    completed: '已解析',
+    processing: '解析中',
+    pending: '排队中',
+    failed: '解析失败',
+    deleted: '文档已删',
+  }
+  return (status && map[status]) || (status || '-')
+}
+
+function parseStatusTheme(status?: string) {
+  const map: Record<string, string> = {
+    completed: 'success',
+    processing: 'primary',
+    pending: 'warning',
+    failed: 'danger',
+    deleted: 'default',
+  }
+  return (status && map[status]) || 'default'
+}
+
+async function retryArchiveParse(row: PeriodArchive) {
+  if (!row.knowledge_id) return
+  try {
+    await reparseKnowledgeDoc(row.knowledge_id)
+    MessagePlugin.success(`已重新提交「${formatPeriodKey(row.period_type, row.period_key)}」归档解析任务`)
+    await loadArchives()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '触发重新解析失败')
+  }
 }
 
 function openArchivePreview(row: PeriodArchive) {

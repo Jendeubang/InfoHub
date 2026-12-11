@@ -37,8 +37,9 @@ const (
 	PeriodWeekly  = "weekly"
 	PeriodMonthly = "monthly"
 
-	DecisionApprove = "approve"
-	DecisionReject  = "reject"
+	DecisionApprove                = "approve"
+	DecisionReject                 = "reject"
+	defaultFailedParseHealCooldown = 15 * time.Minute
 )
 
 type CandidateStatus string
@@ -63,6 +64,9 @@ type PeriodArchive struct {
 	SummaryMarkdown string    `json:"summary_markdown" gorm:"column:summary_markdown;type:text"`
 	SourceCount     int       `json:"source_count" gorm:"column:source_count"`
 	UpdatedAt       time.Time `json:"updated_at" gorm:"column:updated_at"`
+	// ParseStatus / ParseError 为关联知识库文档的实时解析态（仅查询展示，不落归档表）。
+	ParseStatus string `json:"parse_status,omitempty" gorm:"-"`
+	ParseError  string `json:"parse_error,omitempty" gorm:"-"`
 }
 
 // RollupRequest 触发指定群的日/周/月分层归档刷新请求。

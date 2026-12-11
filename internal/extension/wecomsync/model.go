@@ -19,7 +19,8 @@ const (
 	ItemStatusSynced = "synced"
 	ItemStatusFailed = "failed"
 
-	channelWecomWorkspace = "wecom-workspace"
+	channelWecomWorkspace          = "wecom-workspace"
+	defaultFailedParseHealCooldown = 15 * time.Minute
 )
 
 // SyncConfig 定义单个企微会议或微盘目录的自动同步策略。
@@ -60,6 +61,9 @@ type SyncItem struct {
 	Status       string    `json:"status" gorm:"column:status;size:24"`
 	ErrorMessage string    `json:"error_message,omitempty" gorm:"column:error_message;type:text"`
 	SyncedAt     time.Time `json:"synced_at" gorm:"column:synced_at"`
+	// ParseStatus / ParseError 为关联知识库文档的实时解析态（仅查询展示，不落 SyncItem 表）。
+	ParseStatus string `json:"parse_status,omitempty" gorm:"-"`
+	ParseError  string `json:"parse_error,omitempty" gorm:"-"`
 }
 
 func (SyncItem) TableName() string { return "wecom_workspace_sync_items" }

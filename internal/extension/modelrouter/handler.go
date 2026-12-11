@@ -149,11 +149,18 @@ func (h *Handler) ListLevels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	kbEmbeddings := map[string]string{}
+	if reader, ok := h.store.(KBEmbeddingReader); ok {
+		if embMap, eErr := reader.ListKBEmbeddingModelIDs(ctx); eErr == nil {
+			kbEmbeddings = embMap
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
 			"departments":     depts,
 			"knowledge_bases": kbs,
+			"kb_embeddings":   kbEmbeddings,
 		},
 	})
 }
@@ -200,6 +207,11 @@ func (h *Handler) SetKBLevel(c *gin.Context) {
 	lv, ok := types.ParseSensitivityLevel(body.Level)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "level must be PUBLIC/INTERNAL/SENSITIVE/RESTRICTED"})
+		return
+	}
+	// 合规硬守卫：升级为「内部敏感 / 核心机密」前，该知识库当前绑定的向量模型必须为本地模型，防止文档在向量化阶段出域。
+	if err := h.router.ValidateKBUpgradeToLevel(c.Request.Context(), h.modelSvc, kbID, lv); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	actor, _ := types.UserIDFromContext(c.Request.Context())

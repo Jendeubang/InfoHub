@@ -325,7 +325,101 @@ func (s *Store) ListPeriodArchives(ctx context.Context, tenantID uint64, chatID,
 	}
 	var out []PeriodArchive
 	err := q.Order("period_key DESC, updated_at DESC").Limit(limit).Find(&out).Error
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	s.populateArchiveParseStates(ctx, tenantID, out)
+	return out, nil
+}
+
+// KnowledgeParseState 表示归档记录关联知识库文档的实时解析状态。
+type KnowledgeParseState struct {
+	ParseStatus  string
+	ErrorMessage string
+	UpdatedAt    time.Time
+	Exists       bool
+	Checked      bool
+}
+
+// GetKnowledgeParseState 查询知识库文档的实时解析态，用于失败自愈与前端状态展示。
+func (s *Store) GetKnowledgeParseState(ctx context.Context, tenantID uint64, knowledgeID string) KnowledgeParseState {
+	if s.db == nil || strings.TrimSpace(knowledgeID) == "" {
+		return KnowledgeParseState{}
+	}
+	var row struct {
+		ParseStatus  string    `gorm:"column:parse_status"`
+		ErrorMessage string    `gorm:"column:error_message"`
+		UpdatedAt    time.Time `gorm:"column:updated_at"`
+	}
+	err := s.db.WithContext(ctx).Table("knowledges").
+		Select("parse_status, error_message, updated_at").
+		Where("tenant_id = ? AND id = ? AND deleted_at IS NULL", tenantID, strings.TrimSpace(knowledgeID)).
+		Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return KnowledgeParseState{Exists: false, Checked: true}
+	}
+	if err != nil {
+		// SQLite 单测未建 knowledges 表时不阻断原有幂等跳过逻辑。
+		return KnowledgeParseState{Exists: true, Checked: false}
+	}
+	return KnowledgeParseState{
+		ParseStatus:  strings.TrimSpace(row.ParseStatus),
+		ErrorMessage: strings.TrimSpace(row.ErrorMessage),
+		UpdatedAt:    row.UpdatedAt,
+		Exists:       true,
+		Checked:      true,
+	}
+}
+
+func (s *Store) populateArchiveParseStates(ctx context.Context, tenantID uint64, archives []PeriodArchive) {
+	if s.db == nil || len(archives) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(archives))
+	seen := make(map[string]struct{}, len(archives))
+	for _, a := range archives {
+		kid := strings.TrimSpace(a.KnowledgeID)
+		if kid == "" {
+			continue
+		}
+		if _, ok := seen[kid]; !ok {
+			seen[kid] = struct{}{}
+			ids = append(ids, kid)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	var rows []struct {
+		ID           string `gorm:"column:id"`
+		ParseStatus  string `gorm:"column:parse_status"`
+		ErrorMessage string `gorm:"column:error_message"`
+	}
+	if err := s.db.WithContext(ctx).Table("knowledges").
+		Select("id, parse_status, error_message").
+		Where("tenant_id = ? AND id IN ? AND deleted_at IS NULL", tenantID, ids).
+		Find(&rows).Error; err != nil {
+		return
+	}
+	byID := make(map[string]struct{ status, errMsg string }, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = struct{ status, errMsg string }{
+			status: strings.TrimSpace(r.ParseStatus),
+			errMsg: strings.TrimSpace(r.ErrorMessage),
+		}
+	}
+	for i := range archives {
+		kid := strings.TrimSpace(archives[i].KnowledgeID)
+		if kid == "" {
+			continue
+		}
+		if st, ok := byID[kid]; ok {
+			archives[i].ParseStatus = st.status
+			archives[i].ParseError = st.errMsg
+		} else {
+			archives[i].ParseStatus = "deleted"
+		}
+	}
 }
 
 func (s *Store) ListPeriodArchivesByKeys(ctx context.Context, tenantID uint64, chatID, periodType string, keys []string) ([]PeriodArchive, error) {

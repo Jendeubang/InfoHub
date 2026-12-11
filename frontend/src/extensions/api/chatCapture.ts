@@ -21,6 +21,8 @@ export interface PeriodArchive {
   content_hash: string
   summary_markdown: string
   source_count: number
+  parse_status?: string
+  parse_error?: string
   updated_at: string
 }
 

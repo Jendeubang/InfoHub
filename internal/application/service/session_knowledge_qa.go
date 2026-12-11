@@ -27,6 +27,9 @@ func (s *sessionService) KnowledgeQA(
 	req *types.QARequest,
 	eventBus *event.EventBus,
 ) error {
+	if req != nil && req.Session != nil && req.Session.ID != "" {
+		ctx = types.WithSessionID(ctx, req.Session.ID)
+	}
 	webSearchEnabled := resolveWebSearchEnabled(req)
 	logger.Infof(
 		ctx,

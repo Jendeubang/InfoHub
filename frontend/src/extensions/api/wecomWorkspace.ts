@@ -49,6 +49,8 @@ export interface WecomSyncItem {
   target_kb_id: string
   status: string
   error_message?: string
+  parse_status?: string
+  parse_error?: string
   synced_at: string
 }
 
@@ -96,4 +98,8 @@ export async function listWecomSyncItems(configId = '', limit = 50): Promise<Wec
   const suffix = qs.toString() ? `?${qs.toString()}` : ''
   const res = unwrap<{ items?: WecomSyncItem[] }>(await get(`${BASE}/items${suffix}`))
   return Array.isArray(res?.items) ? res.items : []
+}
+
+export async function reparseKnowledgeDoc(knowledgeId: string): Promise<void> {
+  unwrap(await post(`/api/v1/knowledge/${encodeURIComponent(knowledgeId)}/reparse`, {}))
 }

@@ -49,6 +49,9 @@ func (s *sessionService) AgentQA(
 	eventBus *event.EventBus,
 ) error {
 	sessionID := req.Session.ID
+	if sessionID != "" {
+		ctx = types.WithSessionID(ctx, sessionID)
+	}
 	if req.Session.Kind == types.SessionKindAgentDelegated {
 		b := collaboration.FromContext(ctx)
 		if b == nil || b.Child == nil || b.Child.Member.SessionID != sessionID {

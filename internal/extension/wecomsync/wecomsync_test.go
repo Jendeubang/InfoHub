@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -134,5 +135,71 @@ func TestSidecarProviderAuthAndDecode(t *testing.T) {
 	}
 	if gotAuth != "Bearer secret-token" {
 		t.Fatalf("auth header = %q, want Bearer secret-token", gotAuth)
+	}
+}
+
+func TestSyncSelfHealsFailedKnowledgeAndPopulatesParseStatus(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TABLE knowledges (
+		id TEXT PRIMARY KEY,
+		tenant_id INTEGER,
+		parse_status TEXT,
+		error_message TEXT,
+		updated_at DATETIME,
+		deleted_at DATETIME
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(db)
+	kSvc := &fakeKnowledge{}
+	prov := &fakeProvider{
+		meetings: []WorkspaceDocument{
+			{ExternalID: "mtg-heal-1", Title: "产线复盘会", FileName: "产线复盘会.md", Text: "会议纪要正文"},
+		},
+	}
+	svc := NewService(store, kSvc, prov)
+	ctx := context.Background()
+
+	cfg := &SyncConfig{
+		TenantID: 10000, Name: "会议自愈测试", SourceType: SourceTypeMeeting,
+		TargetKBID: "kb-heal", SensitivityLevel: types.SensitivityInternal, Enabled: true,
+	}
+	if err := store.UpsertConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 首次入库生成 k-1，模拟该文档因网络抖动解析失败（1 分钟前刚失败）
+	if _, err := svc.SyncConfig(ctx, 10000, cfg.ID); err != nil {
+		t.Fatal(err)
+	}
+	recentFailAt := time.Now().UTC().Add(-2 * time.Minute)
+	if err := db.Exec(
+		`INSERT INTO knowledges (id, tenant_id, parse_status, error_message, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		"k-1", 10000, "failed", "embedding EOF", recentFailAt,
+	).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// ListItems 应自动回填 parse_status 与 parse_error
+	items, err := store.ListItems(ctx, 10000, cfg.ID, 10)
+	if err != nil || len(items) != 1 || items[0].ParseStatus != "failed" || items[0].ParseError != "embedding EOF" {
+		t.Fatalf("ListItems parse status = %+v err=%v", items, err)
+	}
+
+	// 2. 定时轮询在 15 分钟冷却期内不应高频重复重建
+	resCool, err := svc.syncConfig(ctx, 10000, cfg.ID, false)
+	if err != nil || resCool.Skipped != 1 || resCool.Updated != 0 {
+		t.Fatalf("expected cooldown skip, got %+v err=%v", resCool, err)
+	}
+
+	// 3. 超过冷却期（20 分钟前失败）后，自动轮询应自愈替换旧失败文档 k-1 -> k-2
+	oldFailAt := time.Now().UTC().Add(-20 * time.Minute)
+	_ = db.Exec(`UPDATE knowledges SET updated_at = ? WHERE id = ?`, oldFailAt, "k-1").Error
+	resHeal, err := svc.syncConfig(ctx, 10000, cfg.ID, false)
+	if err != nil || resHeal.Updated != 1 || len(kSvc.deleted) != 1 || kSvc.deleted[0] != "k-1" {
+		t.Fatalf("expected auto self-heal after cooldown, got %+v deleted=%v err=%v", resHeal, kSvc.deleted, err)
 	}
 }

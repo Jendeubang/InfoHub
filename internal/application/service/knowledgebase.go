@@ -14,6 +14,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	"github.com/Tencent/WeKnora/internal/datasource"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/storageallowlist"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
@@ -681,6 +682,11 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 			if next != kb.EmbeddingModelID {
 				if err := s.rejectEmbeddingModelChange(ctx, kb, next); err != nil {
 					return nil, err
+				}
+				if hr := modelrouter.GetGlobalRouter(); hr != nil {
+					if err := hr.ValidateKBEmbeddingForSensitivity(ctx, s.modelService, kb.ID, next); err != nil {
+						return nil, apperrors.NewBadRequestError(err.Error())
+					}
 				}
 				changedFields = append(changedFields, "embedding_model_id")
 				kb.EmbeddingModelID = next
@@ -1402,6 +1408,12 @@ func (s *knowledgeBaseService) SetEmbeddingModel(ctx context.Context, id string,
 			"knowledge_base_id": id,
 		})
 		return err
+	}
+
+	if hr := modelrouter.GetGlobalRouter(); hr != nil {
+		if err := hr.ValidateKBEmbeddingForSensitivity(ctx, s.modelService, kb.ID, modelID); err != nil {
+			return apperrors.NewBadRequestError(err.Error())
+		}
 	}
 
 	// Update the knowledge base's embedding model

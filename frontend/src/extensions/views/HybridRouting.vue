@@ -66,9 +66,15 @@
 
       <t-tab-panel value="kb" label="知识库敏感级别">
         <div class="hint" style="margin: 10px 0">
-          未单独设置密级的知识库默认按最高保护「核心机密 · 仅限本地AI」处理；且知识库密级不能低于其所属部门的最低要求。
+          未单独设置密级的知识库默认按最高保护「核心机密 · 仅限本地AI」处理；知识库密级不能低于其所属部门基线，且升级为「内部敏感 / 核心机密」前须先绑定本地向量模型（如 bge-m3），防止文档在向量化阶段出域。
         </div>
         <t-table row-key="id" :data="kbTableRows" :columns="kbColumns" :loading="loading" size="small" stripe hover>
+          <template #embedding="{ row }">
+            <t-tag v-if="row.embeddingModelName" :theme="row.embeddingIsLocal ? 'success' : 'warning'" variant="light">
+              {{ row.embeddingIsLocal ? '本地' : '云端' }} · {{ row.embeddingModelName }}
+            </t-tag>
+            <span v-else class="hint">未绑定</span>
+          </template>
           <template #level="{ row }">
             <t-tooltip :content="getSensitivityMeta(row.level).description">
               <t-tag :theme="getSensitivityMeta(row.level).theme" variant="light">
@@ -170,6 +176,9 @@ interface KBTableRow {
   name: string
   level: SensitivityLevel
   draftLevel: SensitivityLevel
+  embeddingModelId: string
+  embeddingModelName: string
+  embeddingIsLocal: boolean
 }
 
 interface DeptTableRow {
@@ -183,9 +192,9 @@ const kbTableRows = ref<KBTableRow[]>([])
 const deptTableRows = ref<DeptTableRow[]>([])
 
 const kbColumns = [
-  { colKey: 'name', title: '知识库名称', width: 220 },
-  { colKey: 'id', title: 'KB ID', width: 260 },
-  { colKey: 'level', title: '当前数据密级', width: 210 },
+  { colKey: 'name', title: '知识库名称', width: 200 },
+  { colKey: 'embedding', title: '当前向量模型', width: 240 },
+  { colKey: 'level', title: '当前数据密级', width: 205 },
   { colKey: 'op', title: '调整密级' },
 ]
 
@@ -222,11 +231,25 @@ async function loadAll() {
     cloudEffective.value = Boolean(cfgRes?.cloud_effective)
     models.value = cfgRes?.models || []
 
+    const modelMap = new Map<string, HybridModelSummary>()
+    models.value.forEach(m => modelMap.set(m.id, m))
+
     const kbLevelMap = new Map<string, SensitivityLevel>()
     ;(levelsRes?.knowledge_bases || []).forEach(r => kbLevelMap.set(r.kb_id, r.level))
+    const kbEmbMap = levelsRes?.kb_embeddings || {}
     kbTableRows.value = (kbRes.data || []).map(kb => {
       const lv = kbLevelMap.get(kb.id) || 'RESTRICTED'
-      return { id: kb.id, name: kb.name, level: lv, draftLevel: lv }
+      const embId = kbEmbMap[kb.id] || ''
+      const embModel = embId ? modelMap.get(embId) : undefined
+      return {
+        id: kb.id,
+        name: kb.name,
+        level: lv,
+        draftLevel: lv,
+        embeddingModelId: embId,
+        embeddingModelName: embModel?.name || embId,
+        embeddingIsLocal: Boolean(embModel?.is_local),
+      }
     })
 
     const deptLevelMap = new Map<number, SensitivityLevel>()
@@ -256,6 +279,13 @@ async function saveConfig() {
 }
 
 async function saveKB(row: KBTableRow) {
+  const requiresLocal = row.draftLevel === 'SENSITIVE' || row.draftLevel === 'RESTRICTED'
+  if (requiresLocal && row.embeddingModelId && !row.embeddingIsLocal) {
+    MessagePlugin.warning(
+      `知识库「${row.name}」当前绑定云端向量模型「${row.embeddingModelName}」，升级为内部敏感/核心机密前请先在知识库设置中改用本地向量模型（如 bge-m3）`,
+    )
+    return
+  }
   try {
     await setKBSensitivity(row.id, row.draftLevel)
     row.level = row.draftLevel

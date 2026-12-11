@@ -100,11 +100,11 @@ func newTestDB(t *testing.T) *gorm.DB {
 	}
 	// 创建最小 users / wecom_user / doc_lifecycle 表以覆盖员工透传与离职拦截逻辑。
 	_ = db.Exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, is_active INTEGER, status TEXT, deleted_at DATETIME)`).Error
-	_ = db.Exec(`CREATE TABLE wecom_user (tenant_id INTEGER, userid TEXT, local_user_id TEXT, status TEXT, deleted_at DATETIME)`).Error
+	_ = db.Exec(`CREATE TABLE wecom_user (userid TEXT, local_user_id TEXT, status TEXT, deleted_at DATETIME)`).Error
 	_ = db.Exec(`CREATE TABLE doc_lifecycle (tenant_id INTEGER, knowledge_id TEXT, sensitivity_level TEXT, owner_dept_id INTEGER, updated_at DATETIME)`).Error
 	_ = db.Exec(`INSERT INTO users (id, email, is_active, status) VALUES ('u-active', 'alice@corp.local', 1, 'active')`).Error
 	_ = db.Exec(`INSERT INTO users (id, email, is_active, status) VALUES ('u-offboard', 'bob@corp.local', 0, 'disabled')`).Error
-	_ = db.Exec(`INSERT INTO wecom_user (tenant_id, userid, local_user_id, status) VALUES (10000, 'wc-alice', 'u-active', 'active')`).Error
+	_ = db.Exec(`INSERT INTO wecom_user (userid, local_user_id, status) VALUES ('wc-alice', 'u-active', 'active')`).Error
 	return db
 }
 

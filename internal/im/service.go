@@ -2021,6 +2021,9 @@ func (s *Service) persistIMLastRequestState(ctx context.Context, sessionID, agen
 // It is called by qaQueue workers and must not block indefinitely.
 func (s *Service) executeQARequest(req *qaRequest) {
 	ctx := req.ctx
+	if req.session != nil && req.session.ID != "" {
+		ctx = types.WithSessionID(ctx, req.session.ID)
+	}
 	defer req.cancel()
 
 	// IM has no HTTP router middleware to call FinishRequest. Every answered

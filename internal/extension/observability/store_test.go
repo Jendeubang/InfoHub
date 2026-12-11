@@ -147,3 +147,28 @@ func TestTruncateRunesUTF8Safe(t *testing.T) {
 		t.Fatalf("rune len = %d, want 501", len([]rune(out)))
 	}
 }
+
+func TestDefaultPricesPrefixAndIncrementalMultiModelCost(t *testing.T) {
+	store := NewStore()
+	ctx := types.WithSessionID(context.Background(), "multi-model-session")
+
+	// 改写阶段用 deepseek-v4.1-flash (0.001/1K in, 0.002/1K out)
+	store.RecordUsage(ctx, "deepseek-v4.1-flash", "id-ds", types.TokenUsage{PromptTokens: 1000, CompletionTokens: 500})
+	// 生成阶段用 kimi-k3.1-pro (0.004/1K in, 0.016/1K out)
+	store.RecordUsage(ctx, "kimi-k3.1-pro", "id-kimi", types.TokenUsage{PromptTokens: 2000, CompletionTokens: 500})
+	// 本地模型应为 0 费用
+	store.RecordUsage(ctx, "qwen3:4b", "id-local", types.TokenUsage{PromptTokens: 1000, CompletionTokens: 500})
+
+	traces := store.Snapshots(10)
+	if len(traces) != 1 {
+		t.Fatalf("traces = %d, want 1", len(traces))
+	}
+	got := traces[0]
+	if got.PromptTok != 4000 || got.CompleteTok != 1500 {
+		t.Fatalf("tokens = %d/%d, want 4000/1500", got.PromptTok, got.CompleteTok)
+	}
+	// deepseek: 0.001 + 0.001 = 0.002; kimi: 0.008 + 0.008 = 0.016; total = 0.018
+	if diff := got.CostCNY - 0.018; diff < -1e-9 || diff > 1e-9 {
+		t.Fatalf("cost = %v, want 0.018", got.CostCNY)
+	}
+}

@@ -137,10 +137,10 @@ func (s *Store) ResolveActingUser(ctx context.Context, tenantID uint64, identifi
 		if !localUser.IsActive || strings.EqualFold(localUser.Status, string(types.UserStatusDisabled)) {
 			return "", ErrUserDisabled
 		}
-		// 若该用户绑定了企微目录且已离职，同样拦截。
+		// 若该用户绑定了企微目录且已离职，同样拦截（wecom_user 为单企业通讯录表，不含 tenant_id 列）。
 		var disabledCnt int64
 		_ = s.db.WithContext(ctx).Table("wecom_user").
-			Where("tenant_id = ? AND local_user_id = ? AND status != ? AND deleted_at IS NULL", tenantID, localUser.ID, "active").
+			Where("local_user_id = ? AND status != ? AND deleted_at IS NULL", localUser.ID, "active").
 			Count(&disabledCnt).Error
 		if disabledCnt > 0 {
 			return "", ErrUserDisabled
@@ -156,7 +156,7 @@ func (s *Store) ResolveActingUser(ctx context.Context, tenantID uint64, identifi
 	}
 	err = s.db.WithContext(ctx).Table("wecom_user").
 		Select("local_user_id, userid, status").
-		Where("tenant_id = ? AND userid = ? AND deleted_at IS NULL", tenantID, ident).
+		Where("userid = ? AND deleted_at IS NULL", ident).
 		First(&wcUser).Error
 	if err == nil && wcUser.UserID != "" {
 		if !strings.EqualFold(wcUser.Status, "active") {

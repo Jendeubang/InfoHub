@@ -56,11 +56,13 @@ export async function updateHybridConfig(payload: Partial<HybridRoutingConfig>):
 export async function listHybridLevels(): Promise<{
   departments: DeptSensitivityRow[]
   knowledge_bases: KBSensitivityRow[]
+  kb_embeddings?: Record<string, string>
 }> {
-  const res = await get<{ success: boolean; data: { departments: DeptSensitivityRow[]; knowledge_bases: KBSensitivityRow[] } }>(
-    '/api/v1/system/admin/hybrid/levels',
-  )
-  return (res as any)?.data ?? { departments: [], knowledge_bases: [] }
+  const res = await get<{
+    success: boolean
+    data: { departments: DeptSensitivityRow[]; knowledge_bases: KBSensitivityRow[]; kb_embeddings?: Record<string, string> }
+  }>('/api/v1/system/admin/hybrid/levels')
+  return (res as any)?.data ?? { departments: [], knowledge_bases: [], kb_embeddings: {} }
 }
 
 export async function setDeptSensitivity(deptId: number, level: SensitivityLevel): Promise<void> {

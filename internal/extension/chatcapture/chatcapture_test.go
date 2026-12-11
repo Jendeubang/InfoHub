@@ -556,3 +556,68 @@ func TestParseBridgeSendTimeFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestRollupSelfHealsFailedArchiveDocument(t *testing.T) {
+	loc := archiveLocation()
+	ts := time.Date(2026, 12, 9, 14, 0, 0, 0, loc)
+	svc, store, knowledge := newTestService(t, sourceFunc(func(_ context.Context, _ uint64, _ string, _ int) ([]Candidate, error) {
+		return []Candidate{
+			{GroupID: "group-heal", MsgID: "m-1", Sender: "张三", MessageType: MessageText, Text: "重要公告：本周五升级产线质检模板。", CreatedAt: ts},
+		}, nil
+	}))
+	if err := store.db.Exec(`CREATE TABLE knowledges (
+		id TEXT PRIMARY KEY,
+		tenant_id INTEGER,
+		parse_status TEXT,
+		error_message TEXT,
+		updated_at DATETIME,
+		deleted_at DATETIME
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	gcfg := &GroupConfig{
+		ChatID: "group-heal", TenantID: DefaultTenantID, GroupName: "自愈测试群", TargetKBID: "kb-heal",
+		CaptureMode: CaptureModeSummary, PublishMode: PublishModeAuto, SensitivityLevel: types.SensitivityInternal, Enabled: true,
+	}
+	_ = store.UpsertGroupConfig(ctx, gcfg)
+
+	if _, err := svc.Import(ctx, DefaultTenantID, ImportRequest{GroupID: "group-heal", Hours: 24}); err != nil {
+		t.Fatal(err)
+	}
+	archives, err := store.ListPeriodArchives(ctx, DefaultTenantID, "group-heal", PeriodDaily, 10)
+	if err != nil || len(archives) != 1 {
+		t.Fatalf("expected 1 daily archive, got %d err=%v", len(archives), err)
+	}
+	oldDailyID := archives[0].KnowledgeID
+
+	// 标记日报对应文档解析失败（超过 15 分钟冷却期），其余周/月报正常完成
+	allArch, _ := store.ListPeriodArchives(ctx, DefaultTenantID, "group-heal", "", 10)
+	for _, a := range allArch {
+		st, errMsg := "completed", ""
+		updAt := time.Now().UTC()
+		if a.KnowledgeID == oldDailyID {
+			st, errMsg = "failed", "dashscope EOF"
+			updAt = time.Now().UTC().Add(-20 * time.Minute)
+		}
+		_ = store.db.Exec(
+			`INSERT INTO knowledges (id, tenant_id, parse_status, error_message, updated_at) VALUES (?, ?, ?, ?, ?)`,
+			a.KnowledgeID, DefaultTenantID, st, errMsg, updAt,
+		).Error
+	}
+
+	// ListPeriodArchives 应透出实时 parse_status
+	checked, _ := store.ListPeriodArchives(ctx, DefaultTenantID, "group-heal", PeriodDaily, 10)
+	if len(checked) != 1 || checked[0].ParseStatus != "failed" || checked[0].ParseError != "dashscope EOF" {
+		t.Fatalf("expected failed parse status populated, got %+v", checked)
+	}
+
+	// 再次 Rollup：内容哈希未变，但日报已失败且过冷却期 -> 仅重建日报并删除旧失败文档，周/月报跳过
+	res, err := svc.RollupGroupArchives(ctx, DefaultTenantID, gcfg, ts.Add(-time.Hour))
+	if err != nil || res.DailyUpdated != 1 || res.WeeklyUpdated != 0 || res.MonthlyUpdated != 0 {
+		t.Fatalf("expected only daily self-healed, got %+v err=%v", res, err)
+	}
+	if _, stillLive := knowledge.liveDocs[oldDailyID]; stillLive {
+		t.Fatalf("expected failed daily knowledge %s to be deleted after self-heal", oldDailyID)
+	}
+}

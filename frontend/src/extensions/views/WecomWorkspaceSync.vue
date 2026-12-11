@@ -73,8 +73,28 @@
                 {{ row.status === 'synced' ? '已入库' : '失败' }}
               </t-tag>
             </template>
+            <template #parse_status="{ row }">
+              <t-tooltip v-if="row.parse_error" :content="row.parse_error">
+                <t-tag :theme="parseStatusTheme(row.parse_status)" variant="light">
+                  {{ parseStatusLabel(row.parse_status) }}
+                </t-tag>
+              </t-tooltip>
+              <t-tag v-else :theme="parseStatusTheme(row.parse_status)" variant="light">
+                {{ parseStatusLabel(row.parse_status) }}
+              </t-tag>
+            </template>
             <template #synced_at="{ row }">
               <span>{{ formatDateTime(row.synced_at) }}</span>
+            </template>
+            <template #item_op="{ row }">
+              <t-link
+                v-if="row.knowledge_id && row.parse_status === 'failed'"
+                theme="primary"
+                @click="retryParse(row)"
+              >
+                重新解析
+              </t-link>
+              <span v-else class="sub-text">-</span>
             </template>
           </t-table>
         </t-card>
@@ -142,6 +162,7 @@ import {
   deleteWecomSyncConfig,
   listWecomSyncConfigs,
   listWecomSyncItems,
+  reparseKnowledgeDoc,
   triggerWecomSync,
   upsertWecomSyncConfig,
   type WecomSourceType,
@@ -199,12 +220,14 @@ const configColumns = computed(() => [
 ])
 
 const itemColumns = computed(() => [
-  { colKey: 'source_type', title: '来源', width: 105, cell: 'source_type' },
+  { colKey: 'source_type', title: '来源', width: 100, cell: 'source_type' },
   { colKey: 'title', title: '文档标题', ellipsis: true },
-  { colKey: 'external_id', title: '外部主键', width: 180, ellipsis: true },
-  { colKey: 'target_kb_id', title: '目标知识库', width: 170, ellipsis: true, cell: 'target_kb_id' },
-  { colKey: 'status', title: '状态', width: 95, cell: 'status' },
-  { colKey: 'synced_at', title: '同步时间', width: 180, cell: 'synced_at' },
+  { colKey: 'external_id', title: '外部主键', width: 165, ellipsis: true },
+  { colKey: 'target_kb_id', title: '目标知识库', width: 155, ellipsis: true, cell: 'target_kb_id' },
+  { colKey: 'status', title: '同步状态', width: 90, cell: 'status' },
+  { colKey: 'parse_status', title: '解析状态', width: 100, cell: 'parse_status' },
+  { colKey: 'synced_at', title: '同步时间', width: 170, cell: 'synced_at' },
+  { colKey: 'item_op', title: '操作', width: 90, cell: 'item_op' },
 ])
 
 async function loadKBs() {
@@ -305,6 +328,39 @@ async function runSync(row: WecomSyncConfig) {
     await Promise.all([loadConfigs(), loadItems()])
   } catch (e: any) {
     MessagePlugin.error(e?.message || '触发同步失败')
+  }
+}
+
+function parseStatusLabel(status?: string) {
+  const map: Record<string, string> = {
+    completed: '已解析',
+    processing: '解析中',
+    pending: '排队中',
+    failed: '解析失败',
+    deleted: '文档已删',
+  }
+  return (status && map[status]) || (status || '-')
+}
+
+function parseStatusTheme(status?: string) {
+  const map: Record<string, string> = {
+    completed: 'success',
+    processing: 'primary',
+    pending: 'warning',
+    failed: 'danger',
+    deleted: 'default',
+  }
+  return (status && map[status]) || 'default'
+}
+
+async function retryParse(row: WecomSyncItem) {
+  if (!row.knowledge_id) return
+  try {
+    await reparseKnowledgeDoc(row.knowledge_id)
+    MessagePlugin.success(`已重新提交「${row.title}」解析任务`)
+    await loadItems()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '触发重新解析失败')
   }
 }
 
