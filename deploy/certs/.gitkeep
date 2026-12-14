@@ -1,0 +1,1 @@
+# 如需手动挂载腾讯云 SSL 证书，请在此目录放置 fullchain.pem 与 privkey.key（本目录证书已被 .gitignore 忽略）

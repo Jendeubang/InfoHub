@@ -90,3 +90,15 @@ export async function getVisibility(kbId: string) {
 export async function setVisibility(kbId: string, level: 'public' | 'dept' | 'whitelist') {
   return put(`/api/v1/ext/wecom/visibility/${encodeURIComponent(kbId)}`, { level })
 }
+
+export interface ContactsSyncStats {
+  departments: number
+  users: number
+  disabled: number
+  duration: string
+  synced_at: string
+}
+
+export async function syncWecomContacts() {
+  return post<ContactsSyncStats>('/api/v1/ext/wecom/contacts/sync', {})
+}

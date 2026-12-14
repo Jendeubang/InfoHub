@@ -57,5 +57,8 @@ export default {
     superseded: 'Superseded',
     expired: 'Expired',
     archived: 'Archived',
+    syncContacts: 'Sync WeCom Directory',
+    syncContactsSuccess: 'WeCom directory synced: {departments} departments, {users} users ({disabled} disabled)',
+    syncContactsFail: 'Failed to sync WeCom directory',
   },
 }

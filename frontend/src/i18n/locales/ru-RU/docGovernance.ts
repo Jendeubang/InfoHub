@@ -57,5 +57,8 @@ export default {
     superseded: 'Заменён',
     expired: 'Истёк',
     archived: 'В архиве',
+    syncContacts: 'Синхронизировать справочник',
+    syncContactsSuccess: 'Справочник WeCom синхронизирован: {departments} отд., {users} польз. (откл. {disabled})',
+    syncContactsFail: 'Ошибка синхронизации справочника WeCom',
   },
 }

@@ -1,0 +1,37 @@
+{
+	# Let's Encrypt 自动签发与到期自动续期通知邮箱
+	email {$ACME_EMAIL:admin@example.com}
+}
+
+{$INFOHUB_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# 基础安全响应头
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# AI 问答接口（SSE 流式输出与大文件上传）：禁用响应缓冲，确保实时逐字输出
+	handle /api/* {
+		reverse_proxy frontend:80 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# 前端静态页面与 SPA 路由
+	handle {
+		reverse_proxy frontend:80 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# 如需改用腾讯云免费下载的 SSL 证书（替代 Let's Encrypt 自动签发），
+	# 请把证书放入 deploy/certs/fullchain.pem 与 deploy/certs/privkey.key，并取消下行注释：
+	# tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.key
+}

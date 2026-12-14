@@ -2,6 +2,7 @@
 .*
 # 但不忽略特定隐藏文件和目录
 !.env.example
+!.env.production.example
 !.gitignore
 !.github/
 
@@ -21,6 +22,11 @@ node_modules/
 /dist/
 /build/
 *.log
+
+# 离线导出的容器镜像包与本地证书
+dist-images/
+deploy/certs/*
+!deploy/certs/.gitkeep
 
 # 临时文件
 tmp/

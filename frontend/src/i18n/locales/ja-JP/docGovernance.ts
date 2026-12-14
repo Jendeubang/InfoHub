@@ -57,5 +57,8 @@ export default {
     superseded: '旧版',
     expired: '期限切れ',
     archived: 'アーカイブ済み',
+    syncContacts: 'ディレクトリを今すぐ同期',
+    syncContactsSuccess: 'WeComディレクトリを同期しました：{departments} 部門、{users} 名（無効 {disabled} 名）',
+    syncContactsFail: 'WeComディレクトリの同期に失敗しました',
   },
 }

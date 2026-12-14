@@ -1,0 +1,43 @@
+# ==============================================================================
+# InfoHub 企业知识中台 —— HTTPS 自动证书反向代理叠加配置 (Caddy 2)
+# ==============================================================================
+# 用法（与主 compose 文件叠加启动）：
+#   1. 在 .env 中设置：
+#        INFOHUB_DOMAIN=kb.yourcompany.com
+#        ACME_EMAIL=admin@yourcompany.com
+#        FRONTEND_BIND=127.0.0.1
+#        FRONTEND_PORT=8088
+#   2. 腾讯云安全组放行 TCP 80 和 TCP 443（80 用于 Let's Encrypt 自动签发/续期与 HTTP->HTTPS 跳转）
+#   3. 启动命令：
+#        docker compose -f docker-compose.yml -f docker-compose.https.yml --profile asr --profile wecom-cli up -d
+# ==============================================================================
+
+services:
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.8-alpine}
+    container_name: InfoHub-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - INFOHUB_DOMAIN=${INFOHUB_DOMAIN:-localhost}
+      - ACME_EMAIL=${ACME_EMAIL:-admin@example.com}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/certs:/etc/caddy/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_started
+    networks:
+      - WeKnora-network
+    mem_limit: ${CADDY_MEM_LIMIT:-256m}
+    cpus: ${CADDY_CPU_LIMIT:-0.5}
+
+volumes:
+  caddy_data:
+  caddy_config:

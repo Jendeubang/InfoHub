@@ -57,5 +57,8 @@ export default {
     superseded: '已被取代',
     expired: '已失效',
     archived: '已歸檔',
+    syncContacts: '立即同步通訊錄',
+    syncContactsSuccess: '企業微信通訊錄已同步：{departments} 個部門、{users} 名成員（停用 {disabled} 人）',
+    syncContactsFail: '企業微信通訊錄同步失敗',
   },
 }

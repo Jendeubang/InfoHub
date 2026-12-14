@@ -57,11 +57,15 @@ if (Test-Path $EnvFile) {
             $envMap[$matches[1].Trim()] = $matches[2].Trim()
         }
     }
-    $ver = $envMap["WEKNORA_VERSION"]
+    $ver = if ($envMap["INFOHUB_VERSION"]) { $envMap["INFOHUB_VERSION"] } else { $envMap["WEKNORA_VERSION"] }
+    $ed = if ($envMap["INFOHUB_EDITION"]) { $envMap["INFOHUB_EDITION"] } else { $envMap["WEKNORA_EDITION"] }
+    $prefix = if ($envMap["INFOHUB_IMAGE_PREFIX"]) { $envMap["INFOHUB_IMAGE_PREFIX"] } else { "infohub" }
     if ([string]::IsNullOrWhiteSpace($ver) -or $ver -eq "latest") {
-        Report-Check "FAIL" "1.镜像版本锁定" "WEKNORA_VERSION='$ver'，生产交付禁止使用 latest 或留空"
+        Report-Check "FAIL" "1.镜像版本锁定" "INFOHUB_VERSION='$ver'，生产交付禁止使用 latest 或留空"
+    } elseif ($prefix -match "wechatopenai") {
+        Report-Check "FAIL" "1.镜像命名隔离" "INFOHUB_IMAGE_PREFIX='$prefix' 仍指向官方上游"
     } else {
-        Report-Check "PASS" "1.镜像版本锁定" "WEKNORA_VERSION=$ver, Edition=$($envMap['WEKNORA_EDITION'])"
+        Report-Check "PASS" "1.镜像版本锁定" "${prefix}/infohub-*:${ver}, Edition=$ed"
     }
 
     $weakKeys = @()

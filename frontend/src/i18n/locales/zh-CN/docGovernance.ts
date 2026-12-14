@@ -37,7 +37,7 @@ export default {
     dept: '部门可见',
     whitelist: '指定人可见',
     save: '保存',
-    deptHint: '部门授权数据由企微通讯录同步产生，勾选后将用于检索过滤（当前后端 API 已支持）。',
+    deptHint: '部门授权数据由企微通讯录同步产生，勾选后将用于检索前权限过滤。',
     whitelistHint: '白名单主体来自企微通讯录；user 用 userid，dept 用部门 ID。保存将替换该知识库的全部白名单。',
     subjectType: '主体类型',
     subject: '主体',
@@ -57,5 +57,8 @@ export default {
     superseded: '已被替代',
     expired: '已失效',
     archived: '已归档',
+    syncContacts: '立即同步通讯录',
+    syncContactsSuccess: '企微通讯录已同步：{departments} 个部门、{users} 名成员（停用 {disabled} 人）',
+    syncContactsFail: '企微通讯录同步失败',
   },
 }

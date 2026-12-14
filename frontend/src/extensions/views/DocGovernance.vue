@@ -100,6 +100,16 @@
             <t-option value="whitelist" :label="t('docGovernance.whitelist')" />
           </t-select>
           <t-button theme="primary" size="small" :disabled="!authKb" @click="saveVisibility">{{ t("docGovernance.save") }}</t-button>
+          <t-button
+            v-if="authStore.isSystemAdmin"
+            variant="outline"
+            size="small"
+            :loading="syncingContacts"
+            @click="handleSyncContacts"
+          >
+            <template #icon><t-icon name="refresh" /></template>
+            {{ t("docGovernance.syncContacts") }}
+          </t-button>
         </div>
         <div v-if="visibility === 'dept'" class="dept-tree-wrap">
           <div class="dept-hint">{{ t("docGovernance.deptHint") }}</div>
@@ -218,6 +228,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 import { MessagePlugin } from 'tdesign-vue-next'
+import { useAuthStore } from '@/stores/auth'
 import { formatDateOnly } from '@/utils'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import {
@@ -228,7 +239,7 @@ import {
 } from '@/api/knowledge-base'
 import {
   listLedger, transition, listDepartments, listUsers, listKBs, getVisibility, setVisibility,
-  listGrants, setGrants, listWhitelist, setWhitelist, type LifecycleRow,
+  listGrants, setGrants, listWhitelist, setWhitelist, syncWecomContacts, type LifecycleRow,
 } from '@/extensions/api/doc-governance'
 
 const activeTab = ref('ledger')
@@ -545,6 +556,8 @@ async function doTransition() {
 }
 
 // T-14 部门授权
+const authStore = useAuthStore()
+const syncingContacts = ref(false)
 const kbs = ref<Array<{ id: string; name: string }>>([])
 const authKb = ref('')
 const visibility = ref<'public' | 'dept' | 'whitelist'>('dept')
@@ -656,13 +669,41 @@ async function saveVisibility() {
   }
 }
 
+async function loadAuthMeta() {
+  const [d, u, k] = await Promise.all([listDepartments(), listUsers(), listKBs()])
+  depts.value = d.data || []
+  users.value = u.data || []
+  kbs.value = k.data || []
+}
+
+async function handleSyncContacts() {
+  if (syncingContacts.value) return
+  syncingContacts.value = true
+  try {
+    const res = await syncWecomContacts()
+    await loadAuthMeta()
+    if (authKb.value) {
+      await loadVisibility()
+    }
+    const stats = res.data
+    MessagePlugin.success(
+      t('docGovernance.syncContactsSuccess', {
+        departments: stats?.departments ?? depts.value.length,
+        users: stats?.users ?? users.value.length,
+        disabled: stats?.disabled ?? 0,
+      })
+    )
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || t('docGovernance.syncContactsFail'))
+  } finally {
+    syncingContacts.value = false
+  }
+}
+
 onMounted(async () => {
   await loadLedger()
   try {
-    const [d, u, k] = await Promise.all([listDepartments(), listUsers(), listKBs()])
-    depts.value = d.data || []
-    users.value = u.data || []
-    kbs.value = k.data || []
+    await loadAuthMeta()
   } catch { /* 部门数据未同步时静默 */ }
 })
 </script>

@@ -1,20 +1,22 @@
 ﻿<#
 .SYNOPSIS
-    企业知识中台 —— 客户一键交付初始化脚本 (Windows PowerShell 5.1+)
+    InfoHub 企业知识中台 —— 生产/客户一键交付初始化脚本 (Windows PowerShell 5.1+)
 .DESCRIPTION
-    基于 .env.example 生成客户专属 .env 配置：
-    1) 自动锁定 WEKNORA_VERSION=0.9.0；
+    基于 .env.production.example（或 .env.example）生成生产/客户专属配置：
+    1) 自动锁定 INFOHUB_VERSION（读取 VERSION 文件）与 INFOHUB_IMAGE_PREFIX；
     2) 选择发行档位 (standard / enterprise / regulated) 与可选模块；
-    3) 写入零代码运行时白标信息；
-    4) 自动生成密码学高强度随机密钥 (DB_PASSWORD / REDIS_PASSWORD / JWT_SECRET / ASR_AUTH_TOKEN / WEKNORA_WECOM_SIDECAR_TOKEN)；
-    5) 默认不覆盖已有 .env（需传 -Force 或通过 -Output 指定独立交付文件路径）。
+    3) 写入运行时白标信息与 HTTPS 域名/邮箱；
+    4) 自动生成密码学高强度随机密钥：
+       DB_PASSWORD(32)、REDIS_PASSWORD(32)、JWT_SECRET(64)、
+       SYSTEM_AES_KEY(严格 32 字节)、SYSTEM_SIGNING_KEY(64)、
+       ASR_AUTH_TOKEN(48)、WEKNORA_WECOM_SIDECAR_TOKEN(48)；
+    5) 默认不覆盖已有文件（需传 -Force 或通过 -Output 指定新文件路径）。
 .EXAMPLE
-    .\scripts\init_customer.ps1
-.EXAMPLE
-    .\scripts\init_customer.ps1 -Edition enterprise -BrandName "星辰知识助手" -KbName "星辰知识库" -EnableWecomWorkspace -EnableHybridCloud -Output ".\.env.customer"
+    .\scripts\init_customer.ps1 -Production -NonInteractive -BrandName "小智蜂知识中台" -KbName "小智蜂知识库" -Domain "kb.xiaozhifeng.com" -AcmeEmail "admin@xiaozhifeng.com" -Output ".\.env.production" -Force
 #>
 [CmdletBinding()]
 param(
+    [switch]$Production,
     [ValidateSet("standard", "enterprise", "regulated")]
     [string]$Edition = "",
     [string]$BrandName = "",
@@ -22,8 +24,13 @@ param(
     [string]$Description = "",
     [string]$Copyright = "",
     [string]$SupportContact = "",
+    [string]$RegistryPrefix = "infohub",
+    [string]$Domain = "",
+    [string]$AcmeEmail = "",
     [switch]$EnableHybridCloud,
+    [switch]$DisableHybridCloud,
     [switch]$EnableWecomWorkspace,
+    [switch]$DisableWecomWorkspace,
     [switch]$EnableApprovalNotify,
     [string]$CloudWhitelistDomains = "dashscope.aliyuncs.com",
     [string]$Output = "",
@@ -34,17 +41,28 @@ param(
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$TemplatePath = Join-Path $RepoRoot ".env.example"
+$VersionFile = Join-Path $RepoRoot "VERSION"
+$DefaultVersion = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "0.1.4" }
+
+$ProdTemplate = Join-Path $RepoRoot ".env.production.example"
+if ($Production -and (Test-Path $ProdTemplate)) {
+    $TemplatePath = $ProdTemplate
+    if ([string]::IsNullOrWhiteSpace($Output)) {
+        $Output = Join-Path $RepoRoot ".env.production"
+    }
+} else {
+    $TemplatePath = Join-Path $RepoRoot ".env.example"
+    if ([string]::IsNullOrWhiteSpace($Output)) {
+        $Output = Join-Path $RepoRoot ".env"
+    }
+}
+
 if (-not (Test-Path $TemplatePath)) {
     throw "未找到模板文件: $TemplatePath"
 }
 
-if ([string]::IsNullOrWhiteSpace($Output)) {
-    $Output = Join-Path $RepoRoot ".env"
-}
-
 if ((Test-Path $Output) -and (-not $Force)) {
-    throw "目标文件已存在: $Output。为防止覆盖现有配置，请使用 -Force 覆盖，或通过 -Output 指定新文件路径（如 .\.env.customer）。"
+    throw "目标文件已存在: $Output。为防止覆盖现有配置，请使用 -Force 覆盖，或通过 -Output 指定新文件路径（如 .\.env.production）。"
 }
 
 function New-RandomHex {
@@ -75,9 +93,13 @@ function Set-EnvKey {
     $Lines.Add("$Key=$Value")
 }
 
+$useHybrid = if ($DisableHybridCloud) { $false } elseif ($EnableHybridCloud) { $true } else { $true }
+$useWorkspace = if ($DisableWecomWorkspace) { $false } elseif ($EnableWecomWorkspace) { $true } else { $true }
+$useNotify = if ($PSBoundParameters.ContainsKey("EnableApprovalNotify")) { [bool]$EnableApprovalNotify } else { $true }
+
 if (-not $NonInteractive) {
     Write-Host "============================================================" -ForegroundColor Cyan
-    Write-Host "  企业知识中台 —— 客户一键交付初始化向导 (v0.9.0)" -ForegroundColor Cyan
+    Write-Host "  InfoHub 企业知识中台 —— 生产/客户交付初始化向导 (v$DefaultVersion)" -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
 
     if ([string]::IsNullOrWhiteSpace($Edition)) {
@@ -89,45 +111,58 @@ if (-not $NonInteractive) {
     }
 
     if ([string]::IsNullOrWhiteSpace($BrandName)) {
-        $inBrand = Read-Host "2. 产品品牌名称 (默认: 企业知识助手)"
-        $BrandName = if ([string]::IsNullOrWhiteSpace($inBrand)) { "企业知识助手" } else { $inBrand.Trim() }
+        $inBrand = Read-Host "2. 产品品牌名称 (默认: InfoHub)"
+        $BrandName = if ([string]::IsNullOrWhiteSpace($inBrand)) { "InfoHub" } else { $inBrand.Trim() }
     }
     if ([string]::IsNullOrWhiteSpace($KbName)) {
-        $inKb = Read-Host "3. 知识库品牌名称 (默认: 企业知识库)"
-        $KbName = if ([string]::IsNullOrWhiteSpace($inKb)) { "企业知识库" } else { $inKb.Trim() }
+        $inKb = Read-Host "3. 知识库品牌名称 (默认: InfoHub 知识库)"
+        $KbName = if ([string]::IsNullOrWhiteSpace($inKb)) { "InfoHub 知识库" } else { $inKb.Trim() }
     }
     if ([string]::IsNullOrWhiteSpace($Description)) {
-        $inDesc = Read-Host "4. 站点描述 (默认: 企业知识中台与智能问答助手)"
-        $Description = if ([string]::IsNullOrWhiteSpace($inDesc)) { "企业知识中台与智能问答助手" } else { $inDesc.Trim() }
+        $inDesc = Read-Host "4. 站点描述 (默认: InfoHub 企业知识中台与智能问答助手)"
+        $Description = if ([string]::IsNullOrWhiteSpace($inDesc)) { "InfoHub 企业知识中台与智能问答助手" } else { $inDesc.Trim() }
+    }
+    if ([string]::IsNullOrWhiteSpace($Domain)) {
+        $Domain = (Read-Host "5. 公网 HTTPS 域名 (如 kb.xiaozhifeng.com，暂不配回车跳过)").Trim()
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Domain) -and [string]::IsNullOrWhiteSpace($AcmeEmail)) {
+        $inMail = Read-Host "6. HTTPS 证书通知邮箱 (默认: admin@$Domain)"
+        $AcmeEmail = if ([string]::IsNullOrWhiteSpace($inMail)) { "admin@$Domain" } else { $inMail.Trim() }
     }
     if ([string]::IsNullOrWhiteSpace($Copyright)) {
-        $Copyright = Read-Host "5. 版权声明 (可选，直接回车跳过)"
+        $Copyright = Read-Host "7. 版权声明 (可选，直接回车跳过)"
     }
     if ([string]::IsNullOrWhiteSpace($SupportContact)) {
-        $SupportContact = Read-Host "6. 技术支持联系方式 (可选，如 IT支持群/邮箱，回车跳过)"
+        $SupportContact = Read-Host "8. 技术支持联系方式 (可选，回车跳过)"
     }
-    if (-not $PSBoundParameters.ContainsKey("EnableHybridCloud")) {
-        $ans = Read-Host "7. 是否解锁非敏感数据云端 API 通道 (HYBRID_CLOUD_EGRESS_ENABLED)? [y/N]"
-        if ($ans -match "^[yY]") { $EnableHybridCloud = $true }
+    if (-not $PSBoundParameters.ContainsKey("EnableHybridCloud") -and -not $PSBoundParameters.ContainsKey("DisableHybridCloud")) {
+        $ans = Read-Host "9. 是否解锁非敏感数据云端 API 通道? [Y/n]"
+        $useHybrid = -not ($ans -match "^[nN]")
     }
-    if (-not $PSBoundParameters.ContainsKey("EnableWecomWorkspace")) {
-        $ans = Read-Host "8. 是否启用「企微会议纪要与微盘自动同步」插件? [Y/n]"
-        if ([string]::IsNullOrWhiteSpace($ans) -or $ans -match "^[yY]") { $EnableWecomWorkspace = $true }
+    if (-not $PSBoundParameters.ContainsKey("EnableWecomWorkspace") -and -not $PSBoundParameters.ContainsKey("DisableWecomWorkspace")) {
+        $ans = Read-Host "10. 是否启用「企微会议纪要与微盘自动同步」插件? [Y/n]"
+        $useWorkspace = -not ($ans -match "^[nN]")
     }
     if (-not $PSBoundParameters.ContainsKey("EnableApprovalNotify")) {
-        $ans = Read-Host "9. 是否启用「文档审批与双人复核企微主动通知」? [Y/n]"
-        if ([string]::IsNullOrWhiteSpace($ans) -or $ans -match "^[yY]") { $EnableApprovalNotify = $true }
+        $ans = Read-Host "11. 是否启用「文档审批与双人复核企微主动通知」? [Y/n]"
+        $useNotify = -not ($ans -match "^[nN]")
     }
 } else {
     if ([string]::IsNullOrWhiteSpace($Edition)) { $Edition = "enterprise" }
     if ([string]::IsNullOrWhiteSpace($BrandName)) { $BrandName = "InfoHub" }
     if ([string]::IsNullOrWhiteSpace($KbName)) { $KbName = "InfoHub 知识库" }
     if ([string]::IsNullOrWhiteSpace($Description)) { $Description = "InfoHub 企业知识中台与智能问答助手" }
+    if (-not [string]::IsNullOrWhiteSpace($Domain) -and [string]::IsNullOrWhiteSpace($AcmeEmail)) {
+        $AcmeEmail = "admin@$Domain"
+    }
 }
 
+# 生成高强度密钥（注意：SYSTEM_AES_KEY 必须严格 32 字节 = 16 bytes hex）
 $dbPassword = New-RandomHex 16
 $redisPassword = New-RandomHex 16
 $jwtSecret = New-RandomHex 32
+$systemAesKey = New-RandomHex 16
+$systemSigningKey = New-RandomHex 32
 $asrToken = New-RandomHex 24
 $sidecarToken = New-RandomHex 24
 
@@ -140,20 +175,28 @@ if (-not [string]::IsNullOrWhiteSpace($CloudWhitelistDomains)) {
     $ssrfExtra = "$ssrfExtra,$CloudWhitelistDomains"
 }
 
+$regClean = $RegistryPrefix.TrimEnd("/")
+
 $updates = [ordered]@{
-    "WEKNORA_VERSION"                    = "0.9.0"
+    "INFOHUB_IMAGE_PREFIX"               = $regClean
+    "INFOHUB_VERSION"                    = $DefaultVersion
+    "WEKNORA_VERSION"                    = $DefaultVersion
+    "INFOHUB_EDITION"                    = $Edition
+    "WEKNORA_EDITION"                    = $Edition
     "TZ"                                 = "Asia/Shanghai"
+    "GIN_MODE"                           = "release"
+    "DISABLE_REGISTRATION"               = "true"
     "DB_PASSWORD"                        = $dbPassword
     "REDIS_PASSWORD"                     = $redisPassword
     "JWT_SECRET"                         = $jwtSecret
-    "INFOHUB_EDITION"                    = $Edition
-    "WEKNORA_EDITION"                    = $Edition
+    "SYSTEM_AES_KEY"                     = $systemAesKey
+    "SYSTEM_SIGNING_KEY"                 = $systemSigningKey
     "FEATURE_OPEN_API_ENABLED"           = "true"
     "FEATURE_LEXIANG_SYNC_ENABLED"       = "false"
     "FEATURE_IMAGE_SEARCH_ENABLED"       = "false"
-    "FEATURE_WECOM_WORKSPACE_ENABLED"    = $(if ($EnableWecomWorkspace) { "true" } else { "false" })
-    "WEKNORA_APPROVAL_NOTIFY_ENABLED"    = $(if ($EnableApprovalNotify) { "true" } else { "false" })
-    "HYBRID_CLOUD_EGRESS_ENABLED"        = $(if ($EnableHybridCloud) { "true" } else { "false" })
+    "FEATURE_WECOM_WORKSPACE_ENABLED"    = $(if ($useWorkspace) { "true" } else { "false" })
+    "WEKNORA_APPROVAL_NOTIFY_ENABLED"    = $(if ($useNotify) { "true" } else { "false" })
+    "HYBRID_CLOUD_EGRESS_ENABLED"        = $(if ($useHybrid) { "true" } else { "false" })
     "INFOHUB_BRAND_NAME"                 = $BrandName
     "INFOHUB_BRAND_KB_NAME"              = $KbName
     "INFOHUB_BRAND_PAGE_TITLE"           = $BrandName
@@ -170,6 +213,12 @@ $updates = [ordered]@{
     "SSRF_WHITELIST_EXTRA"               = $ssrfExtra
 }
 
+if (-not [string]::IsNullOrWhiteSpace($Domain)) {
+    $updates["INFOHUB_DOMAIN"] = $Domain
+    $updates["ACME_EMAIL"] = $AcmeEmail
+    $updates["WECOM_OAUTH_REDIRECT_URI"] = "https://$Domain/api/v1/ext/wecom/oauth/callback"
+}
+
 foreach ($entry in $updates.GetEnumerator()) {
     Set-EnvKey -Lines $lines -Key $entry.Key -Value $entry.Value
 }
@@ -181,14 +230,11 @@ if (-not [string]::IsNullOrWhiteSpace($outDir) -and (-not (Test-Path $outDir))) 
 [System.IO.File]::WriteAllLines($Output, $lines, [System.Text.UTF8Encoding]::new($false))
 
 Write-Host ""
-Write-Host "[OK] 客户交付配置文件已生成: $Output" -ForegroundColor Green
-Write-Host "  - 发行档位 : $Edition (版本锁定 0.9.0)"
-Write-Host "  - 运行时白标: $BrandName / $KbName"
-Write-Host "  - 混合云出域: $(if ($EnableHybridCloud) { '已解锁 (仅非敏感数据)' } else { '关闭 (纯私有本地模式)' })"
-Write-Host "  - 企微空间同步: $(if ($EnableWecomWorkspace) { '开启' } else { '关闭' }) | 审批通知: $(if ($EnableApprovalNotify) { '开启' } else { '关闭' })"
-Write-Host "  - 安全密钥 : 已自动生成高强度随机 DB/Redis/JWT/ASR/Sidecar 密钥"
-Write-Host ""
-Write-Host "下一步部署建议:" -ForegroundColor Yellow
-Write-Host "  1. 启动全套服务: docker compose --profile asr --profile wecom-cli up -d"
-Write-Host "  2. 绑定企微凭证: docker exec -it WeKnora-wecom-cli wecom-cli auth init"
-Write-Host "  3. 上线前体检 : .\scripts\preflight_check.ps1"
+Write-Host "[OK] 生产交付配置文件已生成: $Output" -ForegroundColor Green
+Write-Host "  - 镜像版本  : ${regClean}/infohub-*:${DefaultVersion} (Edition=$Edition)"
+Write-Host "  - 强密钥状态: DB(32) / Redis(32) / JWT(64) / SYSTEM_AES_KEY(32字节) / SIGNING_KEY(64) / ASR(48) / Sidecar(48)"
+if (-not [string]::IsNullOrWhiteSpace($Domain)) {
+    Write-Host "  - HTTPS域名 : https://$Domain (ACME_EMAIL=$AcmeEmail)"
+}
+Write-Host "  - 重要提醒  : 请立即妥善备份 SYSTEM_AES_KEY，切勿提交到 Git！" -ForegroundColor Yellow
+Write-Host "  - 启动命令  : 上传到服务器重命名为 .env 后执行 docker compose -f docker-compose.yml -f docker-compose.https.yml --profile asr --profile wecom-cli up -d" -ForegroundColor Cyan

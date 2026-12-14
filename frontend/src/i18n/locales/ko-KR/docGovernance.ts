@@ -57,5 +57,8 @@ export default {
     superseded: '대체됨',
     expired: '만료됨',
     archived: '보관됨',
+    syncContacts: '주소록 즉시 동기화',
+    syncContactsSuccess: 'WeCom 주소록 동기화 완료: {departments}개 부서, {users}명(비활성 {disabled}명)',
+    syncContactsFail: 'WeCom 주소록 동기화 실패',
   },
 }
