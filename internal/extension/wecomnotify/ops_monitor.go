@@ -69,7 +69,7 @@ func (s *Service) NotifyOpsAlert(ctx context.Context, ev OpsAlertEvent) {
 	hint := emptyOr(ev.ActionHint, "请前往系统监控或宿主机检查日志。")
 
 	md := fmt.Sprintf(
-		"**【企业知识中台%s · %s】**\n> 主题：%s\n> 详情：%s\n> 建议处置：%s",
+		"**【InfoHub %s · %s】**\n> 主题：%s\n> 详情：%s\n> 建议处置：%s",
 		levelTag, category, title, detail, hint,
 	)
 	recipients := s.resolveSystemAdminWecomIDs(ctx)

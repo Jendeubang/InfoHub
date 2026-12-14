@@ -1691,8 +1691,8 @@ export default {
           desc: 'PaddleOCR-VL Cloud API'
         },
         weknoracloud: {
-          name: 'WeKnora Cloud',
-          desc: 'WeKnora Cloudによるドキュメント解析'
+          name: 'InfoHub Cloud',
+          desc: 'InfoHub Cloudによるドキュメント解析'
         },
         markitdown: {
           name: 'MarkItDown',

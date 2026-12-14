@@ -249,9 +249,9 @@ def render_markdown_report(summary: Dict[str, Any], results: List[CaseResult]) -
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="企业知识中台业务评测集自动回归器")
-    parser.add_argument("--base-url", default=os.getenv("WEKNORA_BASE_URL", "http://127.0.0.1:8080"))
-    parser.add_argument("--api-key", default=os.getenv("WEKNORA_OPENAPI_KEY", ""))
+    parser = argparse.ArgumentParser(description="InfoHub 企业知识中台业务评测集自动回归器")
+    parser.add_argument("--base-url", default=os.getenv("INFOHUB_BASE_URL", os.getenv("WEKNORA_BASE_URL", "http://127.0.0.1:8080")))
+    parser.add_argument("--api-key", default=os.getenv("INFOHUB_OPENAPI_KEY", os.getenv("WEKNORA_OPENAPI_KEY", "")))
     parser.add_argument("--dataset", default=os.path.join(os.path.dirname(__file__), "dataset_enterprise.json"))
     parser.add_argument("--mode", choices=["auto", "retrieve", "chat"], default="auto")
     parser.add_argument("--acting-user", default="")
@@ -261,7 +261,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if not args.api_key:
-        print("[ERR] 请通过 --api-key 或环境变量 WEKNORA_OPENAPI_KEY 提供 Open API Key", file=sys.stderr)
+        print("[ERR] 请通过 --api-key 或环境变量 INFOHUB_OPENAPI_KEY 提供 Open API Key", file=sys.stderr)
         return 2
 
     with open(args.dataset, "r", encoding="utf-8") as f:

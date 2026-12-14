@@ -17,10 +17,10 @@ export interface RuntimeBranding {
 }
 
 export const BRAND = reactive<RuntimeBranding>({
-  name: '企业知识助手',
-  knowledgeBase: '企业知识库',
-  pageTitle: '企业知识助手',
-  description: '企业知识中台与智能问答助手',
+  name: 'InfoHub',
+  knowledgeBase: 'InfoHub 知识库',
+  pageTitle: 'InfoHub',
+  description: 'InfoHub 企业知识中台与智能问答助手',
   logoUrl: '',
   faviconUrl: '',
   copyright: '',

@@ -22,31 +22,30 @@ type BrandingConfig struct {
 	Edition        string `json:"edition"`
 }
 
-func envOrDefault(key, fallback string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
+func envOrDefault(keys []string, fallback string) string {
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
 	}
 	return fallback
 }
 
-// ResolveRuntimeBranding 从环境变量解析当前部署的品牌配置，缺省值与前端默认中文品牌保持一致。
+// ResolveRuntimeBranding 从环境变量解析当前部署的品牌配置（优先 INFOHUB_BRAND_*，兼容旧变量）。
 func ResolveRuntimeBranding() BrandingConfig {
-	name := envOrDefault("WEKNORA_BRAND_NAME", "企业知识助手")
-	kbName := envOrDefault("WEKNORA_BRAND_KB_NAME", "企业知识库")
-	pageTitle := envOrDefault("WEKNORA_BRAND_PAGE_TITLE", name)
-	desc := envOrDefault("WEKNORA_BRAND_DESCRIPTION", "企业知识中台与智能问答助手")
-	support := strings.TrimSpace(os.Getenv("WEKNORA_BRAND_SUPPORT_CONTACT"))
-	if support == "" {
-		support = strings.TrimSpace(os.Getenv("WEKNORA_FALLBACK_CONTACT"))
-	}
+	name := envOrDefault([]string{"INFOHUB_BRAND_NAME", "WEKNORA_BRAND_NAME"}, "InfoHub")
+	kbName := envOrDefault([]string{"INFOHUB_BRAND_KB_NAME", "WEKNORA_BRAND_KB_NAME"}, "InfoHub 知识库")
+	pageTitle := envOrDefault([]string{"INFOHUB_BRAND_PAGE_TITLE", "WEKNORA_BRAND_PAGE_TITLE"}, name)
+	desc := envOrDefault([]string{"INFOHUB_BRAND_DESCRIPTION", "WEKNORA_BRAND_DESCRIPTION"}, "InfoHub 企业知识中台与智能问答助手")
+	support := envOrDefault([]string{"INFOHUB_BRAND_SUPPORT_CONTACT", "WEKNORA_BRAND_SUPPORT_CONTACT", "WEKNORA_FALLBACK_CONTACT"}, "")
 	return BrandingConfig{
 		Name:           name,
 		KnowledgeBase:  kbName,
 		PageTitle:      pageTitle,
 		Description:    desc,
-		LogoURL:        strings.TrimSpace(os.Getenv("WEKNORA_BRAND_LOGO_URL")),
-		FaviconURL:     strings.TrimSpace(os.Getenv("WEKNORA_BRAND_FAVICON_URL")),
-		Copyright:      strings.TrimSpace(os.Getenv("WEKNORA_BRAND_COPYRIGHT")),
+		LogoURL:        envOrDefault([]string{"INFOHUB_BRAND_LOGO_URL", "WEKNORA_BRAND_LOGO_URL"}, ""),
+		FaviconURL:     envOrDefault([]string{"INFOHUB_BRAND_FAVICON_URL", "WEKNORA_BRAND_FAVICON_URL"}, ""),
+		Copyright:      envOrDefault([]string{"INFOHUB_BRAND_COPYRIGHT", "WEKNORA_BRAND_COPYRIGHT"}, ""),
 		SupportContact: support,
 		Edition:        string(registry.ResolveEdition()),
 	}

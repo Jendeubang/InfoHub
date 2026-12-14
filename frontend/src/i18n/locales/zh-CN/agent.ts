@@ -107,8 +107,8 @@ export default {
         q3: 'Ollama 连不上时通常要检查什么？'
       },
       weknoracloud: {
-        description: '我可以说明 WeKnora Cloud 能提供哪些模型，以及怎样开通和选用。',
-        q1: 'WeKnora Cloud 能提供哪些模型？',
+        description: '我可以说明 InfoHub Cloud 能提供哪些模型，以及怎样开通和选用。',
+        q1: 'InfoHub Cloud 能提供哪些模型？',
         q2: '怎样开通或绑定 Cloud 账号？',
         q3: 'Cloud 模型和我自己接入的模型怎么选？'
       },
@@ -233,14 +233,14 @@ export default {
         q3: '有没有现成的请求示例？'
       },
       'integration-mcpserver': {
-        description: '我可以说明怎样把 WeKnora 作为 MCP 服务提供出去，以及会暴露哪些工具。',
-        q1: '怎样把 WeKnora 作为 MCP 服务提供出去？',
+        description: '我可以说明怎样把 InfoHub 作为 MCP 服务提供出去，以及会暴露哪些工具。',
+        q1: '怎样把 InfoHub 作为 MCP 服务提供出去？',
         q2: '外部客户端要怎样连接？',
         q3: '这个服务会暴露哪些工具？'
       },
       'integration-cli': {
         description: '我可以指导你安装并登录 CLI，并列出常用的知识库和对话命令。',
-        q1: '怎样安装并登录 WeKnora CLI？',
+        q1: '怎样安装并登录 InfoHub CLI？',
         q2: 'CLI 能做哪些知识库和对话操作？',
         q3: '最常用的几条命令是什么？'
       },
@@ -251,8 +251,8 @@ export default {
         q3: '扩展里选中的内容会发到哪里？'
       },
       'integration-claw': {
-        description: '我可以说明怎样把 WeKnora 接到 Claw，以及需要安装哪个技能。',
-        q1: '怎样把 WeKnora 接到 Claw？',
+        description: '我可以说明怎样把 InfoHub 接到 Claw，以及需要安装哪个技能。',
+        q1: '怎样把 InfoHub 接到 Claw？',
         q2: '需要安装哪个技能？',
         q3: '连上之后能在 Claw 里做什么？'
       }

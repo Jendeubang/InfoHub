@@ -37,7 +37,7 @@ export default {
     },
     welcomeTitle: 'How can I help?',
     agentWelcomeDesc: 'Check this agent’s configuration, change its model or see which knowledge bases it can search.',
-    welcomeDesc: 'I can answer questions about WeKnora, organize knowledge and documents, and help set up agents, tools and automations.',
+    welcomeDesc: 'I can answer questions about InfoHub, organize knowledge and documents, and help set up agents, tools and automations.',
     help: {
       label: 'About the assistant',
       title: 'What the enterprise knowledge assistant can do',
@@ -130,8 +130,8 @@ export default {
         q3: 'What should I check if Ollama will not connect?'
       },
       weknoracloud: {
-        description: 'I can explain which models WeKnora Cloud offers, and how to bind and choose them.',
-        q1: 'Which models does WeKnora Cloud provide?',
+        description: 'I can explain which models InfoHub Cloud offers, and how to bind and choose them.',
+        q1: 'Which models does InfoHub Cloud provide?',
         q2: 'How do I enable or bind a Cloud account?',
         q3: 'When should I use Cloud models versus ones I connect myself?'
       },
@@ -256,14 +256,14 @@ export default {
         q3: 'Is there a ready-made request example?'
       },
       'integration-mcpserver': {
-        description: 'I can explain how to expose WeKnora as an MCP server, and which tools it offers.',
-        q1: 'How do I offer WeKnora as an MCP server?',
+        description: 'I can explain how to expose InfoHub as an MCP server, and which tools it offers.',
+        q1: 'How do I offer InfoHub as an MCP server?',
         q2: 'How does an external client connect?',
         q3: 'Which tools does this server expose?'
       },
       'integration-cli': {
         description: 'I can walk you through installing and signing in to the CLI, and the common commands.',
-        q1: 'How do I install and sign in to the WeKnora CLI?',
+        q1: 'How do I install and sign in to the InfoHub CLI?',
         q2: 'What knowledge-base and chat operations can the CLI do?',
         q3: 'What are the most useful commands?'
       },
@@ -274,8 +274,8 @@ export default {
         q3: 'Where does text I select in the extension get sent?'
       },
       'integration-claw': {
-        description: 'I can explain how to connect WeKnora to Claw, and which skill to install.',
-        q1: 'How do I connect WeKnora to Claw?',
+        description: 'I can explain how to connect InfoHub to Claw, and which skill to install.',
+        q1: 'How do I connect InfoHub to Claw?',
         q2: 'Which skill do I need to install?',
         q3: 'What can I do in Claw after it is connected?'
       }
@@ -429,7 +429,7 @@ export default {
       documentSummary: 'What are this document’s key conclusions?',
       failedDocuments: 'Which documents in this knowledge base failed to parse?',
       recentActivity: 'Which documents were uploaded or updated recently?',
-      formats: 'Which document formats does WeKnora support?',
+      formats: 'Which document formats does InfoHub support?',
       createWiki: 'How do I create a Wiki knowledge base?',
       agents: 'What kinds of questions is each of these agents good at?',
       messageSources: 'What is this answer based on?',
@@ -441,7 +441,7 @@ export default {
       modelSetup: 'Which models do I still need to set up?',
       mcpSetup: 'How do I connect an MCP service?',
       releaseHighlights: 'What are the main changes in the current version?',
-      gettingStarted: 'What should I set up first in WeKnora?',
+      gettingStarted: 'What should I set up first in InfoHub?',
       workflow: 'How do knowledge bases, agents and automations work together?',
       knowledgeOverview: 'What can I find in each of these knowledge bases?',
       knowledgeType: 'When should I use documents, FAQ or Wiki?',
@@ -1137,7 +1137,7 @@ export default {
     },
     hostApproval: {
       titleDelete: 'Confirm before deleting files',
-      titleDenied: 'WeKnora wants to access the following directory',
+      titleDenied: 'InfoHub wants to access the following directory',
       titleGeneric: 'Needs your confirmation',
       command: 'Command',
       cwd: 'Directory',

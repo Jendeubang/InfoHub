@@ -2,7 +2,7 @@
 export default {
   sync: {
     title: 'Lexiang Sync',
-    desc: 'One-way WeKnora → Lexiang sync: mappings, compliance confirmation and job board',
+    desc: 'One-way InfoHub → Lexiang sync: mappings, compliance confirmation and job board',
     refresh: 'Refresh',
     all: 'All',
     tab: { mappings: 'Mappings', jobs: 'Job Board' },

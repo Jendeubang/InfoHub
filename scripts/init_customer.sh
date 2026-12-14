@@ -63,23 +63,23 @@ gen_hex() {
 
 if [[ "${NON_INTERACTIVE}" != "true" ]]; then
   echo "============================================================"
-  echo "  企业知识中台 —— 客户一键交付初始化向导 (v0.9.0)"
+  echo "  InfoHub 企业知识中台 —— 客户一键交付初始化向导 (v0.9.0)"
   echo "============================================================"
   if [[ -z "${EDITION}" ]]; then
     read -r -p "1. 选择发行档位 [standard / enterprise / regulated] (默认: enterprise): " EDITION
     EDITION="${EDITION:-enterprise}"
   fi
   if [[ -z "${BRAND_NAME}" ]]; then
-    read -r -p "2. 产品品牌名称 (默认: 企业知识助手): " BRAND_NAME
-    BRAND_NAME="${BRAND_NAME:-企业知识助手}"
+    read -r -p "2. 产品品牌名称 (默认: InfoHub): " BRAND_NAME
+    BRAND_NAME="${BRAND_NAME:-InfoHub}"
   fi
   if [[ -z "${KB_NAME}" ]]; then
-    read -r -p "3. 知识库品牌名称 (默认: 企业知识库): " KB_NAME
-    KB_NAME="${KB_NAME:-企业知识库}"
+    read -r -p "3. 知识库品牌名称 (默认: InfoHub 知识库): " KB_NAME
+    KB_NAME="${KB_NAME:-InfoHub 知识库}"
   fi
   if [[ -z "${DESCRIPTION}" ]]; then
-    read -r -p "4. 站点描述 (默认: 企业知识中台与智能问答助手): " DESCRIPTION
-    DESCRIPTION="${DESCRIPTION:-企业知识中台与智能问答助手}"
+    read -r -p "4. 站点描述 (默认: InfoHub 企业知识中台与智能问答助手): " DESCRIPTION
+    DESCRIPTION="${DESCRIPTION:-InfoHub 企业知识中台与智能问答助手}"
   fi
   read -r -p "5. 版权声明 (可选，回车跳过): " COPYRIGHT_IN || true
   [[ -n "${COPYRIGHT_IN:-}" ]] && COPYRIGHT="${COPYRIGHT_IN}"
@@ -120,6 +120,7 @@ updates = {
     "DB_PASSWORD": "${DB_PASSWORD}",
     "REDIS_PASSWORD": "${REDIS_PASSWORD}",
     "JWT_SECRET": "${JWT_SECRET}",
+    "INFOHUB_EDITION": "${EDITION}",
     "WEKNORA_EDITION": "${EDITION}",
     "FEATURE_OPEN_API_ENABLED": "true",
     "FEATURE_LEXIANG_SYNC_ENABLED": "false",
@@ -127,12 +128,12 @@ updates = {
     "FEATURE_WECOM_WORKSPACE_ENABLED": "${ENABLE_WECOM_WORKSPACE}",
     "WEKNORA_APPROVAL_NOTIFY_ENABLED": "${ENABLE_APPROVAL_NOTIFY}",
     "HYBRID_CLOUD_EGRESS_ENABLED": "${ENABLE_HYBRID_CLOUD}",
-    "WEKNORA_BRAND_NAME": "${BRAND_NAME}",
-    "WEKNORA_BRAND_KB_NAME": "${KB_NAME}",
-    "WEKNORA_BRAND_PAGE_TITLE": "${BRAND_NAME}",
-    "WEKNORA_BRAND_DESCRIPTION": "${DESCRIPTION}",
-    "WEKNORA_BRAND_COPYRIGHT": "${COPYRIGHT}",
-    "WEKNORA_BRAND_SUPPORT_CONTACT": "${SUPPORT_CONTACT}",
+    "INFOHUB_BRAND_NAME": "${BRAND_NAME}",
+    "INFOHUB_BRAND_KB_NAME": "${KB_NAME}",
+    "INFOHUB_BRAND_PAGE_TITLE": "${BRAND_NAME}",
+    "INFOHUB_BRAND_DESCRIPTION": "${DESCRIPTION}",
+    "INFOHUB_BRAND_COPYRIGHT": "${COPYRIGHT}",
+    "INFOHUB_BRAND_SUPPORT_CONTACT": "${SUPPORT_CONTACT}",
     "ASR_AUTH_TOKEN": "${ASR_TOKEN}",
     "ASR_PRELOAD_MODEL": "true",
     "WEKNORA_WECOM_SIDECAR_URL": "http://wecom-cli:8766",

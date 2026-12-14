@@ -120,9 +120,9 @@ if (-not $NonInteractive) {
     }
 } else {
     if ([string]::IsNullOrWhiteSpace($Edition)) { $Edition = "enterprise" }
-    if ([string]::IsNullOrWhiteSpace($BrandName)) { $BrandName = "企业知识助手" }
-    if ([string]::IsNullOrWhiteSpace($KbName)) { $KbName = "企业知识库" }
-    if ([string]::IsNullOrWhiteSpace($Description)) { $Description = "企业知识中台与智能问答助手" }
+    if ([string]::IsNullOrWhiteSpace($BrandName)) { $BrandName = "InfoHub" }
+    if ([string]::IsNullOrWhiteSpace($KbName)) { $KbName = "InfoHub 知识库" }
+    if ([string]::IsNullOrWhiteSpace($Description)) { $Description = "InfoHub 企业知识中台与智能问答助手" }
 }
 
 $dbPassword = New-RandomHex 16
@@ -146,6 +146,7 @@ $updates = [ordered]@{
     "DB_PASSWORD"                        = $dbPassword
     "REDIS_PASSWORD"                     = $redisPassword
     "JWT_SECRET"                         = $jwtSecret
+    "INFOHUB_EDITION"                    = $Edition
     "WEKNORA_EDITION"                    = $Edition
     "FEATURE_OPEN_API_ENABLED"           = "true"
     "FEATURE_LEXIANG_SYNC_ENABLED"       = "false"
@@ -153,12 +154,12 @@ $updates = [ordered]@{
     "FEATURE_WECOM_WORKSPACE_ENABLED"    = $(if ($EnableWecomWorkspace) { "true" } else { "false" })
     "WEKNORA_APPROVAL_NOTIFY_ENABLED"    = $(if ($EnableApprovalNotify) { "true" } else { "false" })
     "HYBRID_CLOUD_EGRESS_ENABLED"        = $(if ($EnableHybridCloud) { "true" } else { "false" })
-    "WEKNORA_BRAND_NAME"                 = $BrandName
-    "WEKNORA_BRAND_KB_NAME"              = $KbName
-    "WEKNORA_BRAND_PAGE_TITLE"           = $BrandName
-    "WEKNORA_BRAND_DESCRIPTION"          = $Description
-    "WEKNORA_BRAND_COPYRIGHT"            = $Copyright
-    "WEKNORA_BRAND_SUPPORT_CONTACT"      = $SupportContact
+    "INFOHUB_BRAND_NAME"                 = $BrandName
+    "INFOHUB_BRAND_KB_NAME"              = $KbName
+    "INFOHUB_BRAND_PAGE_TITLE"           = $BrandName
+    "INFOHUB_BRAND_DESCRIPTION"          = $Description
+    "INFOHUB_BRAND_COPYRIGHT"            = $Copyright
+    "INFOHUB_BRAND_SUPPORT_CONTACT"      = $SupportContact
     "ASR_AUTH_TOKEN"                     = $asrToken
     "ASR_PRELOAD_MODEL"                  = "true"
     "WEKNORA_WECOM_SIDECAR_URL"          = "http://wecom-cli:8766"

@@ -3,8 +3,8 @@
         <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
         <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
             <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
-                <img class="logo" src="@/assets/img/weknora.png" alt="企业知识助手">
-                <span class="brand-name">企业知识助手</span>
+                <img class="logo" :src="BRAND.logoUrl || defaultBrandLogo" :alt="BRAND.name">
+                <span class="brand-name">{{ BRAND.name }}</span>
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
             </div>
             <div class="logo_actions">
@@ -292,6 +292,8 @@ import { useCommandPaletteStore } from '@/stores/commandPalette';
 import { useAssistantStore } from '@/stores/assistant';
 import AssistantButton from '@/components/assistant/AssistantButton.vue';
 import ExtensionMenuIcon from '@/extensions/components/ExtensionMenuIcon.vue';
+import BRAND from '@/config/brand';
+import defaultBrandLogo from '@/assets/img/weknora.png';
 import { MessagePlugin, DialogPlugin, Icon as TIcon } from "tdesign-vue-next";
 import UserMenu from '@/components/UserMenu.vue';
 import TenantSelector from '@/components/TenantSelector.vue';

@@ -5,9 +5,9 @@ func BuildOpenAPISpec() map[string]any {
 	return map[string]any{
 		"openapi": "3.0.3",
 		"info": map[string]any{
-			"title":       "Enterprise Knowledge Data Middle-Platform Open API",
+			"title":       "InfoHub Enterprise Knowledge Data Middle-Platform Open API",
 			"version":     "1.0.0",
-			"description": "面向外部软件（ERP / OA / CRM / BI / 自研 AI Agent）的标准化企业知识数据中台开放接口。内置 API Key 能力隔离、受控员工身份透传（X-Acting-User-ID）、部门/白名单权限守卫与敏感数据本地混合路由。",
+			"description": "InfoHub 面向外部软件（ERP / OA / CRM / BI / 自研 AI Agent）的标准化企业知识数据中台开放接口。内置 API Key 能力隔离、受控员工身份透传（X-Acting-User-ID）、部门/白名单权限守卫与敏感数据本地混合路由。",
 		},
 		"servers": []map[string]any{
 			{"url": "/api/open/v1", "description": "Current deployment"},

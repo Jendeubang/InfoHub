@@ -1,451 +1,235 @@
-<p align="center">
-  <a href="https://weknora.weixin.qq.com">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/hero-en-dark.svg">
-      <img src="./docs/images/readme/hero-en-light.svg" alt="WeKnora: find the answers, and put knowledge to work. Tencent's open-source knowledge management framework for Q&A, tasks and wikis." width="100%">
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://weknora.weixin.qq.com"><img alt="Website" src="https://img.shields.io/badge/website-weknora.weixin.qq.com-b8863b?style=flat-square&labelColor=101f38"></a>
-  <a href="https://weknora.weixin.qq.com/docs/"><img alt="Docs" src="https://img.shields.io/badge/docs-read-b8863b?style=flat-square&labelColor=101f38"></a>
-  <a href="./CHANGELOG.md"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.0-b8863b?style=flat-square&labelColor=101f38"></a>
-  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-b8863b?style=flat-square&labelColor=101f38"></a>
-  <a href="https://github.com/Tencent/WeKnora/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Tencent/WeKnora?style=flat-square&labelColor=101f38&color=b8863b"></a>
-  <br/>
-  <a href="https://chatbot.weixin.qq.com"><img alt="WeChat Dialog Open Platform" src="https://img.shields.io/badge/WeChat_Dialog-Open_Platform-07c160?style=flat-square&labelColor=101f38&logo=wechat&logoColor=white"></a>
-  <a href="https://chromewebstore.google.com/detail/jpemjbopikggjlmikmclgbmkhhopjdgd"><img alt="Chrome Extension" src="https://img.shields.io/badge/Chrome-extension-4285f4?style=flat-square&labelColor=101f38&logo=googlechrome&logoColor=white"></a>
-  <a href="https://clawhub.ai/lyingbug/weknora"><img alt="ClawHub Skill" src="https://img.shields.io/badge/ClawHub-skill-ff6b35?style=flat-square&labelColor=101f38"></a>
-  <a href="https://www.npmjs.com/package/@wxg-prc-cpg/dsh-weknora"><img alt="npm @wxg-prc-cpg/dsh-weknora" src="https://img.shields.io/npm/v/@wxg-prc-cpg/dsh-weknora?style=flat-square&label=dsh-weknora&labelColor=101f38&color=cb3837&logo=npm&logoColor=white"></a>
-</p>
-
-<p align="center">
-  <b>English</b> · <a href="./README_CN.md">简体中文</a> · <a href="./README_JA.md">日本語</a> · <a href="./README_KO.md">한국어</a>
-</p>
-
-<p align="center">
-  <a href="#overview">Overview</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#whats-new">What's New</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#clients-and-integrations">Clients</a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="#development">Development</a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/15289"><img src="https://trendshift.io/api/badge/repositories/15289" alt="Tencent/WeKnora | Trendshift" width="220" height="48"/></a>
-</p>
-
-## Overview
-
-[WeKnora](https://weknora.weixin.qq.com) is an open-source, LLM-powered knowledge framework for enterprise document understanding, semantic retrieval and reasoning. It brings a team's documents together so they can be searched, reasoned over and kept up to date.
-
-https://github.com/user-attachments/assets/de0e490a-e738-405e-bb3a-64b63edd7278
-
-<p align="center"><sub>v0.9.0 · 2:45 · 1080p60 · English narration and subtitles</sub></p>
-
-Use RAG to look things up, the agent for multi-step tasks, and the wiki to organize knowledge. All three work on the same knowledge bases.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/capabilities-en-dark.svg">
-  <img src="./docs/images/readme/capabilities-en-light.svg" alt="01 RAG: answers you can check, with hybrid search, multimodal parsing and citations. 02 Agent: tasks done with knowledge and tools, with multi-step reasoning, skills and sandbox, the local browser, MCP tools and memory. 03 Wiki: documents organized into a wiki, with a knowledge graph and rollback." width="100%">
-</picture>
-
-**The agent's toolbox.** Skills installed from ClawHub / SkillHub / Git / ZIP run in session-persistent Docker / E2B / Cube sandboxes, with an interactive terminal and graphical desktop beside the chat. Through the BrowserSkill extension the agent operates the user's own Chrome or Edge, and external MCP services (OAuth included) can be connected and enabled tool by tool.
-
-Beyond the three modes:
-
-- **Memory and curation**: cross-session long-term memory keeps the profile, preferences and facts a user has confirmed. Folder uploads keep their directory tree, and retrieval chunks can be edited, diffed and rolled back.
-- **Data sources and formats**: auto-sync from Feishu wiki / Feishu Drive / Confluence / GitLab / Tencent IMA / Notion / Yuque / DingTalk Docs / Seafile / RSS, with more on the way. 10+ document formats including PDF, Word, images, Excel and XMind; Office files are parsed in-process by anydoc.
-- **Channels and integrations**: Q&A in WeCom, Feishu, Slack, Telegram and other IM apps; an embed widget for external websites; a built-in MCP Server for Cursor, Claude and other AI tools; scoped API keys with a principal model for programmatic access.
-- **Models**: 30 built-in vendors with a generated model catalog, including OpenAI, DeepSeek, Qwen (Alibaba Cloud), Zhipu, Hunyuan, Gemini, MiniMax, NVIDIA, LiteLLM and Ollama.
-- **Permissions and operations**: multi-workspace RBAC (four roles, per-resource ownership, per-workspace audit log), several storage instances per workspace, a runtime task-queue dashboard with worker-pool governance, and Langfuse tracing for agent steps, token usage and pipelines.
-- **Deployment**: LLMs, vector databases and storage backends are all swappable. Deploy locally or on a private cloud and keep the data in your own environment.
-
-## Quick Start
-
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <img src="./website-docs/homepage/public/docs/_home/brands/wechat-dialog.png" width="28" height="28" alt=""><br/>
-      <sub>ONLINE</sub><br/>
-      <b>WeChat Dialog Open Platform</b><br/>
-      Manage knowledge bases online and connect Q&A to Official Accounts, Mini Programs and other WeChat scenarios.<br/><br/>
-      <a href="https://chatbot.weixin.qq.com/login">Open the platform →</a>
-    </td>
-    <td width="33%" valign="top">
-      <img src="./website-docs/homepage/public/docs/_home/brands/tencent-cloud.ico" width="28" height="28" alt=""><br/>
-      <sub>CLOUD</sub><br/>
-      <b>Tencent Cloud Lighthouse</b><br/>
-      Deploy WeKnora from an application template and run it on your own cloud server.<br/><br/>
-      <a href="https://mc.tencent.com/s69nKCVz">Deploy on Tencent Cloud →</a>
-    </td>
-    <td width="33%" valign="top">
-      <img src="./docs/images/readme/icons/server.svg" width="28" height="28" alt=""><br/>
-      <sub>SELF-HOSTED</sub><br/>
-      <b>Your own environment</b><br/>
-      Deploy with Docker or Kubernetes and configure models, storage and networking yourself.<br/><br/>
-      <a href="#run-with-docker-compose">Run with Docker Compose ↓</a>
-    </td>
-  </tr>
-</table>
-
-### Run with Docker Compose
-
-Requires [Docker](https://www.docker.com/), [Docker Compose](https://docs.docker.com/compose/) and [Git](https://git-scm.com/).
-
-```bash
-git clone https://github.com/Tencent/WeKnora.git
-cd WeKnora
-cp .env.example .env    # Edit .env as needed, see comments in the file
-docker compose pull     # Pull the latest images
-docker compose up -d    # Start core services
-```
-
-Then open **http://localhost** and follow the onboarding guide. A walkthrough with sample data is in the [Quickstart](https://weknora.weixin.qq.com/docs/01-getting-started/03-quickstart).
-
-> [!TIP]
-> To use a local Ollama model, run `ollama serve > /dev/null 2>&1 &` first. For the Ollama embedding model name, `OLLAMA_BASE_URL`, and RAM notes, see [Configuration](https://weknora.weixin.qq.com/docs/01-getting-started/04-configuration).
-
-| Service | URL |
-|---------|-----|
-| Web UI | `http://localhost` |
-| Backend API | `http://localhost:8080` |
-| Langfuse Tracing | `http://localhost:3000` |
-
-### Optional services
-
-Add `--profile` flags to enable additional components; multiple profiles can be combined.
-
-| Profile | Adds |
-|---------|------|
-| _(default)_ | Core services |
-| `full` | All features |
-| `neo4j` | Knowledge Graph (Neo4j) |
-| `minio` | Object Storage (MinIO) |
-| `langfuse` | Tracing (Langfuse) |
-
-```bash
-docker compose --profile neo4j --profile minio pull
-docker compose --profile neo4j --profile minio up -d
-docker compose down     # Stop services
-```
-
-### Upgrading
-
-If you already have WeKnora running and downloaded a newer release:
-
-```bash
-# Set WEKNORA_VERSION in .env to the target release (e.g. 0.9.0), or keep latest
-docker compose pull     # Pull images matching WEKNORA_VERSION
-docker compose up -d    # Recreate containers with new images
-```
-
-> [!NOTE]
-> `docker compose up -d` alone reuses locally cached images and may leave the UI version out of sync with the release you downloaded. Read the [upgrade notes](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#upgrade-notes) before upgrading. Deployments older than v0.8.2 should also read the [v0.8.2 notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#upgrade-notes).
-
-### Other ways to deploy
-
-| Option | When to use it |
-|--------|----------------|
-| **Docker Compose** | The standard deployment above: all features, multiple services |
-| **Kubernetes (Helm)** | Production clusters; the chart is in [`helm/`](./helm) |
-| **Lite single binary** | Local or low-resource use with no external dependencies (SQLite + in-memory queue); see [Lite vs. standard](./docs/LITE.md) |
-| **Desktop app** | The Lite runtime with a GUI, login-free start and a macOS host sandbox; no installer is published yet, so build it from source |
-
-All options, hardware requirements and deployment topologies: [Installation guide](https://weknora.weixin.qq.com/docs/01-getting-started/02-installation).
-
-> [!WARNING]
-> WeKnora ships with login authentication, but for production deployments we strongly recommend that you:
-> - deploy it in an internal / private network rather than on the public internet;
-> - avoid exposing the service directly to public networks, to prevent information leakage;
-> - configure proper firewall rules and access controls for the deployment environment;
-> - regularly update to the latest version for security patches and improvements.
-
-## What's New
-
-### v0.9.0 <sub>· 2026-10-29 · [release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0)</sub>
-
-- **[WeKnora assistant](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#assistant)**: Ask about WeKnora releases, features and configuration, then work from the current page: create agents, schedule tasks and manage knowledge, acting as you within your permissions.
-- **[Multi-agent collaboration](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#collaboration)**: Delegate independent subtasks, follow progress and bring the results together.
-- **[Automations](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#automations)**: Run one-off or recurring tasks with execution history, results and approval notifications.
-- **[Execution permissions](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#permissions)**: Read-only, confirm-before-change and automatic-write modes, with scoped session and automation grants.
-- **[Sandboxes and background work](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#sandbox)**: Optional per-user sandbox reuse, managed background shell jobs and skill rollout controls.
-- **[Parsing, sync and retrieval](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#knowledge)**: Configurable image pipelines, OCR preprocessing, deeper Feishu/Lark sync, Confluence PAT and retrieval improvements.
-- **[Upgrade notes](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#upgrade-notes)**: Review database migrations, Feishu resync, the sandbox allocation gate and configuration changes.
-
-### v0.8.3 <sub>· 2026-10-14 · [release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3)</sub>
-
-- **[Image gallery](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#images)**: browse document images and filter by source, caption, OCR and image attributes.
-- **[Multimodal Embedding](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#multimodal-embedding)**: support for multimodal embedding models that encode text and images into a shared vector space, including Tencent WeMM-Embedding and Qwen3-VL-Embedding, with opt-in image-vector retrieval and compatible image-aware reranking.
-- **[Wiki graph](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#wiki-graph)**: clearer group layouts and theme captions, with group focus, switching and return to the full graph.
-- **[Source citations](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#conversation)**: navigate from an answer to the cited passage in the original document.
-- **[Chat and tools](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#tools)**: on-demand attachment reading without a sandbox, unread replies, @ mention search, Docker terminals, Lite host skills and MCP interoperability updates.
-- **[Administration and integrations](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#administration)**: platform user management, invitation-only signup mode, administrator model catalog, WeMM embeddings, TEI/Pinecone/Cohere reranking, Seafile and Traditional Chinese.
-- **[Reliability](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#other-changes)**: broad retrieval, parsing, datasource, Wiki, OAuth and CLI fixes. Review [upgrade requirements](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#upgrade-notes) for registration modes, empty tool lists, database migrations and reindexing.
-
-### v0.8.2 <sub>· 2026-09-24 · [release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2)</sub>
-
-Agents can operate the browser on your computer, knowledge bases can be published to other AI tools over MCP, and a running conversation can be steered, forked or rewound.
-
-- **[Local Browser (BrowserSkill)](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#local-browser)**: agents drive the user's own Chrome / Edge through the open-source BrowserSkill extension, with a live task preview, pause / resume and hand-off for logins and CAPTCHAs.
-- **[Built-in MCP Server](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#mcp-server)**: per-workspace `/mcp/<endpoint_id>` endpoints over Streamable HTTP, each with its own token, knowledge-base scope, rate limit and tool groups. The Python `mcp-server/` is deprecated.
-- **[Conversation control](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#conversation-control)**: append requirements to a running turn, fork from any earlier question, rewind in place with sandbox checkpoints, and pick reasoning effort per session. Generated files are collected in a new artifacts library.
-- **[Sandbox](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#sandbox)**: interactive terminal and graphical desktop; macOS Lite host sandbox with project folders; a sidebar Toolbox for skills, MCP services and the browser connection.
-- **[Models](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#models)**: rebuilt model catalog (27 built-in vendors with generated context-window, max-output, reasoning and vision metadata). Agent retrieval tools are consolidated into `search_knowledge` / `read_document` / `list_documents`.
-- **[Knowledge and platform](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#knowledge)**: Confluence and DingTalk Docs data sources; Bocha and Serply web search; Japanese UI; per-channel IM reply language; whitelist-only outbound mode.
-
-> [!IMPORTANT]
-> **Breaking:** DingTalk channels are Stream-only, and sandbox commands run as `root`. See the [upgrade notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#upgrade-notes).
-
-### v0.8.0 <sub>· [release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.0)</sub>
-
-- **Skill sandbox runtime**: session-persistent Docker / E2B / Cube backends with per-tenant network policy; the Local host-process backend is removed and Docker is opt-in.
-- **Tenant skill catalog**: install from ClawHub / SkillHub / git / zip, with per-sandbox snapshots, live progress, file browse/edit, and personal and workspace env vars.
-- **Cross-session long-term memory**: profile / preference / fact / task / interest, auto-extracted with user confirmation, plus `search_memory`.
-- **Parsing and sources**: in-process anydoc office parser; GitLab and Tencent IMA data sources; XMind parsing.
-- **Ecosystem**: official DeepSeek Harness plugin `@wxg-prc-cpg/dsh-weknora`; LiteLLM; Exa and Metaso web search.
-- **Chat**: chat artifacts, question outline and timestamps; context compaction and provider prompt-cache markers.
-- **Security**: OIDC JWKS verification, optional complex passwords, document auto-tagging, and broad sandbox/security hardening.
-
-<details>
-<summary><b>Earlier releases (v0.2.0 – v0.7.2)</b></summary>
-
-<br/>
-
-- **v0.7.2** — Product documentation site; knowledge base folder tree; chunk editing with revision history; wiki page revisions; directly loadable file URLs (`resource_urls=public`); Feishu Drive data source; batch tagging; MCP Server 1.1 (29 tools); AWS S3 default credential chain.
-- **v0.7.1** — Yunzhijia IM; Volcengine rerank; Zhipu AI web search; platform-scoped API keys; per-KB activity audit; FAQ filtering, tagging and export; Langfuse OTLP tracing; one-click Markdown export.
-- **v0.7.0** — Scoped API keys and principal model; task-queue dashboard and worker-pool governance; multiple storage instances per workspace; temporary chat attachments; `@Skill / @MCP` mentions; mid-conversation MCP OAuth; QQBot and Lark IM; Redis TLS; `weknora` CLI v0.10.
-- **v0.6.3** — Website embed widget & Integrations Center (secure-mode token exchange + rate limits); chat experience overhaul (citation popovers, RAG pipeline progress, streaming markdown); document multi-tag & batch reparse; Wiki folders & hierarchy navigation; RSS data source; MCP OAuth2; EPUB / MHTML parsing; agent model-readiness checks; model test debugger; session source filter; workspace deletion UI.
-- **v0.6.2** — Per-upload process configuration with upload-confirm dialog; document reparse with `process_config`; `weknora` CLI v0.9 (bundled Agent Skills, `session stop`, auth/profile harmonization); KB marquee multi-select; HNSW index for 1024-dim pgvector embeddings; chat resources store refactor; Langfuse-only tracing (Jaeger removed).
-- **v0.6.1** — Document parsing trace timeline (Langfuse-style span tree with stage-by-stage progress + stop-parse); OpenSearch vector store driver; declarative built-in models via YAML; system admin & consolidated platform settings + audit log; new-user onboarding guide; settings UI redesign; `weknora` CLI v0.7 / v0.8 (agent-first wire contract, NDJSON, `--dry-run`); OpenDataLoader + PaddleOCR-VL parsers; MCP server multi-transport (stdio / SSE / HTTP); per-model thinking-mode config; Tencent LKEAP rerank + native Gemini embeddings + MiniMax-M3.
-- **v0.6.0** — Workspace RBAC (4-tier role matrix `Owner` / `Admin` / `Contributor` / `Viewer` + per-KB ownership + per-workspace audit log), workspace member management & multi-workspace UX, self-service workspaces; `weknora` CLI v0.4 GA with `mcp serve`; KB retrieval fan-out across vector stores; AES-256-GCM credential encryption + docreader gRPC TLS + Token; Zhipu embedder + Huawei OBS; server-side user preferences; Go 1.26.0. See [Tenants & auth](https://weknora.weixin.qq.com/docs/03-features/01-tenant-auth).
-- **v0.5.2** — Wiki ingest scales to 40k-document KBs (task queue + DLQ); MCP human-in-the-loop tool approval; Anthropic / Apache Doris / Tencent VectorDB / KS3 / SearXNG backends; adaptive 3-tier chunking with live preview; global ⌘K command palette; Yuque connector + WeChat Mini Program; `weknora` CLI preview.
-- **v0.5.1** — Knowledge-base batch management; workspace-wide IM channels overview; session search + user-scoped pinning; unified Model / Web Search / MCP settings cards; per-agent LLM timeout; desktop workspace switching.
-- **v0.5.0** — Wiki Mode GA — agents auto-generate structured, interlinked Markdown wiki pages with a knowledge graph; wiki browser + visual graph in the UI.
-- **v0.4.0** — WeKnora Cloud (hosted LLM + parsing); Chrome Extension; ClawHub Skill; WeChat IM; attachment processing; Azure OpenAI / Alibaba OSS; Notion connector; Baidu + Ollama web search; VectorStore management.
-- **v0.3.6** — ASR (audio); Feishu data-source auto-sync; OIDC; IM quote-reply context + thread-based sessions; document summarization; Tavily search; parallel tool calling; agent @mention scope restriction.
-- **v0.3.5** — Telegram / DingTalk / Mattermost IM; IM slash commands + QA queue; suggested questions; VLM auto-describe MCP tool images; Novita AI; channel tracking.
-- **v0.3.4** — WeCom / Feishu / Slack IM; multimodal image support; NVIDIA model API; Weaviate; AWS S3; AES-256-GCM API-key encryption; built-in MCP service; hybrid-search optimization; `final_answer` tool.
-- **v0.3.3** — Parent-child chunking; KB pinning; fallback response; passage cleaning for rerank; storage auto-creation; Milvus.
-- **v0.3.2** — Knowledge Search entry; per-source parser & storage engine config; image rendering in local storage; document preview; Volcengine TOS; Mermaid rendering; batch session management; memory graph preview.
-- **v0.3.0** — Shared Space; Agent Skills + sandboxed execution; custom agents; Data Analyst agent; thinking mode; Bing / Google web search; API Key auth; Helm chart; Korean i18n; Qdrant.
-- **v0.2.0** — Agent Mode (ReACT); multi-type knowledge bases (FAQ + document); conversation strategy config; DuckDuckGo web search; MCP tool integration; new UI with agent mode switching; MQ async task management.
-
-Full history: [`CHANGELOG.md`](./CHANGELOG.md).
-
-</details>
-
-## Product Tour
-
-### Quick Q&A and smart reasoning
-
-**Two ways to ask.** Quick Q&A answers from the knowledge base with RAG and cites the sources it used. In smart reasoning the agent plans multi-step work, searching, reading documents and calling tools and skills, and shows each step in the conversation. [Docs →](https://weknora.weixin.qq.com/docs/03-features/18-chat-experience)
-
-<a href="./docs/images/readme/spotlight-qa-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-qa-dark.webp">
-  <img src="./docs/images/readme/spotlight-qa-light.webp" alt="Quick Q&A and smart reasoning" width="100%">
-</picture>
-</a>
-
-### Local browser
-
-**Operate the browser on your computer.** Through Tencent's open-source BrowserSkill extension, the agent opens pages and fills in forms in your own Chrome or Edge, and hands over to you for logins and CAPTCHAs. [Docs →](https://weknora.weixin.qq.com/docs/05-clients/09-local-browser)
-
-<a href="./docs/images/readme/spotlight-browser-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-browser-dark.webp">
-  <img src="./docs/images/readme/spotlight-browser-light.webp" alt="Local browser" width="100%">
-</picture>
-</a>
-
-### Skills and sandbox
-
-**Run skills and produce files.** Docker, E2B and Cube backends are supported. Turns in the same session share one workspace, and generated files can be previewed and downloaded. Open the graphical desktop or interactive terminal beside the chat to follow each step and take over when needed. [Docs →](https://weknora.weixin.qq.com/docs/03-features/22-skills-sandbox)
-
-<a href="./docs/images/readme/spotlight-sandbox-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-sandbox-dark.webp">
-  <img src="./docs/images/readme/spotlight-sandbox-light.webp" alt="Skills and sandbox" width="100%">
-</picture>
-</a>
-
-### Toolbox: MCP services and skills
-
-**Tools the agent can use.** Connect external MCP services and choose, tool by tool, which are enabled and which calls need approval. Install skills from ClawHub, SkillHub, Git or ZIP, manage them per workspace, and reuse them across sandboxes. [Docs →](https://weknora.weixin.qq.com/docs/03-features/22-skills-sandbox)
-
-<a href="./docs/images/readme/spotlight-toolbox-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-toolbox-dark.webp">
-  <img src="./docs/images/readme/spotlight-toolbox-light.webp" alt="Toolbox: MCP services and skills" width="100%">
-</picture>
-</a>
-
-### Automatic wiki
-
-**Documents organized into a browsable wiki.** With Wiki enabled, WeKnora extracts people, products and concepts from knowledge-base documents into pages with source citations, organized by directory. The knowledge graph shows how pages relate; pages can be edited directly and every change can be rolled back. [Docs →](https://weknora.weixin.qq.com/docs/03-features/14-wiki)
-
-<a href="./docs/images/readme/spotlight-wiki-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-wiki-dark.webp">
-  <img src="./docs/images/readme/spotlight-wiki-light.webp" alt="Automatic wiki" width="100%">
-</picture>
-</a>
-
-### Observability
-
-**Tracing and runtime monitoring.** Langfuse traces the reasoning, tool calls and token usage of each agent step. The document parsing timeline shows progress stage by stage, and the task-queue dashboard lists queued and failed tasks. [Docs →](https://weknora.weixin.qq.com/docs/03-features/16-observability)
-
-<a href="./docs/images/readme/spotlight-observability-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-observability-dark.webp">
-  <img src="./docs/images/readme/spotlight-observability-light.webp" alt="Observability" width="100%">
-</picture>
-</a>
-
-## Architecture
-
-<a href="./docs/images/readme/architecture-en-light.svg">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/architecture-en-dark.svg">
-  <img src="./docs/images/readme/architecture-en-light.svg" alt="WeKnora architecture: clients and channels connect to the WeKnora app, where RAG Q&A, agent reasoning and auto wiki share one knowledge pipeline; the app calls runtime services and stores data in PostgreSQL, Redis and optional stores" width="100%">
-</picture>
-</a>
-
-A modular pipeline from document parsing, vectorization and retrieval to LLM inference, in which every component can be replaced or extended. It runs locally or on a private cloud, and the Web UI needs no setup to get started. More: [Architecture overview](https://weknora.weixin.qq.com/docs/02-architecture/01-overview) · [RAG pipeline](https://weknora.weixin.qq.com/docs/02-architecture/04-rag-pipeline) · [Extension points](https://weknora.weixin.qq.com/docs/06-development/03-extension-points).
-
-## Features
-
-| Area | Highlights |
-|------|------------|
-| [Q&A and agent](https://weknora.weixin.qq.com/docs/03-features/07-agent) | Quick Q&A answers from knowledge bases with citations; smart reasoning runs a ReAct agent over knowledge bases, web search, MCP tools, skills and the local browser. Steer, fork or rewind a running conversation, and keep [long-term memory](https://weknora.weixin.qq.com/docs/03-features/23-memory) across sessions |
-| [Wiki](https://weknora.weixin.qq.com/docs/03-features/14-wiki) | Agent-generated, interlinked wiki pages with a knowledge graph; in-browser editing, revision diff and rollback |
-| [Skills and sandbox](https://weknora.weixin.qq.com/docs/03-features/22-skills-sandbox) | Skill catalog installed from ClawHub / SkillHub / Git / ZIP; session-persistent Docker / E2B / Cube sandboxes with network policy; terminal and graphical desktop beside the chat |
-| [Knowledge bases](https://weknora.weixin.qq.com/docs/03-features/02-knowledge-base) | FAQ, document and wiki bases; folder tree; chunk editing with revisions; per-upload parsing, chunking and multimodal settings; auto-tagging |
-| [Retrieval](https://weknora.weixin.qq.com/docs/03-features/05-retrieval-engines) | Keyword + vector hybrid search, rerank, parent-child chunking and GraphRAG ([Neo4j](https://weknora.weixin.qq.com/docs/03-features/09-knowledge-graph)); end-to-end evaluation with recall and BLEU / ROUGE |
-| [Access and security](https://weknora.weixin.qq.com/docs/03-features/01-tenant-auth) | Workspace RBAC with four roles and an audit log; scoped API keys; OIDC; AES-256-GCM credential encryption; SSRF-safe outbound requests with a whitelist-only mode |
-| [Operations](https://weknora.weixin.qq.com/docs/03-features/16-observability) | Langfuse tracing for agent steps, tokens and pipelines; document parsing timeline; task-queue dashboard with worker pools; automatic migrations on upgrade |
-
-### Supported backends
-
-| Component | Options |
-|-----------|---------|
-| [LLMs](https://weknora.weixin.qq.com/docs/03-features/06-models) | 30 built-in vendors, including OpenAI / Azure OpenAI / Anthropic / DeepSeek / Qwen / Zhipu / Hunyuan / Doubao / Gemini / MiniMax / NVIDIA / SiliconFlow / OpenRouter / LiteLLM / Ollama |
-| Embeddings | Ollama / BGE / GTE / Zhipu / OpenAI-compatible APIs |
-| Vector databases | PostgreSQL (pgvector + ParadeDB) / Elasticsearch / OpenSearch / Milvus / Weaviate / Qdrant / Apache Doris / Tencent VectorDB |
-| [Object storage](https://weknora.weixin.qq.com/docs/03-features/19-storage-backends) | Local / Tencent Cloud COS / MinIO / AWS S3 / Volcengine TOS / Alibaba Cloud OSS / Kingsoft Cloud KS3 / Huawei Cloud OBS |
-| [Document formats](https://weknora.weixin.qq.com/docs/03-features/03-document-parsing) | PDF / Word / PPT / Excel / CSV / TXT / Markdown / HTML / EPUB / MHTML / JSON / XMind / images |
-| [Data sources](https://weknora.weixin.qq.com/docs/03-features/10-datasource) | Feishu wiki / Feishu Drive / Lark / Confluence / GitLab / Tencent IMA / Notion / Yuque / DingTalk Docs / Seafile / RSS |
-| [IM channels](https://weknora.weixin.qq.com/docs/03-features/12-im-integration) | WeCom / Feishu / Lark / QQBot / Slack / Telegram / DingTalk / Mattermost / WeChat / Yunzhijia |
-| [Web search](https://weknora.weixin.qq.com/docs/03-features/11-web-search) | DuckDuckGo / Bing / Google / Tavily / Baidu / Ollama / SearXNG / Keenable / Zhipu AI / Exa / Metaso / Bocha / Serply / SearchApi |
-| Deployment | Docker Compose / Kubernetes (Helm) / Lite single binary / desktop app; offline and private-cloud installs; UI in Chinese, English, Japanese, Korean and Russian |
+# InfoHub 企业知识中台
 
-## Clients and Integrations
+> 面向企业级落地的混合部署知识库、智能问答、企微协作沉淀与数据中台开放平台。
 
-| | Client | What it does |
-|:-:|--------|--------------|
-| <img src="./docs/images/readme/icons/terminal.svg" width="22" height="22" alt=""> | [**CLI `weknora`**](./cli/README.md) | Agent-first command line for the full API, with a curated MCP tool surface and bundled Agent Skills |
-| <img src="./docs/images/readme/icons/plug.svg" width="22" height="22" alt=""> | [**Built-in MCP Server**](https://weknora.weixin.qq.com/docs/03-features/08-mcp) | Publishes knowledge bases to Cursor, Claude and other MCP clients over Streamable HTTP; the Python [`mcp-server/`](./mcp-server/MCP_CONFIG.md) is deprecated |
-| <img src="./website-docs/homepage/public/docs/_home/brands/browserskill.png" width="22" height="22" alt=""> | [**Local Browser (BrowserSkill)**](https://weknora.weixin.qq.com/docs/05-clients/09-local-browser) | Lets agents operate the user's own Chrome / Edge |
-| <img src="./website-docs/homepage/public/docs/_home/brands/chrome.svg" width="22" height="22" alt=""> | [**Chrome Extension**](https://chromewebstore.google.com/detail/jpemjbopikggjlmikmclgbmkhhopjdgd) | Select text, images, or entire pages in the browser and save them as knowledge entries with one click, without copy-paste or file upload |
-| <img src="./docs/images/readme/icons/phone.svg" width="22" height="22" alt=""> | [**WeChat Mini Program**](./miniprogram/README.md) | Lightweight mobile client: configure API access, select knowledge bases, import URLs, and ask knowledge chat from WeChat |
-| <img src="./docs/images/readme/icons/skills.svg" width="22" height="22" alt=""> | [**ClawHub Skill**](https://clawhub.ai/lyingbug/weknora) | A WeKnora skill on ClawHub for document import, hybrid search and knowledge management via the REST API |
-| <img src="./website-docs/homepage/public/docs/_home/brands/deepseek-color.svg" width="22" height="22" alt=""> | [**DeepSeek Harness plugin**](https://www.npmjs.com/package/@wxg-prc-cpg/dsh-weknora) | Gives `dsh` coding agents four read-only tools: search, read document, ask and list knowledge bases |
-| <img src="./docs/images/readme/icons/code.svg" width="22" height="22" alt=""> | [**Website Embed Widget**](https://weknora.weixin.qq.com/docs/03-features/13-embed-channel) | Publishes agents on external sites |
-| <img src="./docs/images/readme/icons/braces.svg" width="22" height="22" alt=""> | [**Go SDK**](https://weknora.weixin.qq.com/docs/05-clients/03-go-sdk) | CRUD for knowledge bases, documents and sessions, plus SSE streaming Q&A |
-| <img src="./website-docs/homepage/public/docs/_home/brands/wechat-dialog.png" width="22" height="22" alt=""> | [**WeChat Dialog Open Platform**](https://chatbot.weixin.qq.com) | Hosted Q&A built on WeKnora: upload knowledge and publish a Q&A service in WeChat without writing code |
+[![Go](https://img.shields.io/badge/Go-1.26-00ADD8)](https://go.dev/)
+[![Vue](https://img.shields.io/badge/Vue-3-brightgreen)](https://vuejs.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%2B%20pgvector-336791)](https://www.postgresql.org/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-blue)](https://www.docker.com/)
+[![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-### Command-Line Interface
+## 项目简介
 
-`weknora` is the official CLI for driving the API from a terminal or an AI agent. It is **agent-first**: every command emits a stable JSON envelope by default (with typed error codes mapped to exit codes), and `--format text` renders for humans. It also serves a curated MCP tool surface (`weknora mcp serve`) and ships bundled Agent Skills.
+InfoHub 是一个基于 Go、Vue 3 与 PostgreSQL（pgvector）构建的可落地企业知识中台，覆盖多格式企业文档解析与受控治理、敏感/非敏感混合模型路由、企业微信机器人问答、群聊日/周/月自动归档、企微会议纪要与微盘同步、问答点踩纠偏闭环以及标准化 Open API 数据中台开放网关。
 
-```bash
-weknora profile add prod --host https://kb.example.com --use
-weknora auth login
-weknora kb list
-weknora link --kb my-knowledge-base    # bind the current directory
-weknora doc upload notes.md
-weknora chat "summarise the design doc"
-```
+系统支持单企业多部门权限隔离、运行时零代码白标贴牌、可插拔功能模块档位控制与一键私有化交付，既可直接作为企业内部知识中枢投入生产，也可面向外部业务系统（ERP / OA / CRM / MES / 自研 Agent）提供统一的知识检索与问答底座。
 
-For headless / CI use, set `WEKNORA_API_KEY` + `WEKNORA_HOST` and skip `auth login`; no credentials are written to disk. See [`cli/README.md`](./cli/README.md) for install + 5-minute quickstart and [`cli/AGENTS.md`](./cli/AGENTS.md) for the operational contract AI agents rely on.
+## 产品能力
 
-## Documentation
+### 知识库与文档全生命周期治理
 
-The full product documentation lives at **[weknora.weixin.qq.com/docs](https://weknora.weixin.qq.com/docs/)** (in Chinese), organized as Getting Started → Architecture → Features → API → Clients → Development and covering ~360 API endpoints and ~150 environment variables.
+- 支持 PDF、Word、Excel、PPT、Markdown、TXT、图片与音频（本地 Whisper ASR 转写）等多格式文档解析入库
+- 受控文档台账与状态机治理（草稿 → 待审 → 已发布 → 过期/归档），支持点击文件编号直接预览原文档与解析分块
+- 受控文档三级临期企微预警（已逾期 / ≤7 天紧急临期 / ≤30 天常规临期），自动过滤已删除文档并按日去重
+- 部门级与个人白名单访问授权，跨部门无权知识库自动拦截
 
-| Start here | |
-|------------|---|
-| [Introduction](https://weknora.weixin.qq.com/docs/01-getting-started/01-introduction) | Capabilities overview |
-| [Installation](https://weknora.weixin.qq.com/docs/01-getting-started/02-installation) | Docker Compose, Helm, Lite and desktop |
-| [Configuration](https://weknora.weixin.qq.com/docs/01-getting-started/04-configuration) | Environment variables and models |
-| [Troubleshooting FAQ](https://weknora.weixin.qq.com/docs/01-getting-started/05-troubleshooting) | Common problems and fixes |
-| [API reference](https://weknora.weixin.qq.com/docs/04-api/01-api-overview) | REST API overview |
-| [Release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0) | What changed in each release |
+### 混合部署与涉密防泄密路由
 
-## Development
+- 四级密级体系：`PUBLIC`（公开）/ `INTERNAL`（内部）/ `SENSITIVE`（敏感）/ `RESTRICTED`（机密）
+- 非敏感数据可按域名白名单走云端大模型 API（如阿里云百炼）获得 1~3 秒高速高质量回答；涉密/机密数据强制锁定宿主机本地 Ollama（对话、视觉与向量模型全链路不出内网）
+- 三道涉密本地向量硬守卫：密级升级、切换知识库向量模型、文档上传入库三处强校验，杜绝涉密原文在向量化阶段出域
 
-If you need to frequently modify code, you don't need to rebuild Docker images every time. Use fast development mode:
+### 企业微信协同与知识自动沉淀
 
-```bash
-make dev-start      # Start infrastructure
-make dev-app        # Start backend (new terminal)
-make dev-frontend   # Start frontend (new terminal)
-```
+- **智能机器人问答**：支持私聊与群聊 `@机器人` 检索问答，内置意图识别（闲聊/通用计算不误走知识库检索，省时省 Token）与权限前置守卫，离职员工即时阻断
+- **群聊免审核自动沉淀**：针对白名单群自动过滤水聊、转写语音，维护「日报 / 周报 / 月报」三级幂等归档文档（同周期自动增量替换、无碎片），可直接提问「近一周/近一月群里发生了什么」
+- **企微会议纪要与微盘同步**：基于容器化 Sidecar 定时增量同步企业微信智能会议纪要与微盘文档，支持解析失败自动冷却重试与一键重跑
+- **企微扫码免登与通讯录联动**：支持 PC 浏览器企业微信扫码登录（QR SSO）与企微工作台静默免登，首次扫码自动绑定活跃员工，通讯录同步检测到离职/停用后联动停用本地账号并吊销会话令牌
 
-- Frontend modifications auto hot-reload (no restart needed)
-- Backend modifications quick restart (5-10 seconds, supports Air hot-reload)
-- No need to rebuild Docker images
-- Supports IDE breakpoint debugging
+### 问答点踩闭环与知识盲区治理
 
-See the [Development guide](https://weknora.weixin.qq.com/docs/06-development/01-dev-guide) for details.
+- Web 端聊天工具栏支持一键点赞/点踩并填写问题分类与纠偏口径；企微端支持员工直接回复 `反馈：...`、`点踩：...` 或 `纠偏：...` 零 Token 登记
+- 系统监控台提供「问答反馈与知识盲区」台账，实时统计满意度与待补齐盲区，支持管理员将核实后的坏例一键沉淀为标准 Markdown FAQ 写入目标知识库
 
-The documentation site and product homepage are built from [`website-docs/`](./website-docs/README.md). With Node.js 24, run `cd website-docs && npm run setup && npm run build && npm run preview` to preview both together; the unified static output serves the homepage at `/` and documentation at `/docs/`. See the directory's README for Nginx and Docker deployment.
+### 数据中台开放网关（`/api/open/v1/*`）
 
-## Contributing
+- 面向 ERP / OA / CRM / BI / 自研 AI Agent 提供标准 REST + OpenAPI 3.0.3 规范接口（`GET /api/open/v1/spec`）
+- 支持租户级 API Key 最小权限能力位隔离（`retrieve` / `chat` / `ingest` / `impersonate` / `full_access`）与知识库范围限制
+- 支持 `X-Acting-User-ID` 员工身份透传（兼容企微 `userid`、本地用户 ID、邮箱），完整穿透部门授权与离职拦截
+- 支持 `external_id` 幂等写入/更新与级联清理，附带零依赖接入范例见 [Open API 示例包](scripts/openapi_demo/README.md)
 
-Welcome to submit [Issues](https://github.com/Tencent/WeKnora/issues) or Pull Requests.
+### 可观测性监控与运维主动告警
 
-- **Process:** Fork → Create branch → Commit changes → Open PR
-- **Standards:** Format code with `gofmt`, follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:` / `fix:` / `docs:` / `test:` / `refactor:`)
+- 全链路问答 Trace 追踪、Token 消耗与估算成本统计，支持点击 Trace ID 直接查看真实用户提问与 AI 回复原文及中文名称反查
+- 后台运维巡检自动检测文档解析失败与近 1 小时链路报错激增，对瞬态网络/ASR 失败文档自动执行安全自愈重跑，并通过企微向管理员推送告警卡片
+- 双人复核高危审批工单与全链路审计日志，支持操作追溯与合规导出
 
-<details>
-<summary><b>Validating your change</b></summary>
+## 系统架构
 
-<br/>
-
-For a focused PR, validate the changed scope first:
-
-```bash
-git fetch origin main
-git diff --check origin/main...HEAD
-golangci-lint run --new-from-rev=origin/main ./...
-go test ./path/to/changed/package -count=1
-```
-
-Run `gofmt` on changed Go files before committing. For frontend changes, run the relevant tests from `frontend/` and use `npm run type-check` when the change affects TypeScript or Vue components.
-
-The full maintainer gate remains:
-
-```bash
-make fmt
-make lint
-make test
-```
-
-`make fmt` formats the entire Go repository, so run it only with a clean worktree and review the resulting diff. Some full-suite tests require local infrastructure or service configuration. If a full check fails for an unrelated baseline or environment reason, include the exact command and failure in the PR while still providing passing targeted tests for your change.
-
-</details>
-
-### Contributors
-
-Thanks to everyone who has contributed:
-
-[![Contributors](https://contrib.rocks/image?repo=Tencent/WeKnora)](https://github.com/Tencent/WeKnora/graphs/contributors)
-
-## License
-
-This project is licensed under the [MIT License](./LICENSE). You are free to use, modify, and distribute the code with proper attribution.
+~~~mermaid
+flowchart LR
+    WEB[Vue 3 / TDesign Web] --> NGINX[Nginx :80 / :443]
+    WECOM[企业微信客户端 / 群聊 / 扫码] --> APP[InfoHub App :8080]
+    EXT[ERP / OA / CRM / Agent] -->|/api/open/v1/*| APP
+    NGINX --> APP
+    APP --> PG[(PostgreSQL + pgvector)]
+    APP --> REDIS[(Redis AOF)]
+    APP --> DOC[DocReader gRPC :50051]
+    APP --> ASR[Whisper ASR :9000]
+    APP --> SIDECAR[WeCom Sidecar :8766]
+    APP -->|涉密本地路由| OLLAMA[Host Ollama :11434]
+    APP -->|非敏感白名单| CLOUD[云端 LLM / Embedding API]
+~~~
+
+## 技术栈
+
+| 模块 | 技术 |
+| --- | --- |
+| 前端 | Vue 3、TypeScript、Vite 7、TDesign Vue Next、Pinia、Vue Router、Nginx 1.30 |
+| 后端 | Go 1.26、Gin、GORM、Uber Dig、Asynq、OpenTelemetry |
+| 数据与向量检索 | PostgreSQL 17（ParadeDB + pgvector）、Redis 7（AOF 持久化） |
+| 文档与语音解析 | DocReader（gRPC）、faster-whisper（容器化本地 ASR） |
+| AI 与混合路由 | Ollama（本地对话 / 视觉 / BGE 向量与重排）、阿里云百炼等 OpenAI 兼容云端 API |
+| 企微集成 | 企业微信智能机器人长连接、企微 OAuth / PC 扫码 SSO、容器化 Sidecar |
+| 部署与运维 | Docker Compose、PowerShell / Bash 交付初始化、全量体检、定时备份与隔离演练脚本 |
+
+## 快速开始
+
+### 1. 环境准备
+
+- Docker 24+ 与 Docker Compose v2+
+- 推荐服务器规格：4 核 16 GB 或 8 核 16 GB 内存、100 GB+ 磁盘（8~50 人团队轻量试点最低 4 核 8 GB + 4 GB Swap）
+- 如启用涉密本地模型推理，在宿主机安装 [Ollama](https://ollama.com/) 并拉取 `bge-m3:latest`、`qwen3:4b`、`qwen3-vl:2b`
+
+### 2. 初始化配置与启动
+
+~~~bash
+# 1. 拉取稳定版本代码
+git clone --branch v0.1.1 --depth 1 https://github.com/Jendeubang/InfoHub.git infohub
+cd infohub
+
+# 2. 运行一键交付向导（选择档位、设置品牌白标、自动生成强随机密钥）
+bash scripts/init_customer.sh
+
+# 3. （可选）配置宿主机 Ollama 开机自启
+sudo bash scripts/setup_ollama_autostart.sh
+
+# 4. 编译并启动全套服务（核心 + 本地 ASR + 企微 Sidecar）
+WITH_ANYDOC=0 docker compose --profile asr --profile wecom-cli up -d --build
+
+# 5. （可选）绑定企业微信机器人凭证（登录态持久化在独立卷中）
+docker compose --profile wecom-cli exec wecom-cli wecom-cli auth init
+~~~
+
+Windows 环境可使用对应的 PowerShell 脚本：`.\scripts\init_customer.ps1` 与 `.\scripts\setup_ollama_autostart.ps1 -Install`。
+
+### 3. 运行时白标与模块档位配置
+
+无需修改源码即可通过 `.env` 完成多客户贴牌与模块开关：
+
+| 环境变量 | 说明 | 示例值 |
+| --- | --- | --- |
+| `INFOHUB_BRAND_NAME` | 品牌名称（左上角与登录页） | `InfoHub 企业知识助手` |
+| `INFOHUB_BRAND_KB_NAME` | 知识库显示名称 | `InfoHub 企业知识库` |
+| `INFOHUB_BRAND_PAGE_TITLE` | 浏览器标签页标题 | `InfoHub 企业知识中台` |
+| `INFOHUB_BRAND_LOGO_URL` | 自定义 Logo URL | `https://kb.example.com/logo.png` |
+| `INFOHUB_EDITION` | 可插拔发行档位 | `standard` / `enterprise` / `regulated` |
+| `FRONTEND_PORT` | 对外 Web 端口（防端口冲突） | `80`（或 `8088`） |
+
+### 4. 访问地址
+
+| 入口 | 默认地址 | 说明 |
+| --- | --- | --- |
+| Web 控制台与问答端 | `http://localhost` | 生产环境建议配 Nginx/Caddy 反代并启用 HTTPS |
+| Open API 3.0.3 规范 | `http://localhost/api/open/v1/spec` | 公开只读接口规范，可直接导入 Postman / Swagger |
+| 健康检查 | `http://127.0.0.1:8080/health` | 仅本机回环暴露，不直接对外网开放 |
+
+生产环境防火墙仅需开放 `TCP 80`、`TCP 443`（以及运维 `TCP 22`），严禁将数据库、Redis、ASR、Sidecar 或 Ollama 端口直接暴露到公网。
+
+## 项目结构
+
+~~~text
+InfoHub/
+├─ cmd/                     后端服务与工具入口
+├─ config/                  默认配置与模型参数覆写清单
+├─ docker/                  App / ASR / Sidecar 容器构建文件
+├─ frontend/                Vue 3 + TDesign 前端工程与 6 个企业扩展管理台
+├─ internal/
+│  ├─ application/          核心 RAG、知识库、会话、模型与访问控制服务
+│  ├─ extension/            企业级可插拔扩展模块
+│  │  ├─ auditguard/        双人复核高危审批与防绕过守卫
+│  │  ├─ chatcapture/       企微群聊免审核日/周/月分层幂等归档
+│  │  ├─ docreview/         受控文档生命周期状态机与台账
+│  │  ├─ modelrouter/       四级密级混合部署路由与涉密本地向量三道守卫
+│  │  ├─ observability/     全链路问答 Trace、Token 与成本监控
+│  │  ├─ openapi/           /api/open/v1/* 数据中台开放网关
+│  │  ├─ qafeedback/        Web + 企微问答点赞/点踩闭环与一键沉淀 FAQ
+│  │  ├─ registry/          可插拔模块注册中心与版本档位控制
+│  │  ├─ wecom/             企微通讯录同步、PC 扫码免登与离职联动停权
+│  │  ├─ wecomnotify/       企微审批、分级临期与运维主动告警及瞬态自愈
+│  │  └─ wecomsync/         企微会议纪要与微盘自动增量同步
+│  ├─ handler/              HTTP 接口处理器与运行时白标下发
+│  ├─ im/                   企业微信等 IM 渠道适配与意图分流
+│  └─ router/               路由注册与 RBAC 鉴权守卫
+├─ migrations/              PostgreSQL 与 SQLite 双引擎增量迁移脚本
+├─ scripts/
+│  ├─ init_customer.*       双平台客户交付初始化向导
+│  ├─ preflight_check.*     双平台 10 秒上线前全量体检脚本
+│  ├─ backup_all.*          双平台全量定时备份（DB + 文件卷 + 企微凭证卷）
+│  ├─ restore_all.*         安全隔离恢复演练（--drill-only）与生产灾备恢复
+│  ├─ setup_ollama_autostart.*  宿主机 Ollama 开机自启脚本
+│  ├─ openapi_demo/         外部 ERP / OA 系统零依赖对接范例
+│  └─ eval/                 20 题企业业务评测集与自动回归脚本
+└─ docker-compose.yml       完整容器编排与资源限额配置
+~~~
+
+## 测试与评测
+
+### 后端核心扩展单元测试
+
+~~~bash
+go test -count=1 -v \
+  ./internal/extension/wecomnotify/... \
+  ./internal/extension/qafeedback/... \
+  ./internal/extension/wecom/... \
+  ./internal/extension/openapi/... \
+  ./internal/extension/modelrouter/...
+~~~
+
+### 业务评测集自动回归
+
+评测套件位于 [scripts/eval/](scripts/eval/README.md)，零第三方依赖（仅 Python 3 标准库），覆盖工艺规范、质量规程、公司制度、群聊归档、会议纪要/微盘、边界拒答与离职员工 `403` 拦截：
+
+~~~bash
+# 运行评测器自身单元测试
+python3 -m unittest discover -s scripts/eval -p "test_*.py" -v
+
+# 对线上或测试环境执行全量业务回归并导出 Markdown 记分卡
+python3 scripts/eval/run_eval.py \
+  --base-url http://127.0.0.1:8080 \
+  --api-key "<OpenAPI_Key>" \
+  --min-pass-rate 85 \
+  --output-md eval_report.md
+~~~
+
+## 运维与容灾
+
+~~~bash
+# 1. 上线前全量体检（镜像版本、密钥强度、容器健康、pgvector、Redis AOF、Ollama、ASR、涉密合规、网络直连）
+bash scripts/preflight_check.sh
+
+# 2. 注册每日凌晨 02:30 自动全量备份（保留 14 天，失败自动发企微告警）
+bash scripts/backup_all.sh --install-cron --backup-root /var/backups/infohub --retention-days 14
+
+# 3. 零影响隔离恢复演练（校验 SHA-256、临时隔离库 pg_restore 行数核对、双卷解压校验并自动销毁临时资源）
+bash scripts/restore_all.sh --backup-dir /var/backups/infohub/backup-<时间戳> --drill-only
+~~~
+
+## 安全设计
+
+- 默认关闭公开注册，强制复杂密码策略，JWT 密钥与内部服务令牌均采用高强度随机密钥
+- 敏感/机密知识库三道硬守卫强制锁定本地向量与本地推理模型，防止企业核心数据出域
+- 企微扫码回调采用一次性签名 `state` 防 CSRF 与重放，严格校验站内相对路径防开放重定向
+- 通讯录同步检测到离职或停用成员后联动停用本地账号并吊销未过期会话令牌，Web、企微与 Open API 同步拦阻
+- Open API 网关实行按租户、按知识库范围、按能力位最小权限控制，高危系统操作受双人复核审批约束
+- 基础设施容器均配置独立内存与 CPU 限额，且仅暴露必要前端入口端口
+
+## 相关文档
+
+- [Open API 外部系统对接示例](scripts/openapi_demo/README.md)
+- [企业业务评测集使用说明](scripts/eval/README.md)
+- [安全漏洞反馈策略](SECURITY.md)
+
+## 许可证
+
+本项目采用 MIT License，详见 [LICENSE](LICENSE)。

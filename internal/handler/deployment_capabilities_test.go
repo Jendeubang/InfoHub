@@ -167,4 +167,11 @@ func TestResolveRuntimeBranding(t *testing.T) {
 	require.Equal(t, "星辰知识中台", b.PageTitle)
 	require.Equal(t, "集团IT服务台", b.SupportContact)
 	require.Equal(t, "standard", b.Edition)
+
+	// INFOHUB_* 环境变量优先于旧变量
+	t.Setenv("INFOHUB_BRAND_NAME", "InfoHub 智识中台")
+	t.Setenv("INFOHUB_EDITION", "regulated")
+	b2 := ResolveRuntimeBranding()
+	require.Equal(t, "InfoHub 智识中台", b2.Name)
+	require.Equal(t, "regulated", b2.Edition)
 }

@@ -36,9 +36,12 @@ const (
 	ModImageSearch    = "image_search"
 )
 
-// ResolveEdition 解析当前部署的发行档位，非法或留空时回退 enterprise 保持平滑兼容。
+// ResolveEdition 解析当前部署的发行档位（优先 INFOHUB_EDITION，兼容旧变量），非法或留空时回退 enterprise。
 func ResolveEdition() Edition {
-	raw := strings.ToLower(strings.TrimSpace(os.Getenv("WEKNORA_EDITION")))
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv("INFOHUB_EDITION")))
+	if raw == "" {
+		raw = strings.ToLower(strings.TrimSpace(os.Getenv("WEKNORA_EDITION")))
+	}
 	switch Edition(raw) {
 	case EditionStandard:
 		return EditionStandard
