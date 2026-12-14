@@ -95,8 +95,13 @@
                         :class="['menu_item', item.childrenPath && item.childrenPath == currentpath ? 'menu_item_c_active' : isMenuItemActive(item.path) ? 'menu_item_active' : '']">
                         <div class="menu_item-box">
                             <div class="menu_icon" :class="`menu_icon--${item.icon}`">
-                                <img class="icon"
-                                    :src="getImgSrc(item.icon == 'zhishiku' ? knowledgeIcon : item.icon == 'agent' ? agentIcon : item.icon == 'artifact' ? artifactIcon : item.icon == 'automation' ? automationIcon : item.icon == 'toolbox' ? toolboxIcon : item.icon == 'organization' ? organizationIcon : item.icon == 'file' ? knowledgeIcon : item.icon == 'logout' ? logoutIcon : item.icon == 'setting' ? settingIcon : prefixIcon)"
+                                <ExtensionMenuIcon
+                                    v-if="EXTENSION_MENU_ICONS.has(item.icon)"
+                                    :name="item.icon"
+                                    class="icon icon--ext"
+                                />
+                                <img v-else class="icon"
+                                    :src="getImgSrc(item.icon == 'zhishiku' ? knowledgeIcon : item.icon == 'agent' ? agentIcon : item.icon == 'artifact' ? artifactIcon : item.icon == 'automation' ? automationIcon : item.icon == 'toolbox' ? toolboxIcon : item.icon == 'organization' ? organizationIcon : item.icon == 'logout' ? logoutIcon : item.icon == 'setting' ? settingIcon : prefixIcon)"
                                     alt="">
                             </div>
                             <template v-if="!uiStore.sidebarCollapsed">
@@ -286,6 +291,7 @@ import { useUIStore } from '@/stores/ui';
 import { useCommandPaletteStore } from '@/stores/commandPalette';
 import { useAssistantStore } from '@/stores/assistant';
 import AssistantButton from '@/components/assistant/AssistantButton.vue';
+import ExtensionMenuIcon from '@/extensions/components/ExtensionMenuIcon.vue';
 import { MessagePlugin, DialogPlugin, Icon as TIcon } from "tdesign-vue-next";
 import UserMenu from '@/components/UserMenu.vue';
 import TenantSelector from '@/components/TenantSelector.vue';
@@ -511,6 +517,7 @@ const getIconActiveState = (itemPath: string) => {
 };
 
 // 分离上下两部分菜单（使用 visibleMenuArr 以便 lite 模式过滤 logout）
+const EXTENSION_MENU_ICONS = new Set(['doc-governance', 'lexiang-sync', 'chat-capture', 'wecom-workspace', 'observability', 'audit-console', 'hybrid-routing', 'file']);
 const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'organizations', 'doc-governance', 'observability', 'image-search', 'audit-console', 'hybrid-routing', 'lexiang-sync', 'chat-capture', 'wecom-workspace']);
 
 const topMenuItems = computed<MenuItem[]>(() => {
@@ -1521,6 +1528,7 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         background: var(--td-bg-color-secondarycontainer) !important;
 
         .menu_icon,
+        .menu_icon .icon--ext,
         .menu_title {
             color: var(--td-brand-color) !important;
         }
@@ -1584,6 +1592,13 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         .icon.icon--toggle {
             width: 16px;
             height: 16px;
+        }
+
+        .icon.icon--ext {
+            width: 17px;
+            height: 17px;
+            color: var(--td-text-color-primary);
+            transition: color var(--app-motion-fast) ease;
         }
     }
 
