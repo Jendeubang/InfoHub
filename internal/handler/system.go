@@ -21,6 +21,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/database"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
 	modellimiter "github.com/Tencent/WeKnora/internal/models/limiter"
@@ -379,9 +380,18 @@ func (h *SystemHandler) GetSystemInfo(c *gin.Context) {
 		}
 	}
 
+	effectiveVersion := strings.TrimSpace(os.Getenv("INFOHUB_VERSION"))
+	if effectiveVersion == "" {
+		effectiveVersion = Version
+	}
+	effectiveEdition := string(registry.ResolveEdition())
+	if effectiveEdition == "" {
+		effectiveEdition = Edition
+	}
+
 	response := GetSystemInfoResponse{
-		Version:             Version,
-		Edition:             Edition,
+		Version:             effectiveVersion,
+		Edition:             effectiveEdition,
 		CommitID:            CommitID,
 		BuildTime:           BuildTime,
 		GoVersion:           GoVersion,
