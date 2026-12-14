@@ -1,0 +1,295 @@
+name: InfoHub CI/CD Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（留空默认读取 VERSION 文件，例如 0.1.5）"
+        required: false
+        default: ""
+      deploy:
+        description: "构建推送完成后自动 SSH 部署到腾讯云（需配置 DEPLOY_* Secrets）"
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: infohub-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # ============================================================================
+  # Stage 1: 质量门禁（解析版本号 + Go 扩展单测 + 评测框架单测 + 脚本语法校验）
+  # ============================================================================
+  test:
+    name: CI Test & Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
+      build_time: ${{ steps.meta.outputs.build_time }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            VER="${INPUT_VERSION#v}"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="$(tr -d '\r\n ' < VERSION)"
+          fi
+          COMMIT_ID="$(git rev-parse --short HEAD)"
+          BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "version=${VER}"
+            echo "commit=${COMMIT_ID}"
+            echo "build_time=${BUILD_TIME}"
+          } >> "$GITHUB_OUTPUT"
+          echo "[INFO] Release version=${VER}, commit=${COMMIT_ID}, build_time=${BUILD_TIME}"
+
+      - name: Setup Go (from go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Go unit tests (InfoHub extensions)
+        run: |
+          go test -count=1 \
+            ./internal/extension/qafeedback/... \
+            ./internal/extension/wecomnotify/... \
+            ./internal/extension/wecom/... \
+            ./internal/extension/registry/...
+
+      - name: Run enterprise eval runner unit tests
+        run: python3 -m unittest discover -s scripts/eval -p "test_*.py" -v
+
+      - name: Validate Linux shell scripts syntax
+        run: |
+          for s in \
+            scripts/release_images.sh \
+            scripts/init_customer.sh \
+            scripts/preflight_check.sh \
+            scripts/install_backup_cron.sh \
+            scripts/backup_all.sh \
+            scripts/restore_all.sh; do
+            bash -n "$s"
+            echo "[OK] $s"
+          done
+
+  # ============================================================================
+  # Stage 2: 并行构建 4 个自研 InfoHub 镜像并推送到腾讯云 TCR（带 GHA 构建缓存）
+  # ============================================================================
+  build-and-push:
+    name: Build ${{ matrix.image }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - image: infohub-ui
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+          - image: infohub-app
+            context: .
+            dockerfile: ./docker/Dockerfile.app
+          - image: infohub-asr
+            context: .
+            dockerfile: ./docker/Dockerfile.asr
+          - image: infohub-wecom-cli
+            context: .
+            dockerfile: ./docker/Dockerfile.wecom-cli
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve TCR push mode and tags
+        id: tcr
+        env:
+          TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
+          TCR_NAMESPACE: ${{ secrets.TCR_NAMESPACE }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+          VER: ${{ needs.test.outputs.version }}
+        run: |
+          REG="${TCR_REGISTRY:-ccr.ccs.tencentyun.com}"
+          REG="${REG%/}"
+          NS="${TCR_NAMESPACE:-infohub}"
+          NS="${NS#/}"
+          NS="${NS%/}"
+
+          if [[ -n "${TCR_USERNAME}" && -n "${TCR_PASSWORD}" && -n "${TCR_NAMESPACE}" ]]; then
+            PUSH="true"
+            TAGS="${REG}/${NS}/${{ matrix.image }}:${VER}"$'\n'"${REG}/${NS}/${{ matrix.image }}:latest"
+          else
+            PUSH="false"
+            TAGS="infohub/${{ matrix.image }}:${VER}"
+            {
+              echo "### ⚠️ 未配置 TCR Secrets，\`${{ matrix.image }}\` 本次仅执行构建验证（未推送）"
+              echo "请在仓库 **Settings → Secrets and variables → Actions** 配置：\`TCR_NAMESPACE\`、\`TCR_USERNAME\`、\`TCR_PASSWORD\`（可选 \`TCR_REGISTRY\`，默认 \`ccr.ccs.tencentyun.com\`）。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          {
+            echo "registry=${REG}"
+            echo "push=${PUSH}"
+            echo "tags<<EOF"
+            echo "${TAGS}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Tencent Cloud TCR
+        if: steps.tcr.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.tcr.outputs.registry }}
+          username: ${{ secrets.TCR_USERNAME }}
+          password: ${{ secrets.TCR_PASSWORD }}
+
+      - name: Build and push ${{ matrix.image }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: ${{ steps.tcr.outputs.push == 'true' }}
+          tags: ${{ steps.tcr.outputs.tags }}
+          build-args: |
+            WITH_ANYDOC=0
+            GOPROXY_ARG=https://proxy.golang.org,direct
+            GOSUMDB_ARG=sum.golang.org
+            VERSION_ARG=${{ needs.test.outputs.version }}
+            COMMIT_ID_ARG=${{ needs.test.outputs.commit }}
+            VITE_FRONTEND_COMMIT=${{ needs.test.outputs.commit }}
+            BUILD_TIME_ARG=${{ needs.test.outputs.build_time }}
+            NPM_REGISTRY=https://registry.npmjs.org
+            PIP_INDEX_URL=https://pypi.org/simple
+          cache-from: type=gha,scope=infohub-${{ matrix.image }}
+          cache-to: type=gha,scope=infohub-${{ matrix.image }},mode=max
+
+  # ============================================================================
+  # Stage 3: 可选自动部署到腾讯云服务器（配置 DEPLOY_HOST + DEPLOY_SSH_KEY 即生效）
+  # ============================================================================
+  deploy:
+    name: Deploy to Tencent Cloud
+    needs: [test, build-and-push]
+    if: ${{ github.event_name == 'push' || inputs.deploy == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          TCR_REGISTRY: ${{ secrets.TCR_REGISTRY }}
+          TCR_NAMESPACE: ${{ secrets.TCR_NAMESPACE }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+          RELEASE_VERSION: ${{ needs.test.outputs.version }}
+        run: |
+          if [[ -z "${TCR_USERNAME}" || -z "${TCR_PASSWORD}" || -z "${TCR_NAMESPACE}" ]]; then
+            echo "[SKIP] 未配置 TCR Secrets，本次未推送镜像，跳过自动部署。"
+            exit 0
+          fi
+          if [[ -z "${DEPLOY_HOST}" || -z "${DEPLOY_SSH_KEY}" ]]; then
+            echo "[SKIP] 未配置 DEPLOY_HOST 或 DEPLOY_SSH_KEY，镜像已推送至 TCR，跳过自动 SSH 部署。"
+            {
+              echo "### ℹ️ 镜像已推送至 TCR（版本 \`${RELEASE_VERSION}\`），已跳过自动部署"
+              echo "如需自动更新服务器，请在 GitHub Secrets 添加 \`DEPLOY_HOST\`、\`DEPLOY_USER\`、\`DEPLOY_SSH_KEY\`（可选 \`DEPLOY_DIR\`，默认 \`/opt/infohub\`）。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          PORT="${DEPLOY_PORT:-22}"
+          USER="${DEPLOY_USER:-root}"
+          DIR="${DEPLOY_DIR:-/opt/infohub}"
+          REG="${TCR_REGISTRY:-ccr.ccs.tencentyun.com}"
+          REG="${REG%/}"
+          NS="${TCR_NAMESPACE#/}"
+          NS="${NS%/}"
+          PREFIX="${REG}/${NS}"
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+
+          ssh -i ~/.ssh/id_deploy -p "${PORT}" \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=15 \
+            "${USER}@${DEPLOY_HOST}" \
+            bash -s -- "${DIR}" "${REG}" "${PREFIX}" "${RELEASE_VERSION}" "${TCR_USERNAME}" "${TCR_PASSWORD}" <<'REMOTE'
+          set -euo pipefail
+          DIR="$1"
+          REG="$2"
+          PREFIX="$3"
+          VER="$4"
+          TCR_USER="$5"
+          TCR_PASS="$6"
+
+          cd "${DIR}"
+          [[ -f .env ]] || { echo "[ERR] 未找到 ${DIR}/.env，请先初始化生产配置"; exit 1; }
+
+          update_env() {
+            local k="$1" v="$2"
+            if grep -qE "^[[:space:]]*${k}=" .env; then
+              sed -i -E "s|^[[:space:]]*${k}=.*|${k}=${v}|" .env
+            else
+              printf '\n%s=%s\n' "${k}" "${v}" >> .env
+            fi
+          }
+          update_env "INFOHUB_IMAGE_PREFIX" "${PREFIX}"
+          update_env "INFOHUB_VERSION" "${VER}"
+          update_env "WEKNORA_VERSION" "${VER}"
+
+          printf '%s' "${TCR_PASS}" | docker login "${REG}" -u "${TCR_USER}" --password-stdin
+
+          COMPOSE_FILES="-f docker-compose.yml"
+          DOMAIN="$(grep -E '^[[:space:]]*INFOHUB_DOMAIN=' .env | tail -n1 | cut -d= -f2- | tr -d '\r ' || true)"
+          if [[ -f docker-compose.https.yml && -n "${DOMAIN}" && "${DOMAIN}" != "kb.example.com" && "${DOMAIN}" != "localhost" ]]; then
+            COMPOSE_FILES="${COMPOSE_FILES} -f docker-compose.https.yml"
+          fi
+
+          docker compose ${COMPOSE_FILES} --profile asr --profile wecom-cli pull frontend app asr wecom-cli
+          docker compose ${COMPOSE_FILES} --profile asr --profile wecom-cli up -d --remove-orphans
+
+          echo "[INFO] 等待 InfoHub 后端就绪..."
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              echo "[OK] InfoHub v${VER} 健康检查通过！"
+              break
+            fi
+            if [[ "$i" -eq 30 ]]; then
+              echo "[ERR] 健康检查超时，最近 40 行后端日志："
+              docker logs --tail 40 WeKnora-app || true
+              exit 1
+            fi
+            sleep 3
+          done
+
+          docker image prune -f >/dev/null 2>&1 || true
+          docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Image}}"
+          REMOTE
+
+          rm -f ~/.ssh/id_deploy
+          {
+            echo "### ✅ InfoHub \`v${RELEASE_VERSION}\` 已自动发布至 \`${DEPLOY_HOST}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
