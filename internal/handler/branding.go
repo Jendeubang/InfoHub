@@ -33,10 +33,10 @@ func envOrDefault(keys []string, fallback string) string {
 
 // ResolveRuntimeBranding 从环境变量解析当前部署的品牌配置（优先 INFOHUB_BRAND_*，兼容旧变量）。
 func ResolveRuntimeBranding() BrandingConfig {
-	name := envOrDefault([]string{"INFOHUB_BRAND_NAME", "WEKNORA_BRAND_NAME"}, "InfoHub")
-	kbName := envOrDefault([]string{"INFOHUB_BRAND_KB_NAME", "WEKNORA_BRAND_KB_NAME"}, "InfoHub 知识库")
+	name := envOrDefault([]string{"INFOHUB_BRAND_NAME", "WEKNORA_BRAND_NAME"}, "企业知识中台")
+	kbName := envOrDefault([]string{"INFOHUB_BRAND_KB_NAME", "WEKNORA_BRAND_KB_NAME"}, "企业知识库")
 	pageTitle := envOrDefault([]string{"INFOHUB_BRAND_PAGE_TITLE", "WEKNORA_BRAND_PAGE_TITLE"}, name)
-	desc := envOrDefault([]string{"INFOHUB_BRAND_DESCRIPTION", "WEKNORA_BRAND_DESCRIPTION"}, "InfoHub 企业知识中台与智能问答助手")
+	desc := envOrDefault([]string{"INFOHUB_BRAND_DESCRIPTION", "WEKNORA_BRAND_DESCRIPTION"}, "企业知识中台与智能问答助手")
 	support := envOrDefault([]string{"INFOHUB_BRAND_SUPPORT_CONTACT", "WEKNORA_BRAND_SUPPORT_CONTACT", "WEKNORA_FALLBACK_CONTACT"}, "")
 	return BrandingConfig{
 		Name:           name,
