@@ -52,7 +52,7 @@ export default {
     observability: 'System Monitor',
     auditConsole: 'Log Audit',
     hybridRouting: 'Hybrid Routing',
-    wecomWorkspace: 'WeCom Workspace Sync',
+    wecomWorkspace: 'Meetings & WeDrive',
     lexiangSync: 'Lexiang Sync',
     chatCapture: 'Chat Capture',
     imageSearch: 'Image Search',

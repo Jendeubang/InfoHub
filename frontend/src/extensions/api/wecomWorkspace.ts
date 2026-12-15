@@ -4,7 +4,7 @@ import type { SensitivityLevel } from '@/config/sensitivityLevel'
 
 const BASE = '/api/v1/ext/wecom-workspace'
 
-export type WecomSourceType = 'meeting' | 'wedrive'
+export type WecomSourceType = 'meeting' | 'wemeet' | 'wedrive'
 
 export interface WecomSyncConfig {
   id: string
@@ -102,4 +102,51 @@ export async function listWecomSyncItems(configId = '', limit = 50): Promise<Wec
 
 export async function reparseKnowledgeDoc(knowledgeId: string): Promise<void> {
   unwrap(await post(`/api/v1/knowledge/${encodeURIComponent(knowledgeId)}/reparse`, {}))
+}
+
+export interface WemeetCredentialView {
+  configured: boolean
+  source: 'db' | 'env' | 'none'
+  app_id: string
+  sdk_id: string
+  secret_id: string
+  has_secret_key: boolean
+  operator_id: string
+  operator_id_type: number
+  api_base: string
+  webhook_token: string
+  has_webhook_aes_key: boolean
+  updated_by?: string
+  updated_at?: string | null
+}
+
+export interface UpsertWemeetCredentialPayload {
+  app_id: string
+  sdk_id?: string
+  secret_id: string
+  secret_key?: string
+  operator_id?: string
+  operator_id_type?: number
+  api_base?: string
+  webhook_token?: string
+  webhook_aes_key?: string
+}
+
+export interface WemeetTestResult {
+  ok: boolean
+  api_base: string
+  total_records_24h: number
+  message: string
+}
+
+export async function getWemeetCredential(): Promise<WemeetCredentialView> {
+  return unwrap<WemeetCredentialView>(await get(`${BASE}/wemeet/credential`))
+}
+
+export async function saveWemeetCredential(payload: UpsertWemeetCredentialPayload): Promise<WemeetCredentialView> {
+  return unwrap<WemeetCredentialView>(await put(`${BASE}/wemeet/credential`, payload))
+}
+
+export async function testWemeetCredential(payload?: Partial<UpsertWemeetCredentialPayload>): Promise<WemeetTestResult> {
+  return unwrap<WemeetTestResult>(await post(`${BASE}/wemeet/test`, payload || {}))
 }

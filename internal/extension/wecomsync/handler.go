@@ -1,6 +1,7 @@
 package wecomsync
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -47,8 +48,8 @@ func (h *Handler) UpsertConfig(c *gin.Context) {
 		return
 	}
 	srcType := strings.ToLower(strings.TrimSpace(req.SourceType))
-	if srcType != SourceTypeMeeting && srcType != SourceTypeWeDrive {
-		writeErr(c, http.StatusBadRequest, "source_type must be meeting or wedrive")
+	if srcType != SourceTypeMeeting && srcType != SourceTypeWeDrive && srcType != SourceTypeWemeet {
+		writeErr(c, http.StatusBadRequest, "source_type must be meeting, wedrive, or wemeet")
 		return
 	}
 	if err := h.store.ValidateKBOwnership(ctx, tenantID, strings.TrimSpace(req.TargetKBID)); err != nil {
@@ -148,4 +149,140 @@ func (h *Handler) ListItems(c *gin.Context) {
 
 func writeErr(c *gin.Context, status int, msg string) {
 	c.JSON(status, gin.H{"success": false, "error": gin.H{"message": msg}})
+}
+
+// GetWemeetCredential 获取当前租户腾讯会议商业版/企业版凭证（脱敏视图）。
+func (h *Handler) GetWemeetCredential(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		writeErr(c, http.StatusUnauthorized, "tenant required")
+		return
+	}
+	view, err := h.service.GetWemeetCredentialView(ctx, tenantID)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": view})
+}
+
+// UpsertWemeetCredential 保存当前租户腾讯会议商业版/企业版凭证（加密存储 SecretKey / WebhookAESKey）。
+func (h *Handler) UpsertWemeetCredential(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		writeErr(c, http.StatusUnauthorized, "tenant required")
+		return
+	}
+	var req UpsertWemeetCredentialRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, http.StatusBadRequest, "invalid credential: "+err.Error())
+		return
+	}
+	actor, _ := types.UserIDFromContext(ctx)
+	if _, err := h.store.UpsertWemeetCredential(ctx, &WemeetCredential{
+		TenantID:       tenantID,
+		AppID:          req.AppID,
+		SdkID:          req.SdkID,
+		SecretID:       req.SecretID,
+		SecretKey:      req.SecretKey,
+		OperatorID:     req.OperatorID,
+		OperatorIDType: req.OperatorIDType,
+		APIBase:        req.APIBase,
+		WebhookToken:   req.WebhookToken,
+		WebhookAESKey:  req.WebhookAESKey,
+		UpdatedBy:      actor,
+	}); err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	view, err := h.service.GetWemeetCredentialView(ctx, tenantID)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": view})
+}
+
+// TestWemeetCredential 校验腾讯会议商业版/企业版 API 连通性。
+func (h *Handler) TestWemeetCredential(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		writeErr(c, http.StatusUnauthorized, "tenant required")
+		return
+	}
+	var req UpsertWemeetCredentialRequest
+	_ = c.ShouldBindJSON(&req)
+	res, err := h.service.TestWemeetConnection(ctx, tenantID, &req)
+	if err != nil {
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
+}
+
+// WemeetWebhookVerify 处理腾讯会议事件订阅 URL 校验（GET 请求）。
+func (h *Handler) WemeetWebhookVerify(c *gin.Context) {
+	sig := c.GetHeader("signature")
+	ts := c.GetHeader("timestamp")
+	nonce := c.GetHeader("nonce")
+	checkStr := c.Query("check_str")
+	if checkStr == "" {
+		c.String(http.StatusBadRequest, "missing check_str")
+		return
+	}
+	cred := h.service.MatchWemeetWebhookCredential(c.Request.Context(), ts, nonce, checkStr, sig)
+	if cred == nil {
+		c.String(http.StatusForbidden, "invalid signature")
+		return
+	}
+	if strings.TrimSpace(cred.WebhookAESKey) != "" {
+		plain, err := DecryptWemeetWebhookPayload(cred.WebhookAESKey, checkStr)
+		if err != nil {
+			c.String(http.StatusBadRequest, "decrypt failed")
+			return
+		}
+		c.String(http.StatusOK, string(plain))
+		return
+	}
+	c.String(http.StatusOK, checkStr)
+}
+
+// WemeetWebhookEvent 接收腾讯会议录制/转写完成事件推送并触发实时增量同步。
+func (h *Handler) WemeetWebhookEvent(c *gin.Context) {
+	sig := c.GetHeader("signature")
+	ts := c.GetHeader("timestamp")
+	nonce := c.GetHeader("nonce")
+	var body struct {
+		Data string `json:"data"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Data) == "" {
+		c.String(http.StatusBadRequest, "invalid webhook body")
+		return
+	}
+	cred := h.service.MatchWemeetWebhookCredential(c.Request.Context(), ts, nonce, body.Data, sig)
+	if cred == nil {
+		c.String(http.StatusForbidden, "invalid signature")
+		return
+	}
+	rawEvent := []byte(body.Data)
+	if strings.TrimSpace(cred.WebhookAESKey) != "" {
+		plain, err := DecryptWemeetWebhookPayload(cred.WebhookAESKey, body.Data)
+		if err != nil {
+			c.String(http.StatusBadRequest, "decrypt failed")
+			return
+		}
+		rawEvent = plain
+	}
+	var envelope struct {
+		Event string `json:"event"`
+	}
+	_ = json.Unmarshal(rawEvent, &envelope)
+	ev := strings.ToLower(strings.TrimSpace(envelope.Event))
+	if ev == "" || strings.Contains(ev, "recording") || strings.Contains(ev, "transcript") || strings.Contains(ev, "minutes") {
+		h.service.TriggerWemeetWebhookSync(cred.TenantID, ev)
+	}
+	c.String(http.StatusOK, "successfully received callback")
 }

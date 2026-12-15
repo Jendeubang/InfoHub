@@ -17,11 +17,12 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
-// Service 编排企微会议纪要与微盘文件的定时与手动增量同步。
+// Service 编排企微会议纪要、腾讯会议（商业版/企业版）与微盘文件的定时与手动增量同步。
 type Service struct {
-	store     *Store
-	knowledge interfaces.KnowledgeService
-	provider  WorkspaceProvider
+	store               *Store
+	knowledge           interfaces.KnowledgeService
+	provider            WorkspaceProvider
+	wemeetClientFactory func(cred WemeetCredential) *WemeetClient
 }
 
 func NewService(store *Store, knowledge interfaces.KnowledgeService, provider WorkspaceProvider) *Service {
@@ -29,9 +30,10 @@ func NewService(store *Store, knowledge interfaces.KnowledgeService, provider Wo
 		provider = DefaultProviderFromEnv()
 	}
 	return &Service{
-		store:     store,
-		knowledge: knowledge,
-		provider:  provider,
+		store:               store,
+		knowledge:           knowledge,
+		provider:            provider,
+		wemeetClientFactory: NewWemeetClient,
 	}
 }
 
@@ -110,6 +112,17 @@ func (s *Service) syncConfig(ctx context.Context, tenantID uint64, configID stri
 		docs, err = s.provider.FetchMeetings(ctx, cfg.LookbackHours)
 	case SourceTypeWeDrive:
 		docs, err = s.provider.FetchWeDriveFiles(ctx, cfg.SpaceID, cfg.FolderID, 50)
+	case SourceTypeWemeet:
+		cred, _, cErr := s.ResolveWemeetCredential(ctx, tenantID)
+		if cErr != nil {
+			err = cErr
+		} else if cred == nil || !cred.IsReady() {
+			err = fmt.Errorf("腾讯会议商业版/企业版凭证未配置，请先在页面配置 AppId / SecretId / SecretKey")
+		} else {
+			client := s.newWemeetClient(*cred)
+			// 策略的 space_id 字段可作为可选的主持人/操作者 userid 过滤覆盖项
+			docs, err = client.FetchRecordings(ctx, cfg.LookbackHours, cfg.SpaceID)
+		}
 	default:
 		err = fmt.Errorf("unsupported source_type: %s", cfg.SourceType)
 	}
@@ -300,4 +313,149 @@ func buildMultipartFileHeader(filename string, content []byte) (*multipart.FileH
 		return nil, fmt.Errorf("failed to build multipart file header")
 	}
 	return files[0], nil
+}
+
+func (s *Service) newWemeetClient(cred WemeetCredential) *WemeetClient {
+	if s.wemeetClientFactory != nil {
+		return s.wemeetClientFactory(cred)
+	}
+	return NewWemeetClient(cred)
+}
+
+// ResolveWemeetCredential 按「租户落库凭证 > 环境变量 WEMEET_*」解析生效的腾讯会议凭证。
+func (s *Service) ResolveWemeetCredential(ctx context.Context, tenantID uint64) (*WemeetCredential, string, error) {
+	if s.store != nil && tenantID > 0 {
+		cred, err := s.store.GetWemeetCredential(ctx, tenantID)
+		if err != nil {
+			return nil, "db", err
+		}
+		if cred != nil && cred.IsReady() {
+			return cred, "db", nil
+		}
+	}
+	if envCred := WemeetCredentialFromEnv(); envCred != nil && envCred.IsReady() {
+		envCred.TenantID = tenantID
+		return envCred, "env", nil
+	}
+	return nil, "none", nil
+}
+
+// GetWemeetCredentialView 返回供前端安全展示的脱敏凭证视图。
+func (s *Service) GetWemeetCredentialView(ctx context.Context, tenantID uint64) (*WemeetCredentialView, error) {
+	cred, source, err := s.ResolveWemeetCredential(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if cred == nil {
+		return &WemeetCredentialView{
+			Configured:     false,
+			Source:         "none",
+			OperatorIDType: 1,
+			APIBase:        DefaultWemeetAPIBase,
+		}, nil
+	}
+	var updatedAt *time.Time
+	if !cred.UpdatedAt.IsZero() {
+		t := cred.UpdatedAt
+		updatedAt = &t
+	}
+	return &WemeetCredentialView{
+		Configured:       cred.IsReady(),
+		Source:           source,
+		AppID:            cred.AppID,
+		SdkID:            cred.SdkID,
+		SecretID:         cred.SecretID,
+		HasSecretKey:     cred.SecretKey != "",
+		OperatorID:       cred.OperatorID,
+		OperatorIDType:   cred.EffectiveOperatorIDType(),
+		APIBase:          cred.EffectiveAPIBase(),
+		WebhookToken:     cred.WebhookToken,
+		HasWebhookAESKey: cred.WebhookAESKey != "",
+		UpdatedBy:        cred.UpdatedBy,
+		UpdatedAt:        updatedAt,
+	}, nil
+}
+
+// TestWemeetConnection 使用租户当前生效凭证（或临时传入待测试凭证）校验腾讯会议 API 连通性。
+func (s *Service) TestWemeetConnection(ctx context.Context, tenantID uint64, override *UpsertWemeetCredentialRequest) (*WemeetTestResult, error) {
+	cred, _, err := s.ResolveWemeetCredential(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var effective WemeetCredential
+	if cred != nil {
+		effective = *cred
+	}
+	if override != nil {
+		if v := strings.TrimSpace(override.AppID); v != "" {
+			effective.AppID = v
+		}
+		if v := strings.TrimSpace(override.SdkID); v != "" {
+			effective.SdkID = v
+		}
+		if v := strings.TrimSpace(override.SecretID); v != "" {
+			effective.SecretID = v
+		}
+		if v := strings.TrimSpace(override.SecretKey); v != "" {
+			effective.SecretKey = v
+		}
+		if v := strings.TrimSpace(override.OperatorID); v != "" {
+			effective.OperatorID = v
+		}
+		if override.OperatorIDType == 1 || override.OperatorIDType == 2 {
+			effective.OperatorIDType = override.OperatorIDType
+		}
+		if v := strings.TrimSpace(override.APIBase); v != "" {
+			effective.APIBase = v
+		}
+	}
+	if !effective.IsReady() {
+		return nil, fmt.Errorf("请填写完整的 AppId、SecretId 和 SecretKey 后再测试")
+	}
+	return s.newWemeetClient(effective).TestConnection(ctx)
+}
+
+// MatchWemeetWebhookCredential 遍历所有配置了 Webhook 的租户凭证及环境变量兜底，校验签名并返回命中的凭证。
+func (s *Service) MatchWemeetWebhookCredential(ctx context.Context, timestamp, nonce, data, signature string) *WemeetCredential {
+	if s.store != nil {
+		if list, err := s.store.ListWemeetWebhookCredentials(ctx); err == nil {
+			for i := range list {
+				if VerifyWemeetWebhookSignature(list[i].WebhookToken, timestamp, nonce, data, signature) {
+					matched := list[i]
+					return &matched
+				}
+			}
+		}
+	}
+	if envCred := WemeetCredentialFromEnv(); envCred != nil && envCred.WebhookToken != "" {
+		if VerifyWemeetWebhookSignature(envCred.WebhookToken, timestamp, nonce, data, signature) {
+			return envCred
+		}
+	}
+	return nil
+}
+
+// TriggerWemeetWebhookSync 收到腾讯会议录制/转写完成事件后，异步触发对应租户下全部已启用 wemeet 策略的增量同步。
+func (s *Service) TriggerWemeetWebhookSync(tenantID uint64, eventName string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		configs, err := s.store.ListConfigs(ctx, tenantID, true)
+		if err != nil {
+			logger.Warnf(ctx, "[WemeetWebhook] list configs failed tenant=%d err=%v", tenantID, err)
+			return
+		}
+		for _, cfg := range configs {
+			if cfg.SourceType != SourceTypeWemeet {
+				continue
+			}
+			tCtx := context.WithValue(ctx, types.TenantIDContextKey, cfg.TenantID)
+			if res, sErr := s.syncConfig(tCtx, cfg.TenantID, cfg.ID, false); sErr != nil {
+				logger.Warnf(ctx, "[WemeetWebhook] event=%s sync config=%s failed: %v", eventName, cfg.ID, sErr)
+			} else {
+				logger.Infof(ctx, "[WemeetWebhook] event=%s sync config=%s done fetched=%d created=%d skipped=%d",
+					eventName, cfg.ID, res.Fetched, res.Created, res.Skipped)
+			}
+		}
+	}()
 }

@@ -137,7 +137,7 @@ SYSTEM_SIGNING_KEY="$(gen_hex 32)"
 ASR_TOKEN="$(gen_hex 24)"
 SIDECAR_TOKEN="$(gen_hex 24)"
 
-SSRF_EXTRA="searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio,host.docker.internal,openws.work.weixin.qq.com,qyapi.weixin.qq.com,asr,wecom-cli"
+SSRF_EXTRA="searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio,host.docker.internal,openws.work.weixin.qq.com,qyapi.weixin.qq.com,api.meeting.qq.com,asr,wecom-cli"
 [[ -n "${CLOUD_WHITELIST}" ]] && SSRF_EXTRA="${SSRF_EXTRA},${CLOUD_WHITELIST}"
 
 OAUTH_CALLBACK=""

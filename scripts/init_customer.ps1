@@ -170,7 +170,7 @@ $rawLines = [System.IO.File]::ReadAllLines($TemplatePath, [System.Text.UTF8Encod
 $lines = New-Object System.Collections.Generic.List[string]
 foreach ($l in $rawLines) { $lines.Add($l) }
 
-$ssrfExtra = "searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio,host.docker.internal,openws.work.weixin.qq.com,qyapi.weixin.qq.com,asr,wecom-cli"
+$ssrfExtra = "searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio,host.docker.internal,openws.work.weixin.qq.com,qyapi.weixin.qq.com,api.meeting.qq.com,asr,wecom-cli"
 if (-not [string]::IsNullOrWhiteSpace($CloudWhitelistDomains)) {
     $ssrfExtra = "$ssrfExtra,$CloudWhitelistDomains"
 }

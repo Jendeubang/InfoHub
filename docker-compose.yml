@@ -1,6 +1,6 @@
 services:
   frontend:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-ui:${INFOHUB_VERSION:-0.1.4}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-ui:${INFOHUB_VERSION:-0.1.5}
     # Multi-stage Dockerfile builds dist inside the image (no host npm required).
     # Optional: NPM_REGISTRY=https://registry.npmmirror.com docker compose build frontend
     # VITE_FRONTEND_COMMIT: start_all.sh / make docker-build-frontend inject git;
@@ -37,7 +37,7 @@ services:
     cpus: ${FRONTEND_CPU_LIMIT:-1.0}
 
   app:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-app:${INFOHUB_VERSION:-0.1.4}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-app:${INFOHUB_VERSION:-0.1.5}
     build:
       context: .
       dockerfile: docker/Dockerfile.app
@@ -498,7 +498,7 @@ services:
   # Sandbox 镜像：仅用于 build/pull，非常驻。Docker 沙箱默认关闭，需
   # WEKNORA_SANDBOX_DOCKER_ENABLED=true 并挂载 docker.sock 后，app 才会按会话创建容器。
   sandbox:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-sandbox:${INFOHUB_VERSION:-0.1.4}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-sandbox:${INFOHUB_VERSION:-0.1.5}
     container_name: WeKnora-sandbox
     build:
       context: .
@@ -1160,7 +1160,7 @@ services:
       - full
 
   asr:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-asr:${INFOHUB_VERSION:-0.1.4}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-asr:${INFOHUB_VERSION:-0.1.5}
     build:
       context: .
       dockerfile: docker/Dockerfile.asr
@@ -1191,7 +1191,7 @@ services:
       - full
 
   wecom-cli:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-wecom-cli:${INFOHUB_VERSION:-0.1.4}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-wecom-cli:${INFOHUB_VERSION:-0.1.5}
     build:
       context: .
       dockerfile: docker/Dockerfile.wecom-cli

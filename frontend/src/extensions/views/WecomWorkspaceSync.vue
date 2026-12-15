@@ -2,8 +2,8 @@
   <div class="wecom-sync-page">
     <header class="page-header">
       <div>
-        <h2>企微办公空间同步（会议纪要 / 微盘）</h2>
-        <p>通过容器化 wecom-cli Sidecar 自动增量同步企微会议纪要、转写原文与微盘受控文档至指定部门知识库。</p>
+        <h2>会议与微盘同步（企微会议 / 腾讯会议 / 微盘）</h2>
+        <p>自动增量同步企业微信会议纪要、独立版腾讯会议（商业版/企业版）云录制与智能纪要，以及企微微盘文档至指定知识库。</p>
       </div>
       <t-space>
         <t-button theme="default" @click="refreshAll">刷新</t-button>
@@ -20,8 +20,8 @@
         <t-card class="panel">
           <t-table :data="configs" :columns="configColumns" row-key="id" :loading="loadingConfigs">
             <template #source_type="{ row }">
-              <t-tag :theme="row.source_type === 'meeting' ? 'primary' : 'success'" variant="light">
-                {{ row.source_type === 'meeting' ? '会议纪要' : '微盘目录' }}
+              <t-tag :theme="sourceTypeTheme(row.source_type)" variant="light">
+                {{ sourceTypeLabel(row.source_type) }}
               </t-tag>
             </template>
             <template #target_kb_id="{ row }">
@@ -61,8 +61,8 @@
         <t-card class="panel">
           <t-table :data="items" :columns="itemColumns" row-key="id" :loading="loadingItems">
             <template #source_type="{ row }">
-              <t-tag :theme="row.source_type === 'meeting' ? 'primary' : 'success'" variant="light">
-                {{ row.source_type === 'meeting' ? '会议纪要' : '微盘文件' }}
+              <t-tag :theme="sourceTypeTheme(row.source_type)" variant="light">
+                {{ sourceTypeLabel(row.source_type) }}
               </t-tag>
             </template>
             <template #target_kb_id="{ row }">
@@ -99,6 +99,95 @@
           </t-table>
         </t-card>
       </t-tab-panel>
+
+      <t-tab-panel value="wemeet" label="腾讯会议凭证（商业版/企业版）">
+        <t-card class="panel" :loading="loadingWemeet">
+          <div class="wemeet-cred-header">
+            <div>
+              <h3>腾讯会议 REST API 直连凭证</h3>
+              <p class="sub-text">
+                支持独立版腾讯会议 App（商业版 / 企业版）云录制、AI 智能纪要与发言转写全文自动沉淀。
+                请在腾讯会议管理后台「高级 → REST API / 自建应用」获取以下参数，SecretKey 将经 AES-256-GCM 加密落盘存储。
+              </p>
+            </div>
+            <t-tag :theme="wemeetView?.configured ? 'success' : 'warning'" variant="light">
+              {{
+                wemeetView?.configured
+                  ? wemeetView.source === 'env'
+                    ? '已就绪（环境变量）'
+                    : '已就绪（已加密保存）'
+                  : '尚未配置'
+              }}
+            </t-tag>
+          </div>
+
+          <t-form :data="wemeetForm" label-width="150px" class="wemeet-form">
+            <t-form-item label="企业 ID (AppId)" required>
+              <t-input v-model="wemeetForm.app_id" placeholder="腾讯会议管理后台获取的企业 AppId" />
+            </t-form-item>
+            <t-form-item label="应用 ID (SdkId)">
+              <t-input v-model="wemeetForm.sdk_id" placeholder="自建应用 SdkId（有则必填，无则留空）" />
+            </t-form-item>
+            <t-form-item label="SecretId (X-TC-Key)" required>
+              <t-input v-model="wemeetForm.secret_id" placeholder="REST API 的 SecretId" />
+            </t-form-item>
+            <t-form-item label="SecretKey" :required="!wemeetView?.has_secret_key">
+              <t-input
+                v-model="wemeetForm.secret_key"
+                type="password"
+                :placeholder="wemeetView?.has_secret_key ? '已加密保存（留空则保持原密钥不变）' : '请输入 REST API SecretKey'"
+              />
+            </t-form-item>
+            <t-form-item
+              label="默认操作者 ID"
+              help="用于查询云录制列表与智能纪要权限（一般填写管理员的腾讯会议 userid）"
+            >
+              <t-input v-model="wemeetForm.operator_id" placeholder="例如：admin 或企业成员 userid" />
+            </t-form-item>
+            <t-form-item label="操作者 ID 类型">
+              <t-radio-group v-model="wemeetForm.operator_id_type">
+                <t-radio :value="1">企业用户 userid (1)</t-radio>
+                <t-radio :value="2">OpenID (2)</t-radio>
+              </t-radio-group>
+            </t-form-item>
+            <t-form-item label="API 网关地址">
+              <t-input v-model="wemeetForm.api_base" placeholder="https://api.meeting.qq.com" />
+            </t-form-item>
+
+            <t-divider align="left">事件订阅 Webhook（可选，开启后散会生成纪要秒级自动入库）</t-divider>
+            <t-form-item label="Webhook 回调地址">
+              <div class="webhook-url-row">
+                <t-input :value="wemeetWebhookUrl" readonly />
+                <t-button variant="outline" size="small" @click="copyWebhookUrl">复制</t-button>
+              </div>
+            </t-form-item>
+            <t-form-item label="Webhook Token">
+              <t-input v-model="wemeetForm.webhook_token" placeholder="腾讯会议后台事件订阅里配置的 Token（可选）" />
+            </t-form-item>
+            <t-form-item label="EncodingAESKey">
+              <t-input
+                v-model="wemeetForm.webhook_aes_key"
+                type="password"
+                :placeholder="wemeetView?.has_webhook_aes_key ? '已加密保存（留空保持不变）' : '43 位回调加解密密钥（可选）'"
+              />
+            </t-form-item>
+
+            <t-form-item>
+              <t-space>
+                <t-button theme="primary" :loading="savingWemeet" @click="saveWemeet">保存加密凭证</t-button>
+                <t-button variant="outline" :loading="testingWemeet" @click="testWemeet">测试连通性</t-button>
+              </t-space>
+            </t-form-item>
+          </t-form>
+
+          <t-alert
+            v-if="wemeetTestMsg"
+            :theme="wemeetTestOk ? 'success' : 'error'"
+            :message="wemeetTestMsg"
+            class="wemeet-test-alert"
+          />
+        </t-card>
+      </t-tab-panel>
     </t-tabs>
 
     <t-dialog
@@ -107,12 +196,23 @@
       :confirm-btn="{ content: '保存策略', loading: saving }"
       @confirm="saveConfig"
     >
-      <t-form :data="form" label-width="115px">
+      <t-alert
+        v-if="form.source_type === 'wemeet' && !wemeetView?.configured"
+        theme="warning"
+        class="dialog-warn"
+      >
+        尚未配置腾讯会议商业版/企业版凭证，保存后请先前往
+        <t-link theme="primary" @click="jumpToWemeetTab">「腾讯会议凭证」</t-link>
+        填入 AppId / SecretId / SecretKey 并测试连通性。
+      </t-alert>
+
+      <t-form :data="form" label-width="120px">
         <t-form-item label="策略名称" required>
-          <t-input v-model="form.name" placeholder="例如：研发周例会纪要同步" />
+          <t-input v-model="form.name" placeholder="例如：腾讯会议研发周例会沉淀" />
         </t-form-item>
         <t-form-item label="同步来源" required>
           <t-select v-model="form.source_type">
+            <t-option value="wemeet" label="腾讯会议（商业版/企业版）云录制与智能纪要" />
             <t-option value="meeting" label="企微会议纪要与转写原文" />
             <t-option value="wedrive" label="企微微盘指定空间/目录" />
           </t-select>
@@ -132,8 +232,15 @@
             />
           </t-select>
         </t-form-item>
-        <t-form-item v-if="form.source_type === 'meeting'" label="回溯窗口(时)">
+        <t-form-item v-if="form.source_type === 'meeting' || form.source_type === 'wemeet'" label="回溯窗口(时)">
           <t-input-number v-model="form.lookback_hours" :min="1" :max="720" theme="normal" />
+        </t-form-item>
+        <t-form-item
+          v-if="form.source_type === 'wemeet'"
+          label="指定操作者 ID"
+          help="可选：填指定主持人 userid 仅同步其名下会议；留空按默认凭证范围同步"
+        >
+          <t-input v-model="form.space_id" placeholder="留空使用默认操作者 / 企业范围" />
         </t-form-item>
         <t-form-item v-if="form.source_type === 'wedrive'" label="微盘空间 ID">
           <t-input v-model="form.space_id" placeholder="企微微盘 space_id（留空同步默认空间）" />
@@ -161,11 +268,15 @@ import { SENSITIVITY_LEVELS, getSensitivityMeta, type SensitivityLevel } from '@
 import { listKBs, type KBItem } from '@/extensions/api/doc-governance'
 import {
   deleteWecomSyncConfig,
+  getWemeetCredential,
   listWecomSyncConfigs,
   listWecomSyncItems,
   reparseKnowledgeDoc,
+  saveWemeetCredential,
+  testWemeetCredential,
   triggerWecomSync,
   upsertWecomSyncConfig,
+  type WemeetCredentialView,
   type WecomSourceType,
   type WecomSyncConfig,
   type WecomSyncItem,
@@ -181,6 +292,31 @@ const modalVisible = ref(false)
 const saving = ref(false)
 const editingId = ref('')
 
+// 腾讯会议商业版/企业版凭证状态
+const wemeetView = ref<WemeetCredentialView | null>(null)
+const loadingWemeet = ref(false)
+const savingWemeet = ref(false)
+const testingWemeet = ref(false)
+const wemeetTestMsg = ref('')
+const wemeetTestOk = ref(false)
+
+const wemeetForm = reactive({
+  app_id: '',
+  sdk_id: '',
+  secret_id: '',
+  secret_key: '',
+  operator_id: '',
+  operator_id_type: 1,
+  api_base: 'https://api.meeting.qq.com',
+  webhook_token: '',
+  webhook_aes_key: '',
+})
+
+const wemeetWebhookUrl = computed(() => {
+  if (typeof window === 'undefined') return '/api/v1/ext/wecom-workspace/wemeet/webhook'
+  return `${window.location.origin}/api/v1/ext/wecom-workspace/wemeet/webhook`
+})
+
 const form = reactive<{
   name: string
   source_type: WecomSourceType
@@ -193,7 +329,7 @@ const form = reactive<{
   enabled: boolean
 }>({
   name: '',
-  source_type: 'meeting',
+  source_type: 'wemeet',
   target_kb_id: '',
   sensitivity_level: 'SENSITIVE',
   space_id: '',
@@ -208,6 +344,18 @@ const kbNameMap = computed(() => {
   kbList.value.forEach((kb) => m.set(kb.id, kb.name))
   return m
 })
+
+function sourceTypeLabel(st: WecomSourceType | string) {
+  if (st === 'wemeet') return '腾讯会议'
+  if (st === 'meeting') return '企微会议'
+  return '企微微盘'
+}
+
+function sourceTypeTheme(st: WecomSourceType | string): 'primary' | 'warning' | 'success' {
+  if (st === 'wemeet') return 'warning'
+  if (st === 'meeting') return 'primary'
+  return 'success'
+}
 
 const configColumns = computed(() => [
   { colKey: 'name', title: '策略名称', width: 170, ellipsis: true },
@@ -262,8 +410,102 @@ async function loadItems() {
   }
 }
 
+async function loadWemeet() {
+  loadingWemeet.value = true
+  try {
+    const v = await getWemeetCredential()
+    wemeetView.value = v
+    wemeetForm.app_id = v.app_id || ''
+    wemeetForm.sdk_id = v.sdk_id || ''
+    wemeetForm.secret_id = v.secret_id || ''
+    wemeetForm.secret_key = ''
+    wemeetForm.operator_id = v.operator_id || ''
+    wemeetForm.operator_id_type = v.operator_id_type || 1
+    wemeetForm.api_base = v.api_base || 'https://api.meeting.qq.com'
+    wemeetForm.webhook_token = v.webhook_token || ''
+    wemeetForm.webhook_aes_key = ''
+  } catch {
+    wemeetView.value = null
+  } finally {
+    loadingWemeet.value = false
+  }
+}
+
 async function refreshAll() {
-  await Promise.all([loadKBs(), loadConfigs(), loadItems()])
+  await Promise.all([loadKBs(), loadConfigs(), loadItems(), loadWemeet()])
+}
+
+function jumpToWemeetTab() {
+  modalVisible.value = false
+  activeTab.value = 'wemeet'
+}
+
+async function copyWebhookUrl() {
+  try {
+    await navigator.clipboard.writeText(wemeetWebhookUrl.value)
+    MessagePlugin.success('回调地址已复制')
+  } catch {
+    MessagePlugin.warning('复制失败，请手动选中复制')
+  }
+}
+
+async function saveWemeet() {
+  if (!wemeetForm.app_id.trim() || !wemeetForm.secret_id.trim()) {
+    MessagePlugin.warning('请填写企业 AppId 和 SecretId')
+    return
+  }
+  if (!wemeetView.value?.has_secret_key && !wemeetForm.secret_key.trim()) {
+    MessagePlugin.warning('首次配置请填写 SecretKey')
+    return
+  }
+  savingWemeet.value = true
+  wemeetTestMsg.value = ''
+  try {
+    const v = await saveWemeetCredential({
+      app_id: wemeetForm.app_id.trim(),
+      sdk_id: wemeetForm.sdk_id.trim(),
+      secret_id: wemeetForm.secret_id.trim(),
+      secret_key: wemeetForm.secret_key.trim(),
+      operator_id: wemeetForm.operator_id.trim(),
+      operator_id_type: wemeetForm.operator_id_type,
+      api_base: wemeetForm.api_base.trim(),
+      webhook_token: wemeetForm.webhook_token.trim(),
+      webhook_aes_key: wemeetForm.webhook_aes_key.trim(),
+    })
+    wemeetView.value = v
+    wemeetForm.secret_key = ''
+    wemeetForm.webhook_aes_key = ''
+    MessagePlugin.success('腾讯会议凭证已加密保存')
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '保存腾讯会议凭证失败')
+  } finally {
+    savingWemeet.value = false
+  }
+}
+
+async function testWemeet() {
+  testingWemeet.value = true
+  wemeetTestMsg.value = ''
+  try {
+    const res = await testWemeetCredential({
+      app_id: wemeetForm.app_id.trim(),
+      sdk_id: wemeetForm.sdk_id.trim(),
+      secret_id: wemeetForm.secret_id.trim(),
+      secret_key: wemeetForm.secret_key.trim(),
+      operator_id: wemeetForm.operator_id.trim(),
+      operator_id_type: wemeetForm.operator_id_type,
+      api_base: wemeetForm.api_base.trim(),
+    })
+    wemeetTestOk.value = Boolean(res.ok)
+    wemeetTestMsg.value = res.message || '腾讯会议接口连通正常'
+    MessagePlugin.success(wemeetTestMsg.value)
+  } catch (e: any) {
+    wemeetTestOk.value = false
+    wemeetTestMsg.value = e?.message || '连通性测试失败，请检查 AppId / SecretId / SecretKey 与网络放行'
+    MessagePlugin.error(wemeetTestMsg.value)
+  } finally {
+    testingWemeet.value = false
+  }
 }
 
 function openModal(row?: WecomSyncConfig) {
@@ -281,7 +523,7 @@ function openModal(row?: WecomSyncConfig) {
   } else {
     editingId.value = ''
     form.name = ''
-    form.source_type = 'meeting'
+    form.source_type = 'wemeet'
     form.target_kb_id = kbList.value[0]?.id || ''
     form.sensitivity_level = 'SENSITIVE'
     form.space_id = ''
@@ -392,4 +634,10 @@ useAssistantPageContext(() => ({
 .panel { margin-bottom: 16px; }
 .sync-status-cell { display: flex; flex-direction: column; gap: 2px; }
 .sub-text { color: var(--td-text-color-secondary); font-size: 12px; }
+.wemeet-cred-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+.wemeet-cred-header h3 { margin: 0 0 6px; font-size: 16px; }
+.wemeet-form { max-width: 720px; }
+.webhook-url-row { display: flex; gap: 8px; width: 100%; align-items: center; }
+.wemeet-test-alert { margin-top: 16px; max-width: 720px; }
+.dialog-warn { margin-bottom: 14px; }
 </style>

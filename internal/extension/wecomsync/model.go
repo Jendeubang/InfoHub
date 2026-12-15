@@ -15,6 +15,7 @@ import (
 const (
 	SourceTypeMeeting = "meeting"
 	SourceTypeWeDrive = "wedrive"
+	SourceTypeWemeet  = "wemeet"
 
 	ItemStatusSynced = "synced"
 	ItemStatusFailed = "failed"

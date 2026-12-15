@@ -642,7 +642,7 @@ export default {
     observability: '系統監控',
     auditConsole: '日誌稽核',
     hybridRouting: '混合部署路由',
-    wecomWorkspace: '企微會議與微盤',
+    wecomWorkspace: '會議與微盤',
     lexiangSync: '樂享同步',
     chatCapture: '群聊沉澱',
     imageSearch: '以圖搜圖',

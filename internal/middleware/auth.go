@@ -58,6 +58,8 @@ var noAuthAPI = map[string][]string{
 	"/api/v1/ext/wecom/oauth/callback": {"GET"},
 	// Ops backup/cron alert webhook: authenticated via constant-time X-Ops-Token in handler.
 	"/api/v1/ext/ops/notify-alert": {"POST"},
+	// Tencent Meeting Enterprise/Business webhook: authenticated via SHA1 signature + EncodingAESKey in handler.
+	"/api/v1/ext/wecom-workspace/wemeet/webhook": {"GET", "POST"},
 	// MCP OAuth provider redirect: the third-party authorization server
 	// redirects the browser here without a WeKnora bearer token. The request
 	// is authenticated by the opaque, single-use `state` parameter instead.

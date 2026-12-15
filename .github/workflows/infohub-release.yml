@@ -71,6 +71,7 @@ jobs:
             ./internal/extension/qafeedback/... \
             ./internal/extension/wecomnotify/... \
             ./internal/extension/wecom/... \
+            ./internal/extension/wecomsync/... \
             ./internal/extension/registry/...
 
       - name: Run enterprise eval runner unit tests

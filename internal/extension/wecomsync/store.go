@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/utils"
 )
 
 var ErrConfigNotFound = errors.New("wecom workspace sync config not found")
@@ -22,7 +23,7 @@ type Store struct {
 
 func NewStore(db *gorm.DB) *Store {
 	if db != nil && db.Dialector.Name() == "sqlite" {
-		_ = db.AutoMigrate(&SyncConfig{}, &SyncItem{})
+		_ = db.AutoMigrate(&SyncConfig{}, &SyncItem{}, &WemeetCredential{})
 	}
 	return &Store{db: db}
 }
@@ -309,4 +310,123 @@ func (s *Store) ApplyDocGovernanceMetadata(
 	_ = s.db.WithContext(ctx).Table("doc_lifecycle").
 		Where("tenant_id = ? AND knowledge_id = ?", tenantID, knowledgeID).
 		Updates(updates).Error
+}
+
+// GetWemeetCredential 读取指定租户落库的腾讯会议商业版/企业版凭证（自动解密 SecretKey / WebhookAESKey）。
+func (s *Store) GetWemeetCredential(ctx context.Context, tenantID uint64) (*WemeetCredential, error) {
+	if s.db == nil || tenantID == 0 {
+		return nil, nil
+	}
+	var cred WemeetCredential
+	err := s.db.WithContext(ctx).Where("tenant_id = ?", tenantID).First(&cred).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	aesKey := utils.GetAESKey()
+	if cred.SecretKey != "" {
+		if plain, dErr := utils.DecryptAESGCM(cred.SecretKey, aesKey); dErr == nil {
+			cred.SecretKey = plain
+		} else {
+			return nil, fmt.Errorf("解密腾讯会议 SecretKey 失败（请检查 SYSTEM_AES_KEY）: %w", dErr)
+		}
+	}
+	if cred.WebhookAESKey != "" {
+		if plain, dErr := utils.DecryptAESGCM(cred.WebhookAESKey, aesKey); dErr == nil {
+			cred.WebhookAESKey = plain
+		} else {
+			return nil, fmt.Errorf("解密腾讯会议 WebhookAESKey 失败（请检查 SYSTEM_AES_KEY）: %w", dErr)
+		}
+	}
+	return &cred, nil
+}
+
+// UpsertWemeetCredential 保存租户级腾讯会议商业版/企业版凭证；
+// 若请求未传 SecretKey 或 WebhookAESKey 且库中已有值，则保留已有加密密钥（便于仅修改 AppId / OperatorID）。
+func (s *Store) UpsertWemeetCredential(ctx context.Context, cred *WemeetCredential) (*WemeetCredential, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("wecomsync: nil database")
+	}
+	if cred == nil || cred.TenantID == 0 {
+		return nil, fmt.Errorf("tenant_id is required")
+	}
+	existing, _ := s.GetWemeetCredential(ctx, cred.TenantID)
+	plainSecret := strings.TrimSpace(cred.SecretKey)
+	if plainSecret == "" && existing != nil {
+		plainSecret = existing.SecretKey
+	}
+	plainWebhookAES := strings.TrimSpace(cred.WebhookAESKey)
+	if plainWebhookAES == "" && existing != nil {
+		plainWebhookAES = existing.WebhookAESKey
+	}
+	if strings.TrimSpace(cred.AppID) == "" || strings.TrimSpace(cred.SecretID) == "" || plainSecret == "" {
+		return nil, fmt.Errorf("app_id、secret_id、secret_key 不能为空")
+	}
+
+	aesKey := utils.GetAESKey()
+	encSecret, err := utils.EncryptAESGCM(plainSecret, aesKey)
+	if err != nil {
+		return nil, fmt.Errorf("加密 SecretKey 失败: %w", err)
+	}
+	encWebhookAES, err := utils.EncryptAESGCM(plainWebhookAES, aesKey)
+	if err != nil {
+		return nil, fmt.Errorf("加密 WebhookAESKey 失败: %w", err)
+	}
+
+	opType := cred.OperatorIDType
+	if opType != 2 {
+		opType = 1
+	}
+	stored := &WemeetCredential{
+		TenantID:       cred.TenantID,
+		AppID:          strings.TrimSpace(cred.AppID),
+		SdkID:          strings.TrimSpace(cred.SdkID),
+		SecretID:       strings.TrimSpace(cred.SecretID),
+		SecretKey:      encSecret,
+		OperatorID:     strings.TrimSpace(cred.OperatorID),
+		OperatorIDType: opType,
+		APIBase:        strings.TrimSpace(cred.APIBase),
+		WebhookToken:   strings.TrimSpace(cred.WebhookToken),
+		WebhookAESKey:  encWebhookAES,
+		UpdatedBy:      strings.TrimSpace(cred.UpdatedBy),
+		UpdatedAt:      time.Now().UTC(),
+	}
+	if err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "tenant_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"app_id", "sdk_id", "secret_id", "secret_key",
+			"operator_id", "operator_id_type", "api_base",
+			"webhook_token", "webhook_aes_key", "updated_by", "updated_at",
+		}),
+	}).Create(stored).Error; err != nil {
+		return nil, err
+	}
+	return s.GetWemeetCredential(ctx, cred.TenantID)
+}
+
+// ListWemeetWebhookCredentials 列出配置了 WebhookToken 的租户凭证，供事件回调签名匹配。
+func (s *Store) ListWemeetWebhookCredentials(ctx context.Context) ([]WemeetCredential, error) {
+	if s.db == nil {
+		return nil, nil
+	}
+	var rows []WemeetCredential
+	if err := s.db.WithContext(ctx).Where("webhook_token <> ''").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	aesKey := utils.GetAESKey()
+	for i := range rows {
+		if rows[i].WebhookAESKey != "" {
+			if plain, err := utils.DecryptAESGCM(rows[i].WebhookAESKey, aesKey); err == nil {
+				rows[i].WebhookAESKey = plain
+			}
+		}
+		if rows[i].SecretKey != "" {
+			if plain, err := utils.DecryptAESGCM(rows[i].SecretKey, aesKey); err == nil {
+				rows[i].SecretKey = plain
+			}
+		}
+	}
+	return rows, nil
 }
