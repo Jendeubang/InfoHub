@@ -84,14 +84,24 @@ func (r *Repository) UpsertUsers(ctx context.Context, users []User, at time.Time
 				return fmt.Errorf("lookup user %s: %w", u.UserID, e)
 			}
 
-			// 替换部门关系（以企微通讯录为准）
+			// 替换部门关系（以企微通讯录为准，去重并防御重复主键冲突）
 			if e := tx.Table("user_dept_map").Where("user_id = ?", userPK).
 				Delete(&map[string]any{}).Error; e != nil {
 				return fmt.Errorf("clear dept map %s: %w", u.UserID, e)
 			}
-			for i, deptID := range u.Department {
-				primary := i == 0
-				if e := tx.Table("user_dept_map").Create(&map[string]any{
+			seenDept := make(map[int64]struct{}, len(u.Department))
+			idx := 0
+			for _, deptID := range u.Department {
+				if _, dup := seenDept[deptID]; dup {
+					continue
+				}
+				seenDept[deptID] = struct{}{}
+				primary := idx == 0
+				idx++
+				if e := tx.Table("user_dept_map").Clauses(clause.OnConflict{
+					Columns:   []clause.Column{{Name: "user_id"}, {Name: "dept_id"}},
+					DoNothing: true,
+				}).Create(&map[string]any{
 					"user_id":    userPK,
 					"dept_id":    deptID,
 					"is_primary": primary,

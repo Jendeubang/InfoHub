@@ -97,9 +97,23 @@ func (s *SyncService) SyncOnce(ctx context.Context) (*SyncStats, error) {
 			return nil, fmt.Errorf("list users dept=%d: %w", d.DeptID, err)
 		}
 		for _, u := range users {
-			// 同一用户出现在多个部门时合并其部门关系
+			// 同一用户出现在父子部门或多个部门时合并并去重其部门关系
 			if prev, ok := seen[u.UserID]; ok {
-				u.Department = append(prev.Department, u.Department...)
+				merged := make([]int64, 0, len(prev.Department)+len(u.Department))
+				exist := make(map[int64]struct{}, len(prev.Department)+len(u.Department))
+				for _, id := range prev.Department {
+					if _, dup := exist[id]; !dup {
+						exist[id] = struct{}{}
+						merged = append(merged, id)
+					}
+				}
+				for _, id := range u.Department {
+					if _, dup := exist[id]; !dup {
+						exist[id] = struct{}{}
+						merged = append(merged, id)
+					}
+				}
+				u.Department = merged
 			}
 			seen[u.UserID] = u
 		}
