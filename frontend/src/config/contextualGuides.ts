@@ -135,7 +135,19 @@ export const CONTEXTUAL_GUIDE_TOURS: Record<ContextualGuideTourId, ContextualGui
   },
 }
 
+export function isAutoGuideEnabled(): boolean {
+  if (typeof window === 'undefined') return true
+  const runtimeCfg = (window as Window & {
+    __RUNTIME_CONFIG__?: { AUTO_GUIDE_ENABLED?: boolean }
+  }).__RUNTIME_CONFIG__
+  if (runtimeCfg && runtimeCfg.AUTO_GUIDE_ENABLED === false) {
+    return false
+  }
+  return true
+}
+
 export function isContextualGuideDone(tourId: ContextualGuideTourId): boolean {
+  if (!isAutoGuideEnabled()) return true
   return localStorage.getItem(CONTEXTUAL_GUIDE_TOURS[tourId].storageKey) === '1'
 }
 
@@ -148,6 +160,7 @@ export function markContextualGuideDone(tourId: ContextualGuideTourId) {
 }
 
 export function isGlobalUserGuideDone(): boolean {
+  if (!isAutoGuideEnabled()) return true
   // Page-specific tours wait until both the original tour and the new entry
   // introduction finish, so upgrading users never get two spotlight overlays.
   return localStorage.getItem(GLOBAL_USER_GUIDE_KEY) === '1'

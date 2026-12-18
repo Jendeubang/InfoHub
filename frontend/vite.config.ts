@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
+import JavaScriptObfuscator from 'javascript-obfuscator'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
@@ -14,7 +15,11 @@ const require = createRequire(import.meta.url)
 const pkg = require('./package.json') as { version?: string }
 const FRONTEND_VERSION = pkg.version ?? 'unknown'
 
-function resolveFrontendCommit(): string {
+function resolveFrontendCommit(isProd: boolean): string {
+  // 生产环境默认不向公网前端暴露真实 Git Commit ID
+  if (isProd && process.env.VITE_EXPOSE_COMMIT !== 'true') {
+    return 'release'
+  }
   const fromEnv = process.env.VITE_FRONTEND_COMMIT || process.env.GITHUB_SHA
   if (fromEnv) {
     return fromEnv.slice(0, 7)
@@ -28,7 +33,40 @@ function resolveFrontendCommit(): string {
   }
 }
 
-const FRONTEND_COMMIT = resolveFrontendCommit()
+/** 仅对自有业务 JS chunk 执行轻量混淆（跳过第三方 vendor 与超大依赖包，兼顾防扒与加载性能）。 */
+function obfuscateAppChunks(enabled: boolean): Plugin {
+  return {
+    name: 'obfuscate-app-chunks',
+    apply: 'build',
+    renderChunk(code, chunk) {
+      if (!enabled) return null
+      if (!chunk.fileName.endsWith('.js')) return null
+      if (chunk.fileName.includes('vendor-')) return null
+      const moduleIds = Object.keys(chunk.modules || {})
+      const hasAppModule = moduleIds.some(
+        (id) => !id.includes('node_modules') && !id.startsWith('\0'),
+      )
+      if (!hasAppModule || code.length > 600_000) return null
+      const result = JavaScriptObfuscator.obfuscate(code, {
+        compact: true,
+        identifierNamesGenerator: 'hexadecimal',
+        renameGlobals: false,
+        stringArray: true,
+        stringArrayEncoding: ['base64'],
+        stringArrayThreshold: 0.75,
+        splitStrings: true,
+        splitStringsChunkLength: 10,
+        transformObjectKeys: false,
+        controlFlowFlattening: false,
+        deadCodeInjection: false,
+        selfDefending: false,
+        disableConsoleOutput: false,
+        unicodeEscapeSequence: false,
+      })
+      return { code: result.getObfuscatedCode(), map: null }
+    },
+  }
+}
 
 /** Dev parity with nginx: serve embed.html for /embed/:channelId (not the main SPA). */
 function embedHtmlDevFallback(): Plugin {
@@ -88,13 +126,20 @@ function pdfJsWasmAssets(): Plugin {
   }
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const isProd = mode === 'production'
+  const obfuscateEnabled = isProd && process.env.VITE_OBFUSCATE !== 'false'
+  const frontendCommit = resolveFrontendCommit(isProd)
+
+  return {
   base: process.env.VITE_BASE_PATH || '/',
   define: {
     __FRONTEND_VERSION__: JSON.stringify(FRONTEND_VERSION),
-    __FRONTEND_COMMIT__: JSON.stringify(FRONTEND_COMMIT),
+    __FRONTEND_COMMIT__: JSON.stringify(frontendCommit),
   },
+  esbuild: isProd ? { drop: ['console', 'debugger'] } : undefined,
   build: {
+    sourcemap: false,
     modulePreload: {
       resolveDependencies(_filename, deps, { hostId }) {
         // Embed iframe bootstraps with token exchange only; defer heavy chat chunks.
@@ -134,6 +179,9 @@ export default defineConfig({
           if (id.includes('highlight.js')) {
             return 'vendor-highlight'
           }
+          if (id.includes('tdesign-vue-next') || id.includes('tdesign-icons-vue-next')) {
+            return 'vendor-tdesign'
+          }
         },
       },
     },
@@ -143,6 +191,7 @@ export default defineConfig({
     vueJsx(),
     embedHtmlDevFallback(),
     pdfJsWasmAssets(),
+    obfuscateAppChunks(obfuscateEnabled),
   ],
   resolve: {
     dedupe: ['vue', 'vue-demi'],
@@ -211,5 +260,6 @@ export default defineConfig({
         secure: false,
       }
     }
+  }
   }
 })

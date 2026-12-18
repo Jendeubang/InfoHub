@@ -145,3 +145,19 @@ test('manual replay cancels the scheduled upgrade prompt and unmount cancels pen
   assert.equal(pending.vm.active, false)
   assert.equal(f.saved.has(f.guides.ASSISTANT_ENTRY_GUIDE_KEY), false)
 })
+
+test('runtime AUTO_GUIDE_ENABLED=false suppresses auto tours while keeping manual replay', async t => {
+  const f = setup(t, { newUser: true })
+  ;(f.window as any).__RUNTIME_CONFIG__ = { AUTO_GUIDE_ENABLED: false }
+  const { vm } = f.mount()
+  const page = f.component(new URL('./ContextualGuide.vue', import.meta.url), f.dependencies, {
+    tour: 'kbList', when: true,
+  })
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(vm.active, false)
+  assert.equal(page.vm.active, false)
+
+  f.guides.openNewUserGuide()
+  assert.equal(vm.active, true, 'manual trigger still opens the guide')
+})

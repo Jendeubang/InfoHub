@@ -6,4 +6,6 @@ window.__RUNTIME_CONFIG__ = {
   EMBED_BASE_URL: '',
   // Optional: default UI locale for first-time visitors (zh-CN | zh-TW | en-US | ru-RU | ko-KR | ja-JP)
   DEFAULT_LOCALE: '',
+  // 默认关闭首次登录自动弹出新手引导，仍可通过左下角头像菜单手动打开
+  AUTO_GUIDE_ENABLED: false,
 };

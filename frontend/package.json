@@ -54,6 +54,7 @@
     "@vitejs/plugin-vue-jsx": "5.1.5",
     "@vue/tsconfig": "^0.9.1",
     "@xmldom/xmldom": "0.9.12",
+    "javascript-obfuscator": "^5.12.1",
     "less": "^4.6.4",
     "less-loader": "^12.3.2",
     "npm-run-all2": "^8.0.4",

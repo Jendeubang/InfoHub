@@ -16,11 +16,18 @@ if [ "$SKILL_MB" -gt 512 ] 2>/dev/null; then
   SKILL_MB=512
 fi
 
+# 控制是否自动弹出新手引导（生产默认关闭，设为 true 可重新开启；手动入口不受影响）
+RUNTIME_AUTO_GUIDE="false"
+if [ "${AUTO_GUIDE_ENABLED:-false}" = "true" ]; then
+  RUNTIME_AUTO_GUIDE="true"
+fi
+
 cat > /usr/share/nginx/html/config.js << EOF
 window.__RUNTIME_CONFIG__ = {
   MAX_FILE_SIZE_MB: ${FILE_MB},
   MAX_SKILL_BUNDLE_SIZE_MB: ${SKILL_MB},
-  DEFAULT_LOCALE: "${RUNTIME_DEFAULT_LOCALE}"
+  DEFAULT_LOCALE: "${RUNTIME_DEFAULT_LOCALE}",
+  AUTO_GUIDE_ENABLED: ${RUNTIME_AUTO_GUIDE}
 };
 EOF
 
