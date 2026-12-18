@@ -11,6 +11,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
 )
 
 const (
@@ -26,6 +27,7 @@ const (
 // spawns a goroutine or starts processing inline.
 type ServiceImpl struct {
 	store      Store
+	db         *gorm.DB
 	source     SourceReader
 	normalizer Normalizer
 	gate       ComplianceGate
@@ -34,6 +36,7 @@ type ServiceImpl struct {
 
 	composer    ContentComposer
 	classifier  ClassificationGate
+	sensitivity SensitivityChecker
 	mapping     MappingResolver
 	wal         WALCoordinator
 	walDisabled bool
@@ -69,6 +72,13 @@ func WithClassifier(c ClassificationGate) ServiceOption {
 	return func(s *ServiceImpl) {
 		if c != nil {
 			s.classifier = c
+		}
+	}
+}
+func WithSensitivityChecker(c SensitivityChecker) ServiceOption {
+	return func(s *ServiceImpl) {
+		if c != nil {
+			s.sensitivity = c
 		}
 	}
 }
@@ -297,14 +307,49 @@ func (s *ServiceImpl) Enqueue(ctx context.Context, req TriggerRequest) (*Trigger
 	return s.enqueueOne(ctx, req.SourceType, sourceID, req.SourceVersion)
 }
 
-// enqueueOne preserves the original single-document trigger path.
+// enqueueOne preserves the original single-document trigger path and also
+// resolves KB-scoped mappings when the source can identify the document's KB.
 func (s *ServiceImpl) enqueueOne(ctx context.Context, sType SourceType, sourceID, rawVersion string) (*TriggerResult, error) {
-	target, err := s.store.GetMapping(ctx, sType)
-	if err != nil {
-		return nil, err
+	var (
+		target *SyncTarget
+		kbID   string
+	)
+	if sType == SourceKBDocument {
+		if lookup, ok := s.source.(KnowledgeKBLookup); ok {
+			tenantID := uint64(0)
+			if provider, ok := s.source.(SourceTenantProvider); ok {
+				tenantID = provider.SourceTenantID()
+			}
+			if foundKB, _, lErr := lookup.LookupKnowledgeKB(ctx, tenantID, sourceID); lErr == nil && foundKB != "" {
+				kbID = foundKB
+				mapped, mErr := s.findKBMapping(ctx, foundKB, sType)
+				if mErr != nil {
+					return nil, mErr
+				}
+				if mapped != nil {
+					target = mapped
+				}
+			}
+		}
 	}
-	if err := ValidateTarget(*target); err != nil {
-		return nil, err
+	if target == nil {
+		// 若已解析出文档所属 kbID 且处于按密级自动分流模式（或已配置 KB 映射体系），
+		// 未命中对应 KB 映射时直接返回 ErrMappingNotFound，绝不落回全局首行映射。
+		if kbID != "" && (s.sensitivity != nil || AutoBySensitivityFromEnv()) {
+			return nil, fmt.Errorf("%w: kb=%s has no enabled mapping", ErrMappingNotFound, kbID)
+		}
+		fallback, gErr := s.store.GetMapping(ctx, sType)
+		if gErr != nil {
+			return nil, gErr
+		}
+		target = fallback
+		if err := ValidateTarget(*target); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := validateRuntimeTarget(*target); err != nil {
+			return nil, err
+		}
 	}
 	// Refuse a second trigger while a job is actively syncing (40901). A
 	// terminal same-version trigger is still accepted and absorbed as skipped.
@@ -315,7 +360,7 @@ func (s *ServiceImpl) enqueueOne(ctx context.Context, sType SourceType, sourceID
 	rid := requestID(ctx)
 	job := &SyncJob{
 		JobID: newJobID(), SourceType: sType, SourceID: sourceID,
-		SourceVersion: strings.TrimSpace(rawVersion), MappingID: target.MappingID,
+		SourceVersion: strings.TrimSpace(rawVersion), MappingID: target.MappingID, KBID: kbID,
 		Action: "create", Trigger: TriggerReplay, State: StatePending,
 		Attempt: 1, RequestID: rid, CreatedAt: time.Now().UTC(),
 	}
@@ -808,6 +853,16 @@ func (s *ServiceImpl) ProcessOne(ctx context.Context, job *SyncJob) error {
 	job.PageKey, st.PageKey = payload.PageKey, payload.PageKey
 	job.ContentResults = payload.ContentResults
 	st.ContentResults = payload.ContentResults
+
+	if s.sensitivity != nil && target.KBID != "" {
+		_, allowed, reason, sErr := s.sensitivity.CheckDocument(ctx, target.KBID, job.SourceID)
+		if sErr != nil || !allowed {
+			if reason == "" {
+				reason = "sensitivity gate denied (fail-closed)"
+			}
+			return s.finishDeny(ctx, job, st, reason, "COMPLIANCE_SENSITIVITY", started)
+		}
+	}
 
 	// Classification is deterministic and fail-closed: missing, malformed or
 	// non-PUBLIC values map to RESTRICTED and deny before any writer call.

@@ -211,6 +211,11 @@ func (s *Server) runSearchKnowledgeWithFilter(
 	}
 	args, _ := json.Marshal(callArgs)
 	res, execErr := tool.Execute(ctx, args)
+	if execErr == nil && res != nil && res.Success && retrieval.PermissionDenied(ctx) {
+		if hits, ok := res.Data["results"].([]map[string]interface{}); ok && len(hits) == 0 {
+			return mcp.NewToolResultError("permission denied: 当前员工账号无权访问目标涉密知识库，请联系部门管理员授权"), nil
+		}
+	}
 	return toolResultFromAgentTool(res, execErr), nil
 }
 

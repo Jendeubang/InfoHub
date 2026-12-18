@@ -30,6 +30,13 @@ type SourceTenantProvider interface {
 	SourceTenantID() uint64
 }
 
+// KnowledgeKBLookup is an OPTIONAL SourceReader capability that resolves a
+// document's owning knowledge base and tenant ID so single-document hooks can
+// route directly to the KB's configured Lexiang mapping.
+type KnowledgeKBLookup interface {
+	LookupKnowledgeKB(ctx context.Context, tenantID uint64, knowledgeID string) (kbID string, resolvedTenantID uint64, err error)
+}
+
 // Normalizer produces the normalized Markdown payload and its semantic hash.
 type Normalizer interface {
 	Normalize(ctx context.Context, rec *SourceRecord, target SyncTarget) (*SyncPayload, string, error)
@@ -66,6 +73,15 @@ type LexiangWriter interface {
 	CreateEntry(ctx context.Context, req *CreateEntryReq) (*WriteResult, error)
 	UpdatePage(ctx context.Context, req *UpdatePageReq) (*WriteResult, error)
 	ReadPageMarkdown(ctx context.Context, entryID string) (markdown, hash string, err error)
+}
+
+// FolderManager is an OPTIONAL outbound capability on LexiangWriter for
+// creating/renaming remote folders and revoking previously synced entries
+// when a document is deleted, expired, or upgraded to sensitive/restricted.
+type FolderManager interface {
+	CreateFolder(ctx context.Context, spaceID, parentEntryID, name string) (entryID string, err error)
+	RenameEntry(ctx context.Context, entryID, newName string) error
+	RevokeEntry(ctx context.Context, entryID, reason string) error
 }
 
 // AuditSink writes the existing audit_logs table (GORM) or an in-memory

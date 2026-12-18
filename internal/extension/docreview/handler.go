@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
+	"github.com/Tencent/WeKnora/internal/extension/lexiangsync/hookbus"
 	"github.com/Tencent/WeKnora/internal/extension/wecomnotify"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -110,6 +111,7 @@ func (h *Handler) Transition(c *gin.Context) {
 		OwnerDeptID: row.OwnerDeptID,
 		Reason:      body.Reason,
 	})
+	hookbus.NotifyDocStatusChanged(ctx, tenantID, req.KnowledgeID, row.Status)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }
 

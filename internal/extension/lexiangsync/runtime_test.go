@@ -93,7 +93,7 @@ func TestChecksumReaperEnqueuesChangedSources(t *testing.T) {
 	}}
 	enqueuer := &countingEnqueuer{}
 	reaper := NewChecksumReaper(store, source, enqueuer)
-	reaper.tick = time.Nanosecond // allow an immediate sweep in the test
+	reaper.tick = time.Minute // first sweep runs (LastCheckedAt==nil); second sweep must be skipped within 1m
 	n, err := reaper.RunOnce(ctx, 10)
 	if err != nil || n != 1 || enqueuer.calls != 1 {
 		t.Fatalf("reaper sweep n=%d calls=%d err=%v", n, enqueuer.calls, err)

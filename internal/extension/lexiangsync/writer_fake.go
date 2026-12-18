@@ -16,8 +16,30 @@ type FakeWriter struct {
 	creates []*CreateEntryReq
 	updates []*UpdatePageReq
 	reads   []string
+	folders []FakeFolderCall
+	renames []FakeRenameCall
+	revokes []FakeRevokeCall
 	content map[string]string
 }
+
+type FakeFolderCall struct {
+	SpaceID       string
+	ParentEntryID string
+	Name          string
+	EntryID       string
+}
+
+type FakeRenameCall struct {
+	EntryID string
+	NewName string
+}
+
+type FakeRevokeCall struct {
+	EntryID string
+	Reason  string
+}
+
+var _ FolderManager = (*FakeWriter)(nil)
 
 // NewFakeWriter creates an empty recording writer.
 func NewFakeWriter() *FakeWriter {
@@ -29,6 +51,9 @@ type WriteCalls struct {
 	Creates []*CreateEntryReq
 	Updates []*UpdatePageReq
 	Reads   []string
+	Folders []FakeFolderCall
+	Renames []FakeRenameCall
+	Revokes []FakeRevokeCall
 }
 
 // Calls returns a snapshot safe for assertions after the worker has run.
@@ -39,7 +64,36 @@ func (w *FakeWriter) Calls() WriteCalls {
 		Creates: append([]*CreateEntryReq(nil), w.creates...),
 		Updates: append([]*UpdatePageReq(nil), w.updates...),
 		Reads:   append([]string(nil), w.reads...),
+		Folders: append([]FakeFolderCall(nil), w.folders...),
+		Renames: append([]FakeRenameCall(nil), w.renames...),
+		Revokes: append([]FakeRevokeCall(nil), w.revokes...),
 	}
+}
+
+func (w *FakeWriter) CreateFolder(_ context.Context, spaceID, parentEntryID, name string) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	sum := sha256.Sum256([]byte("folder|" + spaceID + "|" + parentEntryID + "|" + name))
+	id := "lx-dir-" + hex.EncodeToString(sum[:])[:12]
+	w.folders = append(w.folders, FakeFolderCall{
+		SpaceID: spaceID, ParentEntryID: parentEntryID, Name: name, EntryID: id,
+	})
+	return id, nil
+}
+
+func (w *FakeWriter) RenameEntry(_ context.Context, entryID, newName string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.renames = append(w.renames, FakeRenameCall{EntryID: entryID, NewName: newName})
+	return nil
+}
+
+func (w *FakeWriter) RevokeEntry(_ context.Context, entryID, reason string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.revokes = append(w.revokes, FakeRevokeCall{EntryID: entryID, Reason: reason})
+	delete(w.content, entryID)
+	return nil
 }
 
 // Reset clears all recorded calls and stored content.

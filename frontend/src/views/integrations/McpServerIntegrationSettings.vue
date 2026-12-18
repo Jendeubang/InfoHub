@@ -1,5 +1,60 @@
 <template>
   <div class="mcp-server-panel">
+    <!-- 员工自助：我的 WorkBuddy 专属接入（所有已登录员工均可一键生成，严格按个人企微部门权限隔离） -->
+    <div class="self-service-card">
+      <div class="self-service-card__header">
+        <div>
+          <h3 class="self-service-card__title">我的 WorkBuddy 专属接入（员工自助）</h3>
+          <p class="self-service-card__desc">
+            一键生成绑定你个人身份的纯检索 MCP 配置，粘贴到 WorkBuddy 连接器即可按你的企微部门权限直查涉密知识库（100% 消耗 WorkBuddy 积分，离职自动失效）。
+          </p>
+        </div>
+        <div class="self-service-card__actions">
+          <t-button
+            v-if="!myEndpoint"
+            theme="primary"
+            size="small"
+            :loading="myLoading"
+            @click="provisionMine(false)"
+          >
+            一键生成我的 WorkBuddy 配置
+          </t-button>
+          <template v-else>
+            <t-tag theme="success" variant="light" size="small">已就绪 ({{ myEndpoint.token_hint }}…)</t-tag>
+            <t-button
+              variant="outline"
+              size="small"
+              :loading="myLoading"
+              @click="provisionMine(true)"
+            >
+              重置并重新获取令牌
+            </t-button>
+          </template>
+        </div>
+      </div>
+      <div v-if="myEndpoint" class="self-service-card__body">
+        <t-alert
+          v-if="myFreshToken"
+          theme="warning"
+          message="专属令牌仅展示这一次，请立即复制下方 JSON 粘贴到 WorkBuddy「专家·技能·连接器 → 连接器 → 自定义连接器 → 配置MCP」。"
+          style="margin-bottom: 10px"
+        />
+        <div class="code-toolbar">
+          <pre class="code-toolbar__code">{{ myWorkBuddySnippet }}</pre>
+          <t-button
+            class="code-toolbar__copy"
+            size="small"
+            variant="text"
+            shape="square"
+            :title="$t('common.copy')"
+            @click="copyText(myWorkBuddySnippet)"
+          >
+            <t-icon name="file-copy" size="16px" />
+          </t-button>
+        </div>
+      </div>
+    </div>
+
     <div class="channels-section">
       <div class="channels-header">
         <span class="channels-title">{{ $t('integrations.mcpserver.listTitle') }}</span>
@@ -25,6 +80,9 @@
             <div class="channel-card__body">
               <div class="channel-card__header">
                 <h3 class="channel-card__title">{{ ep.name }}</h3>
+                <t-tag v-if="ep.bound_user_id" size="small" variant="light" theme="primary">
+                  {{ $t('integrations.mcpserver.boundUserTag', { user: ep.bound_user_id }) }}
+                </t-tag>
                 <t-tag v-if="!ep.enabled" size="small" variant="light" theme="warning">
                   {{ $t('integrations.mcpserver.disabled') }}
                 </t-tag>
@@ -135,6 +193,19 @@
         <section class="setting-drawer__section">
           <h4 class="setting-drawer__section-title">{{ $t('integrations.mcpserver.sectionScope') }}</h4>
           <div class="form-item">
+            <label class="form-label">{{ $t('integrations.mcpserver.boundUserLabel') }}</label>
+            <t-select
+              v-model="form.bound_user_id"
+              filterable
+              clearable
+              creatable
+              :loading="usersLoading"
+              :options="boundUserOptions"
+              :placeholder="$t('integrations.mcpserver.boundUserPlaceholder')"
+            />
+            <p class="form-desc">{{ $t('integrations.mcpserver.boundUserHint') }}</p>
+          </div>
+          <div class="form-item">
             <label class="form-label">{{ $t('integrations.mcpserver.kbScopeLabel') }}</label>
             <t-select
               v-model="form.knowledge_base_ids"
@@ -150,7 +221,12 @@
         </section>
 
         <section class="setting-drawer__section">
-          <h4 class="setting-drawer__section-title">{{ $t('integrations.mcpserver.sectionTools') }}</h4>
+          <div class="tool-group__header">
+            <h4 class="setting-drawer__section-title">{{ $t('integrations.mcpserver.sectionTools') }}</h4>
+            <t-button size="small" variant="outline" theme="primary" @click="applyWorkBuddyPreset">
+              {{ $t('integrations.mcpserver.workbuddyPresetBtn') }}
+            </t-button>
+          </div>
           <p class="form-desc form-desc--block">{{ $t('integrations.mcpserver.toolsHint') }}</p>
           <div class="tool-group-list">
             <div v-for="group in groupedTools" :key="group.group" class="tool-group">
@@ -267,17 +343,23 @@ import {
   createMcpEndpoint,
   deleteMcpEndpoint,
   getMcpEndpointToolCatalog,
+  getMyWorkBuddyEndpoint,
+  listBoundUserCandidates,
   listMcpEndpoints,
+  provisionMyWorkBuddyEndpoint,
   rotateMcpEndpointToken,
   updateMcpEndpoint,
+  type BoundUserCandidate,
   type McpEndpoint,
   type McpEndpointPayload,
   type McpEndpointToolCatalog,
 } from '@/api/mcp-endpoint'
 import {
+  WORKBUDDY_RETRIEVE_ONLY_TOOLS,
   buildClaudeCodeCommand,
   buildHttpClientSnippet,
   buildVsCodeClientSnippet,
+  buildWorkBuddyClientSnippet,
   buildMcpEndpointUrl,
   buildStdioBridgeSnippet,
   groupTools,
@@ -294,6 +376,46 @@ const isAdmin = computed(() => authStore.hasRole('admin'))
 const loading = ref(false)
 const endpoints = ref<McpEndpoint[]>([])
 const catalog = ref<McpEndpointToolCatalog>({ groups: [], tools: [], default_tools: [] })
+const myLoading = ref(false)
+const myEndpoint = ref<McpEndpoint | null>(null)
+const myFreshToken = ref('')
+const myWorkBuddySnippet = computed(() => {
+  if (!myEndpoint.value) return ''
+  return buildWorkBuddyClientSnippet(
+    myEndpoint.value.name,
+    endpointUrl(myEndpoint.value),
+    myFreshToken.value,
+    myEndpoint.value.id,
+  )
+})
+
+async function loadMyEndpoint() {
+  if (typeof getMyWorkBuddyEndpoint !== 'function') return
+  try {
+    const res = await getMyWorkBuddyEndpoint()
+    myEndpoint.value = res?.data ?? null
+  } catch {
+    myEndpoint.value = null
+  }
+}
+
+async function provisionMine(rotate: boolean) {
+  if (typeof provisionMyWorkBuddyEndpoint !== 'function') return
+  myLoading.value = true
+  try {
+    const res = await provisionMyWorkBuddyEndpoint(rotate)
+    if (res?.data) {
+      myEndpoint.value = res.data
+      myFreshToken.value = res.data.token || ''
+      MessagePlugin.success(rotate ? '专属令牌已重置，请立即复制下方 JSON' : '已为你生成专属 WorkBuddy MCP 配置')
+      await load()
+    }
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '生成失败')
+  } finally {
+    myLoading.value = false
+  }
+}
 
 const kbLoading = ref(false)
 const knowledgeBases = ref<{ id: string; name: string }[]>([])
@@ -304,11 +426,25 @@ const agentsLoading = ref(false)
 const agents = ref<CustomAgent[]>([])
 const agentOptions = computed(() => agents.value.map((a) => ({ label: a.name, value: a.id })))
 
+const usersLoading = ref(false)
+const boundUserCandidates = ref<BoundUserCandidate[]>([])
+const boundUserOptions = computed(() => {
+  const opts = boundUserCandidates.value.map((u) => ({
+    label: u.name ? `${u.name} (${u.userid})` : u.userid,
+    value: u.userid,
+  }))
+  const cur = (form.bound_user_id || '').trim()
+  if (cur && !opts.some((o) => o.value === cur)) {
+    opts.unshift({ label: cur, value: cur })
+  }
+  return opts
+})
+
 const showDrawer = ref(false)
 const saving = ref(false)
 const editing = ref<McpEndpoint | null>(null)
 const wizardStep = ref(0)
-const snippetTab = ref('http')
+const snippetTab = ref('workbuddy')
 // Plaintext token from the create / rotate response; shown once on step 2.
 const freshToken = ref('')
 
@@ -330,6 +466,7 @@ const form = reactive({
   name: '',
   description: '',
   enabled: true,
+  bound_user_id: '',
   knowledge_base_ids: [] as string[],
   default_agent_id: '',
   rate_limit_per_minute: 60,
@@ -346,6 +483,7 @@ const connectSnippets = computed(() => {
   if (!ep) return []
   const url = endpointUrl(ep)
   return [
+    { key: 'workbuddy', text: buildWorkBuddyClientSnippet(ep.name, url, freshToken.value, ep.id) },
     { key: 'http', text: buildHttpClientSnippet(ep.name, url, freshToken.value, ep.id) },
     { key: 'vscode', text: buildVsCodeClientSnippet(ep.name, url, freshToken.value, ep.id) },
     { key: 'claudeCode', text: buildClaudeCodeCommand(ep.name, url, freshToken.value, ep.id) },
@@ -374,10 +512,19 @@ function toggleGroup(group: { tools: { name: string }[] }, selected: boolean) {
   for (const tl of group.tools) toolSelections[tl.name] = selected
 }
 
+function applyWorkBuddyPreset() {
+  const allowed = new Set<string>(WORKBUDDY_RETRIEVE_ONLY_TOOLS)
+  for (const tl of catalog.value.tools) {
+    toolSelections[tl.name] = allowed.has(tl.name)
+  }
+  MessagePlugin.success(t('integrations.mcpserver.workbuddyPresetApplied'))
+}
+
 function resetForm(ep: McpEndpoint | null) {
   form.name = ep?.name ?? ''
   form.description = ep?.description ?? ''
   form.enabled = ep?.enabled ?? true
+  form.bound_user_id = ep?.bound_user_id ?? ''
   form.knowledge_base_ids = [...(ep?.knowledge_base_ids ?? [])]
   form.default_agent_id = ep?.default_agent_id ?? ''
   form.rate_limit_per_minute = ep?.rate_limit_per_minute || 60
@@ -392,6 +539,7 @@ async function load() {
     const [epRes, catRes] = await Promise.all([listMcpEndpoints(), getMcpEndpointToolCatalog()])
     endpoints.value = epRes?.data ?? []
     catalog.value = catRes?.data ?? { groups: [], tools: [], default_tools: [] }
+    void loadMyEndpoint()
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('integrations.mcpserver.loadFailed'))
   } finally {
@@ -402,12 +550,14 @@ async function load() {
 async function loadOptions() {
   kbLoading.value = true
   agentsLoading.value = true
+  usersLoading.value = true
   try {
     // 刷新失败时给空列表，而不是把上一次的共享快照当成本次结果展示。
-    const [kbResult, sharedKbResult, agentResult] = await Promise.allSettled([
+    const [kbResult, sharedKbResult, agentResult, usersResult] = await Promise.allSettled([
       chatResources.ensureKnowledgeBases(),
       orgStore.fetchSharedKnowledgeBases(),
       chatResources.ensureAgents(),
+      typeof listBoundUserCandidates === 'function' ? listBoundUserCandidates() : Promise.resolve([]),
     ])
     const kbRows = kbResult.status === 'fulfilled'
       ? (chatResources.rawKnowledgeBases as Array<{ id: string | number; name?: string }>)
@@ -422,9 +572,11 @@ async function loadOptions() {
     const myKbIds = new Set(myKbs.map((kb) => kb.id))
     knowledgeBases.value = [...myKbs, ...sharedKbs.filter((kb) => !myKbIds.has(kb.id))]
     agents.value = agentResult.status === 'fulfilled' ? (chatResources.agents as CustomAgent[]) : []
+    boundUserCandidates.value = usersResult.status === 'fulfilled' ? (usersResult.value as BoundUserCandidate[]) : []
   } finally {
     kbLoading.value = false
     agentsLoading.value = false
+    usersLoading.value = false
   }
 }
 
@@ -441,7 +593,7 @@ function openEdit(ep: McpEndpoint, step: 0 | 1 = 0, token = '') {
   editing.value = ep
   freshToken.value = token
   wizardStep.value = step
-  snippetTab.value = 'http'
+  snippetTab.value = 'workbuddy'
   resetForm(ep)
   showDrawer.value = true
   if (step === 0) void loadOptions()
@@ -472,6 +624,7 @@ function buildPayload(): McpEndpointPayload {
     name: form.name.trim(),
     description: form.description.trim(),
     enabled: form.enabled,
+    bound_user_id: form.bound_user_id.trim(),
     knowledge_base_ids: [...form.knowledge_base_ids],
     tools: [...selectedToolNames.value],
     default_agent_id: askSelected.value ? form.default_agent_id : '',
@@ -577,6 +730,46 @@ onMounted(() => {
 .mcp-server-panel {
   display: flex;
   flex-direction: column;
+  gap: 16px;
+}
+
+.self-service-card {
+  border: 1px solid var(--td-component-border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  background: var(--td-bg-color-container);
+}
+
+.self-service-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.self-service-card__title {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.self-service-card__desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+  max-width: 640px;
+}
+
+.self-service-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.self-service-card__body {
+  margin-top: 12px;
 }
 
 .form-item {

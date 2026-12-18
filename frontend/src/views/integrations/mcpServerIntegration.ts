@@ -5,6 +5,32 @@
 
 export const MCP_TOKEN_PLACEHOLDER = '<YOUR_TOKEN>'
 
+/** WorkBuddy 纯检索推荐工具集合：不勾选 ask，保证 100% 消耗 WorkBuddy 积分生成回答。 */
+export const WORKBUDDY_RETRIEVE_ONLY_TOOLS = [
+  'list_knowledge_bases',
+  'search_knowledge',
+  'grep_chunks',
+  'list_documents',
+  'read_document',
+] as const
+
+/** Ready-to-copy JSON for WorkBuddy native Streamable HTTP MCP connection. */
+export function buildWorkBuddyClientSnippet(name: string, url: string, token: string, id = ''): string {
+  return JSON.stringify(
+    {
+      mcpServers: {
+        [mcpServerKey(name, id)]: {
+          type: 'streamableHttp',
+          url,
+          headers: { Authorization: `Bearer ${token || MCP_TOKEN_PLACEHOLDER}` },
+        },
+      },
+    },
+    null,
+    2,
+  )
+}
+
 /**
  * Derive the public MCP URL from the displayed API base (".../api/v1") and
  * the endpoint path ("/mcp/<id>") returned by the backend.

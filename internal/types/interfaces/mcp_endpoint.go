@@ -26,6 +26,7 @@ type MCPEndpointUpdate struct {
 	KnowledgeBaseIDs   *[]string
 	Tools              *[]string
 	DefaultAgentID     *string
+	BoundUserID        *string
 	RateLimitPerMinute *int
 }
 

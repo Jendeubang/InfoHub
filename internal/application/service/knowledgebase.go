@@ -14,6 +14,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	"github.com/Tencent/WeKnora/internal/datasource"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/lexiangsync/hookbus"
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/storageallowlist"
@@ -761,6 +762,12 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 	// description now, not after the next upload.
 	if !profileWasEnabled && kb.ProfileConfig.IsEnabled() {
 		_ = requestKnowledgeBaseProfileRefresh(ctx, s.asynqClient, kb, false)
+	}
+	for _, field := range changedFields {
+		if field == "name" {
+			hookbus.NotifyKBRenamed(ctx, kb.TenantID, kb.ID, kb.Name)
+			break
+		}
 	}
 
 	logger.Infof(ctx, "Knowledge base updated successfully, ID: %s, name: %s", kb.ID, kb.Name)

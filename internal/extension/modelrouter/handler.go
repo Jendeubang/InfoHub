@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/extension/lexiangsync/hookbus"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
@@ -219,6 +220,8 @@ func (h *Handler) SetKBLevel(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	tenantID, _ := types.TenantIDFromContext(c.Request.Context())
+	hookbus.NotifyKBLevelChanged(c.Request.Context(), tenantID, kbID, string(lv))
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"kb_id": kbID, "level": lv}})
 }
 
@@ -242,5 +245,7 @@ func (h *Handler) SetDocLevel(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	tenantID, _ := types.TenantIDFromContext(c.Request.Context())
+	hookbus.NotifyDocLevelChanged(c.Request.Context(), tenantID, docID, string(lv))
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"knowledge_id": docID, "level": lv}})
 }

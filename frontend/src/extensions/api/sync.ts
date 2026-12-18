@@ -116,3 +116,63 @@ export function decideBlocked(
 ): Promise<import('../syncShared').TriggerResult> {
   return syncRequest(() => post(`${BASE}/blocked/decide`, payload))
 }
+
+export interface SyncKBOverviewItem {
+  kb_id: string
+  kb_name: string
+  sensitivity_level: string
+  sensitivity_label: string
+  sync_allowed: boolean
+  deny_reason?: string
+  mapped: boolean
+  mapping_id?: string
+  space_id?: string
+  parent_entry_id?: string
+}
+
+export interface SyncKBOverviewResponse {
+  knowledge_bases: SyncKBOverviewItem[]
+  default_space_id: string
+  default_root_entry_id: string
+  auto_by_sensitivity: boolean
+}
+
+export interface ProvisionFolderPayload {
+  kb_id: string
+  kb_name?: string
+  space_id?: string
+  parent_entry_id?: string
+  trigger_sync?: boolean
+}
+
+export interface ProvisionFolderResult {
+  mapping: import('../syncShared').SyncMapping
+  folder_entry_id: string
+  already_mapped: boolean
+  trigger?: import('../syncShared').TriggerResult
+  request_id?: string
+}
+
+export interface RevokeSyncPayload {
+  kb_id?: string
+  source_id?: string
+  reason?: string
+}
+
+export interface RevokeSyncResult {
+  revoked_count: number
+  revoked_entry_ids: string[]
+  mapping_disabled?: boolean
+}
+
+export function getSyncKnowledgeBases(): Promise<SyncKBOverviewResponse> {
+  return syncRequest(() => get(`${BASE}/kbs`))
+}
+
+export function provisionLexiangFolder(payload: ProvisionFolderPayload): Promise<ProvisionFolderResult> {
+  return syncRequest(() => post(`${BASE}/provision-folder`, payload))
+}
+
+export function revokeLexiangSync(payload: RevokeSyncPayload): Promise<RevokeSyncResult> {
+  return syncRequest(() => post(`${BASE}/revoke`, payload))
+}

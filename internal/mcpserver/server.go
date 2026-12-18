@@ -13,12 +13,14 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ratelimit"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -55,6 +57,7 @@ type Server struct {
 	fileService      interfaces.FileService
 	storageResolver  interfaces.StorageBackendResolver
 	endpointRepo     interfaces.MCPEndpointRepository
+	auditService     interfaces.AuditLogService
 	db               *gorm.DB
 	cfg              *config.Config
 
@@ -128,6 +131,12 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
+// SetAuditService attaches an AuditLogService so every MCP tool call records
+// structured actor/endpoint/permission-denial audit trails.
+func (s *Server) SetAuditService(svc interfaces.AuditLogService) {
+	s.auditService = svc
+}
+
 const serverInstructions = "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope, " +
 	"then use search_knowledge for semantic questions, grep_chunks for exact keywords, read_document to read " +
 	"a whole document, and ask to get a synthesized answer with citations. Wiki tools browse the generated " +
@@ -158,26 +167,92 @@ func (s *Server) filterTools(ctx context.Context, all []mcp.Tool) []mcp.Tool {
 	return out
 }
 
-// guardTool enforces the allowlist and rate limit on every tools/call, so a
-// client cannot invoke a hidden tool by name.
+// guardTool enforces the allowlist, rate limit, and structured audit trail on
+// every tools/call, so a client cannot invoke a hidden tool by name and every
+// access (including permission denials) is traceable.
 func (s *Server) guardTool(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		started := time.Now()
+		ctx = retrieval.WithPermissionState(ctx)
 		ep, err := endpointFromContext(ctx)
 		if err != nil {
 			return mcp.NewToolResultError("unauthorized"), nil
 		}
 		if !ep.HasTool(req.Params.Name) {
+			s.recordToolAudit(ctx, ep, req.Params.Name, started, false, true, "tool not enabled on endpoint")
 			return mcp.NewToolResultErrorf("tool %q is not enabled on this endpoint", req.Params.Name), nil
 		}
 		if !s.limiter.Allow(ctx, ep.ID, ep.RateLimitPerMinute) {
+			s.recordToolAudit(ctx, ep, req.Params.Name, started, false, false, "rate limit exceeded")
 			return mcp.NewToolResultError("rate limit exceeded for this endpoint, retry shortly"), nil
 		}
 		s.touchLastUsed(ctx, ep.ID)
 		result, err := next(ctx, req)
+		permDenied := retrieval.PermissionDenied(ctx)
+		failed := err != nil || (result != nil && result.IsError) || permDenied
+		errMsg := ""
+		if err != nil {
+			errMsg = err.Error()
+		} else if permDenied {
+			errMsg = "permission denied by department/whitelist guard"
+		}
+		s.recordToolAudit(ctx, ep, req.Params.Name, started, !failed, permDenied, errMsg)
 		if err != nil {
 			return result, err
 		}
 		return s.rewriteResourceURLs(ctx, ep, result), nil
+	}
+}
+
+func (s *Server) recordToolAudit(
+	ctx context.Context,
+	ep *types.MCPEndpoint,
+	toolName string,
+	started time.Time,
+	ok bool,
+	permDenied bool,
+	errMsg string,
+) {
+	if s.auditService == nil || ep == nil {
+		return
+	}
+	actorID, _ := types.BoundLocalUserIDFromContext(ctx)
+	if actorID == "" {
+		actorID, _ = types.UserIDFromContext(ctx)
+	}
+	if actorID == "" {
+		actorID = "mcp-" + ep.ID
+	}
+	reqID, _ := types.RequestIDFromContext(ctx)
+	detailsMap := map[string]any{
+		"channel":           "workbuddy-mcp",
+		"tool":              toolName,
+		"endpoint_id":       ep.ID,
+		"endpoint_name":     ep.Name,
+		"bound_user_id":     ep.BoundUserID,
+		"request_id":        reqID,
+		"permission_denied": permDenied,
+		"duration_ms":       time.Since(started).Milliseconds(),
+	}
+	if errMsg != "" {
+		detailsMap["error"] = errMsg
+	}
+	details, _ := json.Marshal(detailsMap)
+	outcome := types.AuditOutcome("success")
+	if !ok {
+		outcome = types.AuditOutcome("failure")
+	}
+	entry := &types.AuditLog{
+		TenantID:    ep.TenantID,
+		ActorUserID: actorID,
+		Action:      types.AuditAction("mcp.tool." + toolName),
+		ScopeType:   "mcp_endpoint",
+		ScopeID:     ep.ID,
+		Outcome:     outcome,
+		Details:     types.JSON(details),
+	}
+	if logErr := s.auditService.Log(ctx, entry); logErr != nil {
+		logger.Warnf(ctx, "[mcpserver] audit log failed for endpoint=%s tool=%s: %v", ep.ID, toolName, logErr)
 	}
 }
 

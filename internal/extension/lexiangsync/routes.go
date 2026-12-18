@@ -29,4 +29,8 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	grp.POST("/blocked/decide", g.Admin(), h.DecideBlocked)
 	// Retry is an explicit operator action: Admin only, never Viewer.
 	grp.POST("/retry", g.Admin(), h.Retry)
+	// Dual-track KB overview, automatic Lexiang folder provisioning, and remote revocation.
+	grp.GET("/kbs", g.Viewer(), h.ListKnowledgeBases)
+	grp.POST("/provision-folder", g.Admin(), h.ProvisionFolder)
+	grp.POST("/revoke", g.Admin(), h.Revoke)
 }

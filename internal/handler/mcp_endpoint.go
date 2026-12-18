@@ -31,6 +31,7 @@ type mcpEndpointRequest struct {
 	KnowledgeBaseIDs   *[]string `json:"knowledge_base_ids"`
 	Tools              *[]string `json:"tools"`
 	DefaultAgentID     *string   `json:"default_agent_id"`
+	BoundUserID        *string   `json:"bound_user_id"`
 	RateLimitPerMinute *int      `json:"rate_limit_per_minute"`
 }
 
@@ -106,6 +107,7 @@ func (h *MCPEndpointHandler) CreateMCPEndpoint(c *gin.Context) {
 		KnowledgeBaseIDs:   types.StringArray(kbIDs),
 		Tools:              types.StringArray(tools),
 		DefaultAgentID:     stringValue(req.DefaultAgentID),
+		BoundUserID:        stringValue(req.BoundUserID),
 		RateLimitPerMinute: rate,
 	})
 	if err != nil {
@@ -189,6 +191,7 @@ func (h *MCPEndpointHandler) UpdateMCPEndpoint(c *gin.Context) {
 		KnowledgeBaseIDs:   req.KnowledgeBaseIDs,
 		Tools:              req.Tools,
 		DefaultAgentID:     req.DefaultAgentID,
+		BoundUserID:        req.BoundUserID,
 		RateLimitPerMinute: req.RateLimitPerMinute,
 	})
 	if err != nil {
@@ -242,6 +245,109 @@ func (h *MCPEndpointHandler) RotateMCPEndpointToken(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": mcpEndpointResponse(ep, token)})
 }
 
+// workBuddySelfServiceTools 是员工自助 WorkBuddy MCP 端点的固定纯检索工具白名单（关闭 ask 与写入，100% 消耗 WorkBuddy 积分）。
+var workBuddySelfServiceTools = []string{
+	types.MCPEndpointToolListKnowledgeBases,
+	types.MCPEndpointToolSearchKnowledge,
+	types.MCPEndpointToolGrepChunks,
+	types.MCPEndpointToolListDocuments,
+	types.MCPEndpointToolReadDocument,
+}
+
+func (h *MCPEndpointHandler) findMyPersonalEndpoint(
+	ctx *gin.Context, tenantID uint64, userID string,
+) (*types.MCPEndpoint, error) {
+	rows, err := h.svc.List(ctx.Request.Context(), tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for _, ep := range rows {
+		if ep != nil && strings.EqualFold(strings.TrimSpace(ep.BoundUserID), strings.TrimSpace(userID)) {
+			return ep, nil
+		}
+	}
+	return nil, nil
+}
+
+// GetMyWorkBuddyEndpoint GET /api/v1/mcp-endpoints/me
+// 返回当前登录员工专属绑定的 WorkBuddy MCP 端点（不含明文令牌）。
+func (h *MCPEndpointHandler) GetMyWorkBuddyEndpoint(c *gin.Context) {
+	tenantID := c.GetUint64(types.TenantIDContextKey.String())
+	userID, _ := types.UserIDFromContext(c.Request.Context())
+	if strings.TrimSpace(userID) == "" || types.IsSyntheticUserID(userID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "real user login is required for personal WorkBuddy MCP endpoint"})
+		return
+	}
+	ep, err := h.findMyPersonalEndpoint(c, tenantID, userID)
+	if err != nil {
+		writeMCPEndpointMgmtError(c, err)
+		return
+	}
+	if ep == nil {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": mcpEndpointResponse(ep, "")})
+}
+
+// ProvisionMyWorkBuddyEndpoint POST /api/v1/mcp-endpoints/me/provision
+// 员工自助一键生成（或轮换）绑定当前登录者个人身份的 WorkBuddy 纯检索 MCP 端点。
+func (h *MCPEndpointHandler) ProvisionMyWorkBuddyEndpoint(c *gin.Context) {
+	tenantID := c.GetUint64(types.TenantIDContextKey.String())
+	ctx := c.Request.Context()
+	userID, _ := types.UserIDFromContext(ctx)
+	if strings.TrimSpace(userID) == "" || types.IsSyntheticUserID(userID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "real user login is required for personal WorkBuddy MCP endpoint"})
+		return
+	}
+	var req struct {
+		Rotate bool `json:"rotate"`
+	}
+	_ = c.ShouldBindJSON(&req)
+
+	existing, err := h.findMyPersonalEndpoint(c, tenantID, userID)
+	if err != nil {
+		writeMCPEndpointMgmtError(c, err)
+		return
+	}
+	if existing != nil {
+		if !req.Rotate {
+			c.JSON(http.StatusOK, gin.H{"success": true, "data": mcpEndpointResponse(existing, "")})
+			return
+		}
+		ep, token, err := h.svc.RotateToken(ctx, tenantID, existing.ID)
+		if err != nil {
+			writeMCPEndpointMgmtError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": mcpEndpointResponse(ep, token)})
+		return
+	}
+
+	displayName := userID
+	if user, ok := ctx.Value(types.UserContextKey).(*types.User); ok && user != nil {
+		if strings.TrimSpace(user.Username) != "" {
+			displayName = strings.TrimSpace(user.Username)
+		} else if strings.TrimSpace(user.Email) != "" {
+			displayName = strings.TrimSpace(user.Email)
+		}
+	}
+	ep, token, err := h.svc.Create(ctx, tenantID, &types.MCPEndpoint{
+		Name:               "WorkBuddy-" + displayName,
+		Description:        "员工自助生成的 WorkBuddy 专属纯检索 MCP 端点（严格按个人企微部门权限隔离）",
+		Enabled:            true,
+		BoundUserID:        userID,
+		KnowledgeBaseIDs:   types.StringArray{},
+		Tools:              types.StringArray(workBuddySelfServiceTools),
+		RateLimitPerMinute: 60,
+	})
+	if err != nil {
+		writeMCPEndpointMgmtError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": mcpEndpointResponse(ep, token)})
+}
+
 // MCPEndpointPath is the public path prefix the MCP server is mounted on.
 const MCPEndpointPath = "/mcp/"
 
@@ -256,6 +362,7 @@ func mcpEndpointResponse(ep *types.MCPEndpoint, token string) gin.H {
 		"knowledge_base_ids":    []string(ep.KnowledgeBaseIDs),
 		"tools":                 []string(ep.Tools),
 		"default_agent_id":      ep.DefaultAgentID,
+		"bound_user_id":         ep.BoundUserID,
 		"rate_limit_per_minute": ep.RateLimitPerMinute,
 		"path":                  MCPEndpointPath + ep.ID,
 		"last_used_at":          ep.LastUsedAt,

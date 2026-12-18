@@ -131,6 +131,7 @@ func (s *mcpEndpointService) Create(
 		KnowledgeBaseIDs:   types.StringArray(kbIDs),
 		Tools:              types.StringArray(tools),
 		DefaultAgentID:     agentID,
+		BoundUserID:        strings.TrimSpace(ep.BoundUserID),
 		RateLimitPerMinute: rate,
 	}
 	if err := requireKeyCoversEndpoint(ctx, row); err != nil {
@@ -193,6 +194,9 @@ func (s *mcpEndpointService) Update(
 			return nil, err
 		}
 		ep.DefaultAgentID = agentID
+	}
+	if upd.BoundUserID != nil {
+		ep.BoundUserID = strings.TrimSpace(*upd.BoundUserID)
 	}
 	if upd.RateLimitPerMinute != nil {
 		rate, err := normalizeMCPEndpointRate(*upd.RateLimitPerMinute)

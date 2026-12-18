@@ -1,6 +1,6 @@
 services:
   frontend:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-ui:${INFOHUB_VERSION:-0.1.5}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-ui:${INFOHUB_VERSION:-0.1.6}
     # Multi-stage Dockerfile builds dist inside the image (no host npm required).
     # Optional: NPM_REGISTRY=https://registry.npmmirror.com docker compose build frontend
     # VITE_FRONTEND_COMMIT: start_all.sh / make docker-build-frontend inject git;
@@ -37,7 +37,7 @@ services:
     cpus: ${FRONTEND_CPU_LIMIT:-1.0}
 
   app:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-app:${INFOHUB_VERSION:-0.1.5}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-app:${INFOHUB_VERSION:-0.1.6}
     build:
       context: .
       dockerfile: docker/Dockerfile.app
@@ -461,6 +461,8 @@ services:
       - LEXIANG_MCP_TOKEN=${LEXIANG_MCP_TOKEN:-}
       - COMPANY_FROM=${COMPANY_FROM:-}
       - LEXIANG_MCP_ENDPOINT=${LEXIANG_MCP_ENDPOINT:-https://mcp.lexiang-app.com/mcp}
+      - LEXIANG_DEFAULT_SPACE_ID=${LEXIANG_DEFAULT_SPACE_ID:-}
+      - LEXIANG_DEFAULT_ROOT_ENTRY_ID=${LEXIANG_DEFAULT_ROOT_ENTRY_ID:-}
       # 连接/请求超时与重试退避均为 Go duration；ratelimit 留空走代码默认。
       - LEXIANG_MCP_CONNECT_TIMEOUT=${LEXIANG_MCP_CONNECT_TIMEOUT:-3s}
       - LEXIANG_MCP_REQUEST_TIMEOUT=${LEXIANG_MCP_REQUEST_TIMEOUT:-15s}
@@ -478,7 +480,9 @@ services:
       # real 源仅支持 kb_document，不支持 message_artifact。
       # CL-02 未签前禁止真实受控文件外发；真实 ID 不写入代码库，由部署环境注入。
       - LEXIANG_SYNC_SOURCE_MODE=${LEXIANG_SYNC_SOURCE_MODE:-fake}
+      - LEXIANG_SYNC_AUTO_BY_SENSITIVITY=${LEXIANG_SYNC_AUTO_BY_SENSITIVITY:-false}
       - LEXIANG_REAL_SOURCE_IDS=${LEXIANG_REAL_SOURCE_IDS:-}
+      - LEXIANG_REAL_SOURCE_KB_IDS=${LEXIANG_REAL_SOURCE_KB_IDS:-}
       - LEXIANG_REAL_SOURCE_TENANT_ID=${LEXIANG_REAL_SOURCE_TENANT_ID:-}
     depends_on:
       redis:
@@ -498,7 +502,7 @@ services:
   # Sandbox 镜像：仅用于 build/pull，非常驻。Docker 沙箱默认关闭，需
   # WEKNORA_SANDBOX_DOCKER_ENABLED=true 并挂载 docker.sock 后，app 才会按会话创建容器。
   sandbox:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-sandbox:${INFOHUB_VERSION:-0.1.5}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-sandbox:${INFOHUB_VERSION:-0.1.6}
     container_name: WeKnora-sandbox
     build:
       context: .
@@ -1160,7 +1164,7 @@ services:
       - full
 
   asr:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-asr:${INFOHUB_VERSION:-0.1.5}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-asr:${INFOHUB_VERSION:-0.1.6}
     build:
       context: .
       dockerfile: docker/Dockerfile.asr
@@ -1191,7 +1195,7 @@ services:
       - full
 
   wecom-cli:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-wecom-cli:${INFOHUB_VERSION:-0.1.5}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-wecom-cli:${INFOHUB_VERSION:-0.1.6}
     build:
       context: .
       dockerfile: docker/Dockerfile.wecom-cli

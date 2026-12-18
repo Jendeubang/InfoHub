@@ -14,6 +14,8 @@ import (
 // Confirmed MCP tool names. Arguments are fixed by the adapter contract.
 const (
 	toolCreateEntry = "entry_create_entry"
+	toolRenameEntry = "entry_rename_entry"
+	toolDeleteEntry = "entry_delete_entry"
 	toolUpdatePage  = "block_update_page"
 	toolFetchPage   = "block_fetch_page"
 	toolDescribeAI  = "entry_describe_ai_parse_content"
@@ -27,6 +29,7 @@ type Writer struct {
 }
 
 var _ lexiangsync.LexiangWriter = (*Writer)(nil)
+var _ lexiangsync.FolderManager = (*Writer)(nil)
 
 // NewWriter builds the real writer. Credentials must already be present in
 // cfg; no fallback to the recording writer happens at this layer.
@@ -166,6 +169,81 @@ func (w *Writer) ReadPageMarkdown(ctx context.Context, entryID string) (string, 
 	}
 	markdown := lexiangsync.NormalizeMarkdown(fetched.Text("markdown", "content", "text"))
 	return markdown, markdownHash(markdown), nil
+}
+
+// CreateFolder creates a Lexiang folder under parentEntryID so an InfoHub KB
+// can automatically mirror its directory structure into Lexiang.
+func (w *Writer) CreateFolder(ctx context.Context, _ string, parentEntryID, name string) (string, error) {
+	if strings.TrimSpace(parentEntryID) == "" || strings.TrimSpace(name) == "" {
+		return "", fmt.Errorf("%w: parent_entry_id and name are required to create folder", lexiangsync.ErrInvalidParam)
+	}
+	args := map[string]any{
+		"entry_type":      "folder",
+		"parent_entry_id": strings.TrimSpace(parentEntryID),
+		"name":            strings.TrimSpace(name),
+	}
+	var created *ToolResult
+	err := w.client.WithRetry(ctx, toolCreateEntry, func(ctx context.Context) error {
+		res, callErr := w.client.CallTool(ctx, toolCreateEntry, args)
+		if callErr != nil {
+			return callErr
+		}
+		created = res
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("lexiang adapter: create folder failed: %w", err)
+	}
+	entryID := created.EntryID()
+	if entryID == "" {
+		return "", fmt.Errorf("lexiang adapter: create folder returned no entry id")
+	}
+	return entryID, nil
+}
+
+// RenameEntry renames an existing Lexiang folder or page.
+func (w *Writer) RenameEntry(ctx context.Context, entryID, newName string) error {
+	if strings.TrimSpace(entryID) == "" || strings.TrimSpace(newName) == "" {
+		return fmt.Errorf("%w: entry_id and name are required", lexiangsync.ErrInvalidParam)
+	}
+	return w.client.WithRetry(ctx, toolRenameEntry, func(ctx context.Context) error {
+		_, callErr := w.client.CallTool(ctx, toolRenameEntry, map[string]any{
+			"entry_id": strings.TrimSpace(entryID),
+			"name":     strings.TrimSpace(newName),
+		})
+		return callErr
+	})
+}
+
+// RevokeEntry removes or wipes a previously synced Lexiang page when the source
+// document is deleted, expired, or upgraded to SENSITIVE/RESTRICTED.
+// It tries entry_delete_entry first; if the remote MCP server restricts hard
+// delete, it immediately wipes the page body with a compliance notice and
+// prefixes the title with "[已撤回] " so zero stale/sensitive content remains.
+func (w *Writer) RevokeEntry(ctx context.Context, entryID, reason string) error {
+	entryID = strings.TrimSpace(entryID)
+	if entryID == "" {
+		return fmt.Errorf("%w: empty entry id", lexiangsync.ErrInvalidParam)
+	}
+	// 单次探测远端是否开放硬删除工具（官方乐享 MCP 默认未暴露 entry_delete_entry），
+	// 不走 WithRetry 避免触发无意义重试或熔断；不可用时立即清空正文并重命名。
+	_, delErr := w.client.CallTool(ctx, toolDeleteEntry, map[string]any{
+		"entry_id": entryID,
+	})
+	if delErr == nil {
+		return nil
+	}
+	// 回退清理：立即覆盖清空正文，确保原文零残留。
+	cleanReason := strings.TrimSpace(reason)
+	if cleanReason == "" {
+		cleanReason = "源文档已删除、过期或升级为涉密"
+	}
+	wipeBody := fmt.Sprintf("> **内容已撤回**\n>\n> 该文档因「%s」已由企业知识中台自动撤回，原文已清空。如需查阅请联系知识库管理员。", cleanReason)
+	if err := w.writeContent(ctx, entryID, lexiangsync.NormalizeMarkdown(wipeBody)); err != nil {
+		return fmt.Errorf("lexiang adapter: revoke entry %s failed (delete=%v, wipe=%w)", entryID, delErr, err)
+	}
+	_ = w.RenameEntry(ctx, entryID, "[已撤回] "+entryID)
+	return nil
 }
 
 // writeContent performs a replace_content call with a readback hook: before

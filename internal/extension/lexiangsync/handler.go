@@ -321,3 +321,74 @@ func (h *Handler) Retry(c *gin.Context) {
 	}
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": result})
 }
+
+// ListKnowledgeBases handles GET /sync/kbs for the operator KB dropdown with sensitivity badges.
+func (h *Handler) ListKnowledgeBases(c *gin.Context) {
+	ext, ok := h.service.(ExtendedService)
+	if !ok {
+		h.writeError(c, http.StatusNotImplemented, CodeInternal, "kb overview not supported")
+		return
+	}
+	tenantID, _ := types.TenantIDFromContext(c.Request.Context())
+	result, err := ext.ListKnowledgeBaseOverview(c.Request.Context(), tenantID)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
+// ProvisionFolder handles POST /sync/provision-folder: creates a same-name folder in Lexiang
+// for a PUBLIC/INTERNAL KB, persists the confirmed mapping, and optionally triggers full sync.
+func (h *Handler) ProvisionFolder(c *gin.Context) {
+	ext, ok := h.service.(ExtendedService)
+	if !ok {
+		h.writeError(c, http.StatusNotImplemented, CodeInternal, "folder provisioning not supported")
+		return
+	}
+	var req ProvisionFolderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.writeError(c, http.StatusBadRequest, CodeInvalidParam, "invalid request body: "+err.Error())
+		return
+	}
+	if req.TenantID == 0 {
+		req.TenantID, _ = types.TenantIDFromContext(c.Request.Context())
+	}
+	result, err := ext.ProvisionKBFolder(c.Request.Context(), &req)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
+// Revoke handles POST /sync/revoke to withdraw a synced document or whole KB from Lexiang.
+func (h *Handler) Revoke(c *gin.Context) {
+	ext, ok := h.service.(ExtendedService)
+	if !ok {
+		h.writeError(c, http.StatusNotImplemented, CodeInternal, "revoke not supported")
+		return
+	}
+	var req RevokeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.writeError(c, http.StatusBadRequest, CodeInvalidParam, "invalid request body: "+err.Error())
+		return
+	}
+	var (
+		result *RevokeResult
+		err    error
+	)
+	if strings.TrimSpace(req.KBID) != "" {
+		result, err = ext.RevokeKB(c.Request.Context(), req.KBID, req.Reason)
+	} else if strings.TrimSpace(req.SourceID) != "" {
+		result, err = ext.RevokeDocument(c.Request.Context(), req.SourceID, req.Reason)
+	} else {
+		h.writeError(c, http.StatusBadRequest, CodeInvalidParam, "kb_id or source_id is required")
+		return
+	}
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}

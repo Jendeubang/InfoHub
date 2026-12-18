@@ -126,6 +126,15 @@ func (s *ServiceImpl) UpsertMapping(ctx context.Context, req *MappingUpsertReque
 		// Leave empty so the default custom_metadata.classification is used.
 		ClassificationPath: "",
 	}
+	if s.sensitivity != nil && req.SourceType == SourceKBDocument {
+		_, allowed, reason, sErr := s.sensitivity.CheckKB(ctx, req.KBID)
+		if sErr != nil || !allowed {
+			if reason == "" {
+				reason = "knowledge base sensitivity forbids Lexiang sync"
+			}
+			return nil, fmt.Errorf("%w: %s", ErrComplianceDenied, reason)
+		}
+	}
 	if s.mode.Effective == ModeReal {
 		if !AllContentTypesSelected(target.ContentTypes) {
 			return nil, fmt.Errorf("%w: real mode requires all four content_types", ErrInvalidParam)

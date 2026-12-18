@@ -40,7 +40,12 @@ type MCPEndpoint struct {
 	Tools StringArray `json:"tools" gorm:"type:jsonb;not null;default:'[]'"`
 	// DefaultAgentID is the agent used by the ask tool when the caller does
 	// not name one. Empty falls back to the workspace's builtin agent.
-	DefaultAgentID     string         `json:"default_agent_id"      gorm:"type:varchar(36);not null;default:''"`
+	DefaultAgentID string `json:"default_agent_id"      gorm:"type:varchar(36);not null;default:''"`
+	// BoundUserID optionally binds this MCP endpoint to a specific employee
+	// (local users.id, email, or WeCom userid). When set, MCPEndpointAuth
+	// verifies the employee's active/non-resigned status and runs all MCP tool
+	// calls under that employee's real department/whitelist permissions.
+	BoundUserID        string         `json:"bound_user_id"         gorm:"type:varchar(64);not null;default:''"`
 	RateLimitPerMinute int            `json:"rate_limit_per_minute" gorm:"not null;default:60"`
 	LastUsedAt         *time.Time     `json:"last_used_at,omitempty"`
 	CreatedAt          time.Time      `json:"created_at"`
@@ -94,6 +99,11 @@ func (e *MCPEndpoint) HasTool(name string) bool {
 // knowledge-base allowlist rather than inheriting the whole workspace.
 func (e *MCPEndpoint) RestrictsKnowledgeBases() bool {
 	return e != nil && len(e.KnowledgeBaseIDs) > 0
+}
+
+// IsUserBound reports whether the endpoint is bound to a specific employee identity.
+func (e *MCPEndpoint) IsUserBound() bool {
+	return e != nil && strings.TrimSpace(e.BoundUserID) != ""
 }
 
 // AllowsKnowledgeBase reports whether kbID is inside the endpoint scope. An

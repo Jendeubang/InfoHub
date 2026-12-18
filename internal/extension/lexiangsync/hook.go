@@ -2,6 +2,7 @@ package lexiangsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -62,6 +63,10 @@ func (h *CompletionHookImpl) OnCompleted(ctx context.Context, tenantID uint64, k
 		h.mu.Lock()
 		delete(h.seen, key)
 		h.mu.Unlock()
+		// 未绑定乐享映射的知识库（例如纯本地涉密库）属于正常跳过，不视作 Hook 失败。
+		if errors.Is(err, ErrMappingNotFound) {
+			return nil
+		}
 	}
 	return err
 }

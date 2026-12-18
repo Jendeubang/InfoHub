@@ -32,12 +32,14 @@ const (
 
 // RealSourceConfig is the fully validated configuration of the real source
 // reader. SourceIDs is the explicit document whitelist and KBIDs the explicit
-// whole-library whitelist. A knowledge row is readable only when its ID is in
-// SourceIDs or its KB is in KBIDs, regardless of what the database contains.
+// whole-library whitelist. When AutoBySensitivity is true, any KB with an
+// enabled+confirmed sync_mapping row and PUBLIC/INTERNAL sensitivity is
+// automatically readable without maintaining static env whitelists.
 type RealSourceConfig struct {
-	TenantID  uint64
-	SourceIDs map[string]struct{}
-	KBIDs     map[string]struct{}
+	TenantID          uint64
+	SourceIDs         map[string]struct{}
+	KBIDs             map[string]struct{}
+	AutoBySensitivity bool
 }
 
 // ParseRealSourceIDs splits a comma-separated whitelist, trims spaces around
@@ -66,13 +68,15 @@ func SourceModeFromEnv() string {
 }
 
 // LoadRealSourceConfigFromEnv reads and validates the real-mode settings.
-// At least one whitelist (document IDs or KB IDs) and the tenant id are
-// mandatory: there is no default tenant and no "read everything" fallback.
+// In default whitelist mode, at least one whitelist (document IDs or KB IDs)
+// and the tenant id are mandatory. When LEXIANG_SYNC_AUTO_BY_SENSITIVITY=true,
+// eligibility is enforced dynamically by enabled KB mappings + sensitivity gate.
 func LoadRealSourceConfigFromEnv() (RealSourceConfig, error) {
 	var cfg RealSourceConfig
+	cfg.AutoBySensitivity = AutoBySensitivityFromEnv()
 	ids := ParseRealSourceIDs(os.Getenv(EnvRealSourceIDs))
 	kbIDs := ParseRealSourceIDs(os.Getenv(EnvRealSourceKBIDs))
-	if len(ids) == 0 && len(kbIDs) == 0 {
+	if !cfg.AutoBySensitivity && len(ids) == 0 && len(kbIDs) == 0 {
 		return cfg, fmt.Errorf("lexiangsync: %s or %s is required in %s mode",
 			EnvRealSourceIDs, EnvRealSourceKBIDs, SourceModeReal)
 	}
@@ -81,7 +85,10 @@ func LoadRealSourceConfigFromEnv() (RealSourceConfig, error) {
 
 	rawTenant := strings.TrimSpace(os.Getenv(EnvRealSourceTenantID))
 	if rawTenant == "" {
-		return cfg, fmt.Errorf("lexiangsync: %s is required in %s mode", EnvRealSourceTenantID, SourceModeReal)
+		if !cfg.AutoBySensitivity {
+			return cfg, fmt.Errorf("lexiangsync: %s is required in %s mode", EnvRealSourceTenantID, SourceModeReal)
+		}
+		return cfg, nil
 	}
 	tenant, err := strconv.ParseUint(rawTenant, 10, 64)
 	if err != nil {
@@ -117,15 +124,18 @@ func NewSourceReaderFromEnv(db *gorm.DB) (SourceReader, error) {
 // RealSourceReader reads real WeKnora knowledge rows through a thin *gorm.DB
 // query layer. It deliberately does not depend on any repository package.
 type RealSourceReader struct {
-	db        *gorm.DB
-	tenantID  uint64
-	sourceIDs map[string]struct{}
-	kbIDs     map[string]struct{}
+	db                *gorm.DB
+	tenantID          uint64
+	sourceIDs         map[string]struct{}
+	kbIDs             map[string]struct{}
+	autoBySensitivity bool
+	sensitivity       SensitivityChecker
 }
 
 var _ SourceReader = (*RealSourceReader)(nil)
 var _ KnowledgeLister = (*RealSourceReader)(nil)
 var _ SourceTenantProvider = (*RealSourceReader)(nil)
+var _ KnowledgeKBLookup = (*RealSourceReader)(nil)
 
 // NewRealSourceReader builds a real reader with an already validated config.
 // It is also the seam used by unit tests with an in-memory SQLite database.
@@ -138,7 +148,50 @@ func NewRealSourceReader(db *gorm.DB, cfg RealSourceConfig) *RealSourceReader {
 	for id := range cfg.KBIDs {
 		kbs[id] = struct{}{}
 	}
-	return &RealSourceReader{db: db, tenantID: cfg.TenantID, sourceIDs: ids, kbIDs: kbs}
+	r := &RealSourceReader{
+		db:                db,
+		tenantID:          cfg.TenantID,
+		sourceIDs:         ids,
+		kbIDs:             kbs,
+		autoBySensitivity: cfg.AutoBySensitivity,
+	}
+	if cfg.AutoBySensitivity && db != nil {
+		r.sensitivity = NewSQLSensitivityChecker(db)
+	}
+	return r
+}
+
+// SetSensitivityChecker allows tests to inject a custom sensitivity policy.
+func (r *RealSourceReader) SetSensitivityChecker(c SensitivityChecker) {
+	r.sensitivity = c
+}
+
+// LookupKnowledgeKB resolves the owning KB and tenant of a knowledge row.
+func (r *RealSourceReader) LookupKnowledgeKB(ctx context.Context, tenantID uint64, knowledgeID string) (string, uint64, error) {
+	if r.db == nil || strings.TrimSpace(knowledgeID) == "" {
+		return "", 0, ErrSourceNotFound
+	}
+	var row struct {
+		KnowledgeBaseID string `gorm:"column:knowledge_base_id"`
+		TenantID        uint64 `gorm:"column:tenant_id"`
+	}
+	q := r.db.WithContext(ctx).Table("knowledges").
+		Select("knowledge_base_id, tenant_id").
+		Where("id = ? AND deleted_at IS NULL", strings.TrimSpace(knowledgeID))
+	effectiveTenant := tenantID
+	if effectiveTenant == 0 {
+		effectiveTenant = r.tenantID
+	}
+	if effectiveTenant > 0 {
+		q = q.Where("tenant_id = ?", effectiveTenant)
+	}
+	if err := q.First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", 0, ErrSourceNotFound
+		}
+		return "", 0, err
+	}
+	return strings.TrimSpace(row.KnowledgeBaseID), row.TenantID, nil
 }
 
 // SourceTenantID implements SourceTenantProvider. It lets a KB trigger use the
@@ -161,10 +214,22 @@ func (r *RealSourceReader) validate(sType SourceType, sourceID string) error {
 	return nil
 }
 
-// allowed applies the two whitelists to a loaded row. A row is readable when
-// its own ID is listed in SourceIDs or its knowledge base is listed in KBIDs;
-// everything else stays fail-closed.
-func (r *RealSourceReader) allowed(knowledge *types.Knowledge) bool {
+// hasEnabledKBMapping reports whether kbID has an enabled & confirmed sync_target_mapping row.
+func (r *RealSourceReader) hasEnabledKBMapping(ctx context.Context, kbID string) bool {
+	if r.db == nil || strings.TrimSpace(kbID) == "" || !r.db.Migrator().HasTable("sync_target_mapping") {
+		return false
+	}
+	var cnt int64
+	err := r.db.WithContext(ctx).Table("sync_target_mapping").
+		Where("knowledge_base_id = ? AND enabled = ? AND sync_confirmed = ? AND deleted_at IS NULL",
+			strings.TrimSpace(kbID), true, true).
+		Count(&cnt).Error
+	return err == nil && cnt > 0
+}
+
+// allowed applies the static whitelists or (when autoBySensitivity is enabled)
+// checks that the document's KB has an enabled & confirmed Lexiang mapping.
+func (r *RealSourceReader) allowed(ctx context.Context, knowledge *types.Knowledge) bool {
 	if knowledge == nil {
 		return false
 	}
@@ -173,6 +238,9 @@ func (r *RealSourceReader) allowed(knowledge *types.Knowledge) bool {
 	}
 	if knowledge.KnowledgeBaseID != "" {
 		if _, ok := r.kbIDs[knowledge.KnowledgeBaseID]; ok {
+			return true
+		}
+		if r.autoBySensitivity && r.hasEnabledKBMapping(ctx, knowledge.KnowledgeBaseID) {
 			return true
 		}
 	}
@@ -201,13 +269,13 @@ func (r *RealSourceReader) hasColumn(table, column string) bool {
 // maxContentRevision is the authoritative change signal for v2 rows: a
 // edit/rollback increments chunks.content_revision even when updated_at does
 // not change. Legacy rows (no column or all zeroes) keep the v1 timestamp.
-func (r *RealSourceReader) maxContentRevision(ctx context.Context, sourceID string) int64 {
+func (r *RealSourceReader) maxContentRevision(ctx context.Context, tenantID uint64, sourceID string) int64 {
 	if !r.hasColumn("chunks", "content_revision") {
 		return 0
 	}
 	var revision int64
 	err := r.db.WithContext(ctx).Table("chunks").
-		Where("tenant_id = ? AND knowledge_id = ? AND deleted_at IS NULL", r.tenantID, sourceID).
+		Where("tenant_id = ? AND knowledge_id = ? AND deleted_at IS NULL", tenantID, sourceID).
 		Select("COALESCE(MAX(content_revision), 0)").Scan(&revision).Error
 	if err != nil {
 		return 0
@@ -223,10 +291,13 @@ func (r *RealSourceReader) loadKnowledgeAndVersion(ctx context.Context, sType So
 		return nil, 0, fmt.Errorf("lexiangsync: nil *gorm.DB in real source mode")
 	}
 	var knowledge types.Knowledge
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND id = ? AND deleted_at IS NULL AND parse_status = ? AND enable_status = ?",
-			r.tenantID, sourceID, types.ParseStatusCompleted, knowledgeEnableStatusEnabled).
-		First(&knowledge).Error
+	q := r.db.WithContext(ctx).
+		Where("id = ? AND deleted_at IS NULL AND parse_status = ? AND enable_status = ?",
+			sourceID, types.ParseStatusCompleted, knowledgeEnableStatusEnabled)
+	if r.tenantID > 0 {
+		q = q.Where("tenant_id = ?", r.tenantID)
+	}
+	err := q.First(&knowledge).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, 0, fmt.Errorf("%w: knowledge %q (tenant=%d) is missing, deleted, or not completed/enabled",
@@ -234,15 +305,13 @@ func (r *RealSourceReader) loadKnowledgeAndVersion(ctx context.Context, sType So
 		}
 		return nil, 0, fmt.Errorf("lexiangsync: query knowledge %q: %w", sourceID, err)
 	}
-	// Fail-closed allow decision: the row is readable only when its ID or its
-	// whole KB is explicitly whitelisted. This runs after the query because
-	// the KB dimension is only available on the loaded row.
-	if !r.allowed(&knowledge) {
+	// Fail-closed allow decision: static whitelist OR enabled+confirmed KB mapping in auto-by-sensitivity mode.
+	if !r.allowed(ctx, &knowledge) {
 		return nil, 0, fmt.Errorf("%w: knowledge %q (kb=%q) is not in the %s or %s whitelist",
 			ErrSourceNotFound, sourceID, knowledge.KnowledgeBaseID, EnvRealSourceIDs, EnvRealSourceKBIDs)
 	}
 	version := knowledge.UpdatedAt.Unix()
-	if revision := r.maxContentRevision(ctx, sourceID); revision > 0 {
+	if revision := r.maxContentRevision(ctx, knowledge.TenantID, sourceID); revision > 0 {
 		version = revision
 	}
 	if version <= 0 {
@@ -267,12 +336,24 @@ func (r *RealSourceReader) ListKnowledgeIDs(ctx context.Context, tenantID uint64
 	if tenantID == 0 || strings.TrimSpace(kbID) == "" {
 		return nil, fmt.Errorf("%w: kb listing requires tenant_id and kb_id", ErrInvalidParam)
 	}
-	if tenantID != r.tenantID {
+	if r.tenantID > 0 && tenantID != r.tenantID {
 		return nil, fmt.Errorf("%w: kb listing tenant=%d does not match real source tenant=%d",
 			ErrInvalidParam, tenantID, r.tenantID)
 	}
-	if _, ok := r.kbIDs[kbID]; !ok {
-		return nil, fmt.Errorf("%w: kb %q is not in the %s whitelist", ErrSourceNotFound, kbID, EnvRealSourceKBIDs)
+	_, inKBWhitelist := r.kbIDs[kbID]
+	if !inKBWhitelist {
+		if !r.autoBySensitivity || !r.hasEnabledKBMapping(ctx, kbID) {
+			return nil, fmt.Errorf("%w: kb %q is not in the %s whitelist", ErrSourceNotFound, kbID, EnvRealSourceKBIDs)
+		}
+	}
+	if r.autoBySensitivity && r.sensitivity != nil {
+		_, allowed, reason, err := r.sensitivity.CheckKB(ctx, kbID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrComplianceDenied, err)
+		}
+		if !allowed {
+			return nil, fmt.Errorf("%w: %s", ErrComplianceDenied, reason)
+		}
 	}
 	if r.db == nil {
 		return nil, fmt.Errorf("lexiangsync: nil *gorm.DB in real source mode")
@@ -302,11 +383,11 @@ func (r *RealSourceReader) ListKnowledgeIDs(ctx context.Context, tenantID uint64
 // source_content is the immutable parser output and wins over the editable
 // content whenever it is non-empty. Summary chunks are excluded by the
 // chunk_type filter.
-func (r *RealSourceReader) loadBody(ctx context.Context, sourceID string) (string, error) {
+func (r *RealSourceReader) loadBody(ctx context.Context, tenantID uint64, sourceID string) (string, error) {
 	var chunks []types.Chunk
 	err := r.db.WithContext(ctx).
 		Where("tenant_id = ? AND knowledge_id = ? AND deleted_at IS NULL AND is_enabled = ? AND chunk_type = ?",
-			r.tenantID, sourceID, true, types.ChunkTypeText).
+			tenantID, sourceID, true, types.ChunkTypeText).
 		Order("chunk_index ASC").
 		Find(&chunks).Error
 	if err != nil {
@@ -342,7 +423,7 @@ func (r *RealSourceReader) loadSections(ctx context.Context, knowledge *types.Kn
 	var rows []sectionRow
 	query := r.db.WithContext(ctx).Table("chunks").
 		Where("tenant_id = ? AND knowledge_id = ? AND deleted_at IS NULL AND is_enabled = ? AND chunk_type IN ?",
-			r.tenantID, knowledge.ID, true, []string{types.ChunkTypeSummary, types.ChunkTypeFAQ}).
+			knowledge.TenantID, knowledge.ID, true, []string{types.ChunkTypeSummary, types.ChunkTypeFAQ}).
 		Order("chunk_index ASC")
 	if r.hasColumn("chunks", "content_revision") {
 		query = query.Select("chunk_type, content, source_content, content_revision")
@@ -389,12 +470,20 @@ func (r *RealSourceReader) loadSections(ctx context.Context, knowledge *types.Kn
 // user-authored custom metadata. An absent or malformed value is RESTRICTED
 // and never silently treated as public.
 func classificationFromKnowledge(knowledge *types.Knowledge, path string) string {
+	val, _ := classificationFromKnowledgeExplicit(knowledge, path)
+	return val
+}
+
+// classificationFromKnowledgeExplicit distinguishes between:
+//   - explicit=false: custom_metadata is empty or has no classification key (e.g. Postgres jsonb default "{}")
+//   - explicit=true: custom_metadata explicitly declares classification (or is malformed JSON, which fails closed)
+func classificationFromKnowledgeExplicit(knowledge *types.Knowledge, path string) (string, bool) {
 	if knowledge == nil || len(knowledge.CustomMetadata) == 0 {
-		return ""
+		return "", false
 	}
 	var meta map[string]any
 	if json.Unmarshal([]byte(knowledge.CustomMetadata), &meta) != nil {
-		return ClassificationRestricted
+		return ClassificationRestricted, true
 	}
 	configured := strings.TrimSpace(path)
 	if configured == "" {
@@ -423,9 +512,9 @@ func classificationFromKnowledge(knowledge *types.Knowledge, path string) string
 		if !found {
 			continue
 		}
-		return classificationValue(raw)
+		return classificationValue(raw), true
 	}
-	return ClassificationRestricted
+	return ClassificationRestricted, false
 }
 
 // containsControlledMarker checks the deny markers case-insensitively. The
@@ -453,7 +542,11 @@ func (r *RealSourceReader) Read(ctx context.Context, sType SourceType, sourceID 
 		return nil, fmt.Errorf("%w: version %d is not the latest %d for %q (historical versions are unavailable)",
 			ErrSourceNotFound, version, latest, sourceID)
 	}
-	body, err := r.loadBody(ctx, sourceID)
+	effectiveTenantID := knowledge.TenantID
+	if effectiveTenantID == 0 {
+		effectiveTenantID = r.tenantID
+	}
+	body, err := r.loadBody(ctx, effectiveTenantID, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +560,27 @@ func (r *RealSourceReader) Read(ctx context.Context, sType SourceType, sourceID 
 		label = "controlled"
 	}
 	summary, faqs, refs, revision := r.loadSections(ctx, knowledge)
-	classification := classificationFromKnowledge(knowledge, ClassificationPathDefault)
+	classification, explicitClassification := classificationFromKnowledgeExplicit(knowledge, ClassificationPathDefault)
+	var sensitivityLevel types.SensitivityLevel
+	var sensitivityDenyReason string
+	if r.autoBySensitivity && r.sensitivity != nil {
+		lv, allowed, reason, sErr := r.sensitivity.CheckDocument(ctx, knowledge.KnowledgeBaseID, knowledge.ID)
+		sensitivityLevel = lv
+		if sErr != nil || !allowed {
+			controlled = true
+			label = "controlled"
+			classification = ClassificationRestricted
+			sensitivityDenyReason = reason
+			if sensitivityDenyReason == "" && sErr != nil {
+				sensitivityDenyReason = sErr.Error()
+			}
+		} else if !controlled && !explicitClassification {
+			// 在“按密级自动分流”模式下，经密级门禁确认属于 PUBLIC/INTERNAL 且不含受控词的普通文档
+			// （即使 PostgreSQL custom_metadata 默认值为 "{}"），自动推导为 PUBLIC；
+			// 若 custom_metadata 显式标注了非 PUBLIC 分类（或 JSON 畸形），仍保持显式拦截。
+			classification = ClassificationPublic
+		}
+	}
 	if controlled {
 		classification = ClassificationRestricted
 	}
@@ -481,16 +594,21 @@ func (r *RealSourceReader) Read(ctx context.Context, sType SourceType, sourceID 
 		Controlled: controlled,
 		Metadata: map[string]any{
 			ControlLabelKey:     label,
-			"source_ref":        fmt.Sprintf("weknora://%d/knowledges/%s", r.tenantID, sourceID),
+			"source_ref":        fmt.Sprintf("weknora://%d/knowledges/%s", effectiveTenantID, sourceID),
 			"knowledge_base_id": knowledge.KnowledgeBaseID,
 			"file_type":         knowledge.FileType,
 		},
 	}
-	// Only emit v2 fields when the row actually carries custom metadata. A
-	// legacy row with no classification stays v1 and is never auto-overwritten
-	// by the four-section composer.
+	if sensitivityLevel != "" {
+		record.Metadata["sensitivity_level"] = string(sensitivityLevel)
+	}
+	if sensitivityDenyReason != "" {
+		record.Metadata["sensitivity_deny_reason"] = sensitivityDenyReason
+	}
+	// Only emit v2 fields when the row carries classification (either explicit
+	// custom_metadata or derived in auto-by-sensitivity mode).
 	if classification != "" {
-		record.TenantID = r.tenantID
+		record.TenantID = effectiveTenantID
 		record.KBID = knowledge.KnowledgeBaseID
 		record.Summary = summary
 		record.FAQs = faqs

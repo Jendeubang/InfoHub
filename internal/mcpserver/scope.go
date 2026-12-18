@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -33,18 +34,39 @@ func optionalKnowledgeBaseSelectors(req mcp.CallToolRequest) ([]string, error) {
 
 // allowedKnowledgeBases returns every knowledge base the endpoint may touch,
 // each one re-authorized for the calling principal through access.ResolveKB
-// so a stale or foreign ID in the allowlist is dropped rather than trusted.
-// An unrestricted endpoint sees the workspace's own knowledge bases.
+// and filtered by the department/whitelist DocumentAccessGuard so unauthorized
+// employees never see or query restricted knowledge bases.
 func (s *Server) allowedKnowledgeBases(ctx context.Context, ep *types.MCPEndpoint) ([]*types.KnowledgeBase, error) {
+	var candidates []*types.KnowledgeBase
 	if !ep.RestrictsKnowledgeBases() {
-		return s.kbService.ListKnowledgeBases(ctx)
-	}
-	out := make([]*types.KnowledgeBase, 0, len(ep.KnowledgeBaseIDs))
-	for _, id := range ep.KnowledgeBaseIDs {
-		kb, err := s.authorizedKnowledgeBase(ctx, id, types.OrgRoleViewer)
+		var err error
+		candidates, err = s.kbService.ListKnowledgeBases(ctx)
 		if err != nil {
-			logger.Warnf(ctx, "[mcpserver] endpoint %s references unavailable knowledge base %s: %v",
-				ep.ID, id, err)
+			return nil, err
+		}
+	} else {
+		candidates = make([]*types.KnowledgeBase, 0, len(ep.KnowledgeBaseIDs))
+		for _, id := range ep.KnowledgeBaseIDs {
+			kb, err := s.authorizedKnowledgeBase(ctx, id, types.OrgRoleViewer)
+			if err != nil {
+				logger.Warnf(ctx, "[mcpserver] endpoint %s references unavailable knowledge base %s: %v",
+					ep.ID, id, err)
+				continue
+			}
+			candidates = append(candidates, kb)
+		}
+	}
+	docGuard := retrieval.GetGlobalDocumentGuard()
+	if docGuard == nil {
+		return candidates, nil
+	}
+	out := make([]*types.KnowledgeBase, 0, len(candidates))
+	for _, kb := range candidates {
+		if kb == nil {
+			continue
+		}
+		if err := docGuard.CheckKB(ctx, kb.ID); err != nil {
+			retrieval.MarkPermissionDenied(ctx, kb.ID)
 			continue
 		}
 		out = append(out, kb)

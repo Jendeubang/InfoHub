@@ -16,6 +16,11 @@
       </div>
     </header>
 
+    <t-alert
+      theme="info"
+      message="双轨密级分流策略：「公开 / 内部普通」知识库绑定乐享空间后自动同步至 WorkBuddy 内置乐享知识库；「内部敏感 / 核心机密」知识库与涉密文档将由系统硬拦截锁定在本地 PG，请通过 WorkBuddy MCP 按员工部门权限检索。"
+      class="sync-alert"
+    />
     <t-alert v-if="!isReal && runtimeMode" theme="warning" :message="t('sync.testModeBanner')" class="sync-alert" />
     <t-alert v-if="cl02Risk" theme="error" :message="t('sync.cl02Risk')" class="sync-alert" />
     <t-alert v-if="attachmentRisk" theme="warning" :message="t('sync.attachmentRisk')" class="sync-alert" />
@@ -31,7 +36,8 @@
             <t-option value="message_artifact" :label="t('sync.sourceType.message_artifact')" />
           </t-select>
           <t-input v-model="mappingKeyword" :placeholder="t('sync.jobs.keyword')" clearable style="width: 220px" />
-          <t-button theme="primary" size="small" @click="openForm()">{{ t('sync.mappings.add') }}</t-button>
+          <t-button theme="primary" size="small" @click="openProvision()">一键建乐享同名文件夹并同步</t-button>
+          <t-button variant="outline" size="small" @click="openForm()">{{ t('sync.mappings.add') }}</t-button>
         </div>
 
         <t-table
@@ -93,6 +99,9 @@
               </t-button>
               <t-button size="small" variant="text" theme="primary" @click="viewJobs(row)">
                 {{ t('sync.mappings.viewJobs') }}
+              </t-button>
+              <t-button v-if="row.kb_id" size="small" variant="text" theme="danger" @click="confirmRevokeKB(row)">
+                撤回乐享副本
               </t-button>
             </div>
           </template>
@@ -207,7 +216,16 @@
 
         <t-form :data="form" label-width="130px" class="sync-form">
           <t-form-item :label="t('sync.mappings.kb')" :required="true" :help="formErrors.kb_id ? t(formErrors.kb_id) : ''">
-            <t-input v-model="form.kb_id" :placeholder="t('sync.form.kbPlaceholder')" />
+            <t-select
+              v-if="kbSelectOptions.length"
+              v-model="form.kb_id"
+              filterable
+              clearable
+              placeholder="选择「公开」或「内部普通」知识库（涉密库已自动禁选）"
+              :options="kbSelectOptions"
+              @change="onSelectKB"
+            />
+            <t-input v-else v-model="form.kb_id" :placeholder="t('sync.form.kbPlaceholder')" />
             <span class="muted small">{{ t('sync.form.kbHint') }}</span>
           </t-form-item>
           <t-form-item :label="t('sync.mappings.sourceType')" :required="true">
@@ -283,6 +301,52 @@
           <t-form-item>
             <t-button theme="primary" :loading="saving" @click="saveForm">{{ t('sync.mappings.save') }}</t-button>
             <t-button variant="outline" @click="formVisible = false">{{ t('sync.mappings.cancel') }}</t-button>
+          </t-form-item>
+        </t-form>
+      </div>
+    </t-drawer>
+
+    <!-- 一键自动创建乐享同名文件夹并同步 Drawer -->
+    <t-drawer
+      v-model:visible="provisionVisible"
+      header="一键在乐享创建同名文件夹并开启自动同步"
+      size="560px"
+      :footer="false"
+    >
+      <div class="drawer-body">
+        <t-alert
+          theme="info"
+          message="仅「公开」与「内部普通」知识库允许创建乐享目录；「内部敏感 / 核心机密 / 未设密级」知识库已自动禁选并锁死在本地 PG。"
+          class="sync-alert"
+        />
+        <t-form :data="provisionForm" label-width="130px" class="sync-form">
+          <t-form-item label="选择知识库" :required="true">
+            <t-select
+              v-model="provisionForm.kb_id"
+              filterable
+              placeholder="请选择需要同步的非涉密知识库"
+              :options="kbSelectOptions"
+            />
+          </t-form-item>
+          <t-form-item label="目标乐享 SpaceID" :required="!defaultSpaceId">
+            <t-input
+              v-model="provisionForm.space_id"
+              :placeholder="defaultSpaceId ? `留空使用默认空间：${defaultSpaceId}` : '填写乐享空间 ID（如 16c42246...）'"
+            />
+          </t-form-item>
+          <t-form-item label="乐享父目录 ID" :required="!defaultRootEntryId">
+            <t-input
+              v-model="provisionForm.parent_entry_id"
+              :placeholder="defaultRootEntryId ? `留空使用默认根目录：${defaultRootEntryId}` : '填写乐享根目录 entry_id'"
+            />
+          </t-form-item>
+          <t-form-item label="立即全量同步">
+            <t-switch v-model="provisionForm.trigger_sync" />
+            <span class="muted small" style="margin-left: 8px">创建同名文件夹后立即同步库内已有文档</span>
+          </t-form-item>
+          <t-form-item>
+            <t-button theme="primary" :loading="provisioning" @click="submitProvision">立即创建文件夹并同步</t-button>
+            <t-button variant="outline" @click="provisionVisible = false">取消</t-button>
           </t-form-item>
         </t-form>
       </div>
@@ -409,14 +473,18 @@ import {
   type SyncMapping,
   type SyncState,
   getMappings,
+  getSyncKnowledgeBases,
   listSyncJobs,
+  provisionLexiangFolder,
   retryJob,
   replayDeadLetter,
+  revokeLexiangSync,
   decideBlocked,
   saveMapping,
   triggerSync,
   type SaveMappingPayload,
   type SyncApiError,
+  type SyncKBOverviewItem,
 } from '@/extensions/api/sync'
 import {
   AUDIT_CONSOLE_PATH,
@@ -451,6 +519,22 @@ const saving = ref(false)
 const runtimeMode = ref<RuntimeMode | null>(null)
 const mappings = ref<SyncMapping[]>([])
 const jobs = ref<SyncJob[]>([])
+const kbOverview = ref<SyncKBOverviewItem[]>([])
+const defaultSpaceId = ref('')
+const defaultRootEntryId = ref('')
+
+const kbSelectOptions = computed(() => kbOverview.value.map((item) => ({
+  value: item.kb_id,
+  label: `${item.kb_name} — ${item.sensitivity_label}${item.mapped ? ' [已绑定]' : ''}`,
+  disabled: !item.sync_allowed,
+})))
+
+function onSelectKB(kbId: any) {
+  const found = kbOverview.value.find((k) => k.kb_id === String(kbId || ''))
+  if (found) {
+    form.value.kb_name = found.kb_name
+  }
+}
 
 const sourceFilter = ref('')
 const mappingKeyword = ref('')
@@ -596,10 +680,87 @@ async function loadJobs(silent = false) {
   }
 }
 
+async function loadKBOverview() {
+  try {
+    const data = await getSyncKnowledgeBases()
+    kbOverview.value = data.knowledge_bases || []
+    defaultSpaceId.value = data.default_space_id || ''
+    defaultRootEntryId.value = data.default_root_entry_id || ''
+  } catch {
+    // 非核心降级：下拉不可用时自动回退手工输入
+  }
+}
+
 async function loadAll() {
   loadingMeta.value = true
-  await Promise.all([loadMappings(), loadJobs()])
+  await Promise.all([loadMappings(), loadJobs(), loadKBOverview()])
   loadingMeta.value = false
+}
+
+// ---------- 一键建乐享同名文件夹 & 撤回 ----------
+const provisionVisible = ref(false)
+const provisioning = ref(false)
+const provisionForm = ref({
+  kb_id: '',
+  space_id: '',
+  parent_entry_id: '',
+  trigger_sync: true,
+})
+
+function openProvision() {
+  provisionForm.value = {
+    kb_id: '',
+    space_id: defaultSpaceId.value,
+    parent_entry_id: defaultRootEntryId.value,
+    trigger_sync: true,
+  }
+  provisionVisible.value = true
+}
+
+async function submitProvision() {
+  if (!provisionForm.value.kb_id) {
+    MessagePlugin.warning('请选择一个允许同步的非涉密知识库')
+    return
+  }
+  const found = kbOverview.value.find((k) => k.kb_id === provisionForm.value.kb_id)
+  provisioning.value = true
+  try {
+    const res = await provisionLexiangFolder({
+      kb_id: provisionForm.value.kb_id,
+      kb_name: found?.kb_name || '',
+      space_id: provisionForm.value.space_id.trim(),
+      parent_entry_id: provisionForm.value.parent_entry_id.trim(),
+      trigger_sync: provisionForm.value.trigger_sync,
+    })
+    MessagePlugin.success(res.already_mapped
+      ? '该知识库已绑定乐享目录，已触发增量同步'
+      : `已在乐享自动创建同名文件夹 (${res.folder_entry_id}) 并开启同步`)
+    provisionVisible.value = false
+    await loadAll()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    provisioning.value = false
+  }
+}
+
+function confirmRevokeKB(row: SyncMapping) {
+  const dialog = DialogPlugin.confirm({
+    header: '撤回该知识库的乐享副本',
+    body: `确认停用「${row.kb_name || row.kb_id}」的乐享同步，并撤回/清空已推送到乐享的文档副本吗？`,
+    confirmBtn: { content: '确认撤回', theme: 'danger' },
+    onConfirm: async () => {
+      try {
+        const res = await revokeLexiangSync({ kb_id: row.kb_id, reason: '管理员手动撤回乐享副本' })
+        MessagePlugin.success(`已停用同步并撤回 ${res.revoked_count} 篇乐享文档副本`)
+        await loadAll()
+      } catch (e) {
+        reportError(e)
+      } finally {
+        dialog.hide()
+      }
+    },
+  })
 }
 
 // 受控轮询：document.hidden 时暂停，仅 jobs tab 激活时运行。

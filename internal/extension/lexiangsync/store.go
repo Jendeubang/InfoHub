@@ -398,18 +398,17 @@ func (s *SQLStore) InsertJob(ctx context.Context, job *SyncJob) error {
 
 // GetPendingJob returns the oldest pending job for worker recovery.
 func (s *SQLStore) GetPendingJob(ctx context.Context) (*SyncJob, error) {
-	var row jobRow
+	var rows []jobRow
 	err := s.db.WithContext(ctx).Table("sync_job").
 		Where("state = ? AND deleted_at IS NULL", string(StatePending)).
-		Order("created_at ASC").First(&row).Error
+		Order("created_at ASC").Limit(1).Find(&rows).Error
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
 		return nil, err
 	}
-	job := jobFromRow(row)
-	return job, nil
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return jobFromRow(rows[0]), nil
 }
 
 // CASClaim atomically moves pending -> syncing only when the physical id,

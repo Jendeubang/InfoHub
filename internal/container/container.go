@@ -91,6 +91,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
 	"github.com/Tencent/WeKnora/internal/extension/intentfix"
 	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
+	"github.com/Tencent/WeKnora/internal/extension/lexiangsync/hookbus"
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/openapi"
@@ -118,6 +119,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/mcpserver"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/limiter" // register built-in vendors
@@ -526,17 +528,23 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			}
 			return lexiangadapter.NewUploaderFromEnv()
 		}))
-		must(container.Provide(func(store lexiangsync.Store, source lexiangsync.SourceReader,
+		must(container.Provide(func(db *gorm.DB, store lexiangsync.Store, source lexiangsync.SourceReader,
 			normalizer lexiangsync.Normalizer, gate lexiangsync.ComplianceGate,
 			writer lexiangsync.LexiangWriter, audit lexiangsync.AuditSink,
 			mode lexiangsync.RuntimeMode, flags lexiangsync.FeatureFlags,
 			uploader lexiangsync.AttachmentUploader, reader lexiangsync.AttachmentReader) lexiangsync.Service {
 			opts := []lexiangsync.ServiceOption{lexiangsync.WithRuntimeMode(mode)}
+			if db != nil {
+				opts = append(opts, lexiangsync.WithDB(db))
+			}
 			if !flags.WAL {
 				opts = append(opts, lexiangsync.WithWALDisabled())
 			}
 			if uploader != nil && reader != nil {
 				opts = append(opts, lexiangsync.WithAttachments(uploader, reader))
+			}
+			if lexiangsync.AutoBySensitivityFromEnv() && db != nil {
+				opts = append(opts, lexiangsync.WithSensitivityChecker(lexiangsync.NewSQLSensitivityChecker(db)))
 			}
 			return lexiangsync.NewService(store, source, normalizer, gate, writer, audit, opts...)
 		}))
@@ -592,6 +600,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewWikiLintService))
 	must(container.Provide(service.NewEmbedChannelService))
 	must(container.Provide(service.NewMCPEndpointService))
+	must(container.Provide(func(db *gorm.DB) middleware.MCPEndpointUserResolver {
+		return middleware.NewSQLMCPEndpointUserResolver(db)
+	}))
 	must(container.Provide(mcpserver.NewServer))
 
 	// Web search service (needed by AgentService)
@@ -611,8 +622,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		must(container.Invoke(func(s lexiangsync.Service, store lexiangsync.Store,
 			source lexiangsync.SourceReader, flags lexiangsync.FeatureFlags, mode lexiangsync.RuntimeMode,
 			cleaner interfaces.ResourceCleaner) {
-			if flags.Hook && mode.Effective == lexiangsync.ModeReal {
+			if flags.Hook && (mode.Effective == lexiangsync.ModeReal || lexiangsync.AutoBySensitivityFromEnv()) {
 				lexiangsync.RegisterCompletionHook(lexiangsync.NewCompletionHook(s))
+				if impl, ok := s.(*lexiangsync.ServiceImpl); ok {
+					hookbus.RegisterLifecycle(lexiangsync.NewLifecycleBridge(impl))
+				}
 			}
 			if flags.Reaper && mode.Effective == lexiangsync.ModeReal {
 				if extended, ok := store.(lexiangsync.ExtendedStore); ok {
@@ -1156,6 +1170,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// name is a no-op, so the web build can invoke this without a local hook.
 	must(container.Invoke(func(cleaner interfaces.ResourceCleaner, _ *service.ShellJobService) {
 		cleaner.Promote("LocalShellJobs")
+	}))
+
+	must(container.Invoke(func(srv *mcpserver.Server, auditSvc interfaces.AuditLogService) {
+		if srv != nil && auditSvc != nil {
+			srv.SetAuditService(auditSvc)
+		}
 	}))
 
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")

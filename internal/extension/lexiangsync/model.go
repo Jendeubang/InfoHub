@@ -338,10 +338,19 @@ func ValidateRuntimeTarget(t SyncTarget) error {
 	}
 }
 
-// validateConfiguredTarget accepts the fixed test space/parent pair for a
-// source type while allowing a KB-derived mapping_id. It is the API-boundary
-// check for new mappings; ValidateTarget keeps the legacy fixed-id contract.
+// validateConfiguredTarget accepts the fixed test space/parent pair by default
+// (preserving legacy whitelist tests), and allows any non-empty customer-configured
+// Lexiang space_id / parent_entry_id when LEXIANG_SYNC_AUTO_BY_SENSITIVITY=true.
 func validateConfiguredTarget(t SyncTarget) error {
+	if AutoBySensitivityFromEnv() {
+		if strings.TrimSpace(t.SpaceID) == "" || strings.TrimSpace(t.ParentEntryID) == "" {
+			return fmt.Errorf("%w: space_id and parent_entry_id are required", ErrInvalidParam)
+		}
+		if t.SourceType != "" && t.SourceType != SourceKBDocument && t.SourceType != SourceArtifact {
+			return fmt.Errorf("%w: unsupported source_type %q", ErrInvalidParam, t.SourceType)
+		}
+		return nil
+	}
 	if t.SpaceID != FixedSpaceID {
 		return fmt.Errorf("%w: space=%s", ErrTargetOutOfWhitelist, t.SpaceID)
 	}
