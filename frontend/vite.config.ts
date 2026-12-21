@@ -33,37 +33,47 @@ function resolveFrontendCommit(isProd: boolean): string {
   }
 }
 
-/** 仅对自有业务 JS chunk 执行轻量混淆（跳过第三方 vendor 与超大依赖包，兼顾防扒与加载性能）。 */
+/**
+ * 仅对自有业务 JS chunk 执行轻量混淆（跳过第三方 vendor 与超大依赖包）。
+ * 必须在 generateBundle 阶段执行：renderChunk 阶段 Rollup 尚未把动态 import 的
+ * `!~{...}~` 哈希占位符替换成最终文件名，若提前编码字符串会导致动态路由 chunk 404 白屏。
+ */
 function obfuscateAppChunks(enabled: boolean): Plugin {
   return {
     name: 'obfuscate-app-chunks',
     apply: 'build',
-    renderChunk(code, chunk) {
-      if (!enabled) return null
-      if (!chunk.fileName.endsWith('.js')) return null
-      if (chunk.fileName.includes('vendor-')) return null
-      const moduleIds = Object.keys(chunk.modules || {})
-      const hasAppModule = moduleIds.some(
-        (id) => !id.includes('node_modules') && !id.startsWith('\0'),
-      )
-      if (!hasAppModule || code.length > 600_000) return null
-      const result = JavaScriptObfuscator.obfuscate(code, {
-        compact: true,
-        identifierNamesGenerator: 'hexadecimal',
-        renameGlobals: false,
-        stringArray: true,
-        stringArrayEncoding: ['base64'],
-        stringArrayThreshold: 0.75,
-        splitStrings: true,
-        splitStringsChunkLength: 10,
-        transformObjectKeys: false,
-        controlFlowFlattening: false,
-        deadCodeInjection: false,
-        selfDefending: false,
-        disableConsoleOutput: false,
-        unicodeEscapeSequence: false,
-      })
-      return { code: result.getObfuscatedCode(), map: null }
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      if (!enabled) return
+      for (const item of Object.values(bundle)) {
+        if (item.type !== 'chunk') continue
+        if (!item.fileName.endsWith('.js')) continue
+        if (item.fileName.includes('vendor-')) continue
+        const moduleIds = Object.keys(item.modules || {})
+        const hasAppModule = moduleIds.some(
+          (id) => !id.includes('node_modules') && !id.startsWith('\0'),
+        )
+        if (!hasAppModule || item.code.length > 600_000) continue
+        const result = JavaScriptObfuscator.obfuscate(item.code, {
+          compact: true,
+          identifierNamesGenerator: 'hexadecimal',
+          renameGlobals: false,
+          stringArray: true,
+          stringArrayEncoding: ['base64'],
+          stringArrayThreshold: 0.75,
+          splitStrings: true,
+          splitStringsChunkLength: 10,
+          // 保留相对 chunk 与静态资源路径，避免破坏 Vite 动态 import / CSS preload
+          reservedStrings: ['^\\./', '^assets/', '!~\\{'],
+          transformObjectKeys: false,
+          controlFlowFlattening: false,
+          deadCodeInjection: false,
+          selfDefending: false,
+          disableConsoleOutput: false,
+          unicodeEscapeSequence: false,
+        })
+        item.code = result.getObfuscatedCode()
+      }
     },
   }
 }
