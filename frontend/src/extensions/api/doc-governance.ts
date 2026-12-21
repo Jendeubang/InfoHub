@@ -1,5 +1,5 @@
 // 文档治理 API（T-14/T-25/T-26）—— 后端扩展接口，additive-only。
-import { get, post, put } from '@/utils/request'
+import { del, get, post, put } from '@/utils/request'
 
 export interface LifecycleRow {
   id: string
@@ -199,4 +199,75 @@ export async function runPermissionPreview(payload: {
   limit?: number
 }) {
   return post<PermissionPreviewResult>('/api/v1/ext/wecom/permission-preview', payload)
+}
+
+// 知识库文件夹负责人与上传/删除审核
+export interface FolderManagerRule {
+  kb_id: string
+  kb_name?: string
+  folder_path: string
+  tenant_id: number
+  manager_ids: string[]
+  manager_names: string[]
+  require_upload_review: boolean
+  require_delete_review: boolean
+  updated_by?: string
+  updated_at?: string
+}
+
+export interface DocChangeApproval {
+  id: string
+  tenant_id: number
+  kb_id: string
+  kb_name: string
+  folder_path: string
+  knowledge_id: string
+  doc_title: string
+  action_type: 'upload' | 'delete'
+  status: 'pending' | 'approved' | 'rejected'
+  requested_by: string
+  requester_name: string
+  reason: string
+  reviewer_ids: string[]
+  reviewer_names: string[]
+  reviewed_by?: string
+  reviewer_name?: string
+  review_comment?: string
+  can_review: boolean
+  is_admin_proxy?: boolean
+  created_at: string
+  reviewed_at?: string | null
+}
+
+export async function listFolderManagers(kbId?: string) {
+  const q = kbId ? `?kb_id=${encodeURIComponent(kbId)}` : ''
+  return get<FolderManagerRule[]>(`/api/v1/ext/doc/folder-managers${q}`)
+}
+
+export async function saveFolderManager(payload: {
+  kb_id: string
+  folder_path: string
+  manager_ids: string[]
+  require_upload_review?: boolean
+  require_delete_review?: boolean
+}) {
+  return put<FolderManagerRule | null>('/api/v1/ext/doc/folder-managers', payload)
+}
+
+export async function deleteFolderManager(kbId: string, folderPath: string) {
+  const q = new URLSearchParams({ kb_id: kbId, folder_path: folderPath })
+  return del(`/api/v1/ext/doc/folder-managers?${q.toString()}`)
+}
+
+export async function listDocApprovals(params: { status?: string; action_type?: string; kb_id?: string } = {}) {
+  const q = new URLSearchParams()
+  if (params.status) q.set('status', params.status)
+  if (params.action_type) q.set('action_type', params.action_type)
+  if (params.kb_id) q.set('kb_id', params.kb_id)
+  const qs = q.toString()
+  return get<{ items: DocChangeApproval[]; pending_count: number }>(`/api/v1/ext/doc/approvals${qs ? `?${qs}` : ''}`)
+}
+
+export async function decideDocApproval(id: string, payload: { decision: 'approve' | 'reject'; comment?: string }) {
+  return post<DocChangeApproval>(`/api/v1/ext/doc/approvals/${encodeURIComponent(id)}/decide`, payload)
 }

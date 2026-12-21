@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { MessagePlugin } from 'tdesign-vue-next'
 import { batchQueryKnowledge, uploadKnowledgeFile } from '@/api/knowledge-base/index'
 import { useAuthStore } from './auth'
 import type { KnowledgeStatusRow } from './uploadQueue'
@@ -30,7 +31,15 @@ export const useUploadTasksStore = defineStore('uploadTasks', () => {
         onProgress(event.progress ?? (event.total ? (event.loaded ?? 0) / event.total : 0))
       },
       { signal },
-    ),
+    ).then((res: any) => {
+      if (res?.pending_approval) {
+        MessagePlugin.warning(
+          res?.message || '文档已上传至受控文件夹，需文件夹负责人前往「文档治理」审核通过后方可正式录入生效',
+          6000,
+        )
+      }
+      return res
+    }),
     queryStatus: async (kbId, knowledgeIds) => {
       const query = knowledgeIds.map(id => `ids=${encodeURIComponent(id)}`).join('&')
       try {

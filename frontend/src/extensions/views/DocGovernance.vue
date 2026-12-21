@@ -159,6 +159,24 @@
         </div>
       </t-tab-panel>
 
+      <!-- 文件夹审核与负责人 -->
+      <t-tab-panel value="folder-approvals">
+        <template #label>
+          <span class="tab-label-badge">
+            文件夹审核
+            <t-badge v-if="pendingApprovalCount > 0" :count="pendingApprovalCount" size="small" />
+          </span>
+        </template>
+        <FolderApprovalPanel
+          :active="activeTab === 'folder-approvals'"
+          :kbs="kbs"
+          :users="users"
+          @pending-count-change="pendingApprovalCount = $event"
+          @preview="openApprovalPreview"
+          @decided="loadLedger"
+        />
+      </t-tab-panel>
+
       <!-- 权限透视镜（三视角只读沙盘模拟） -->
       <t-tab-panel
         v-if="authStore.isSystemAdmin || authStore.hasRole('admin')"
@@ -275,6 +293,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 import { MessagePlugin } from 'tdesign-vue-next'
 import PermissionSimulator from './PermissionSimulator.vue'
+import FolderApprovalPanel from './FolderApprovalPanel.vue'
 import SecurityWatermark from '@/components/SecurityWatermark.vue'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateOnly } from '@/utils'
@@ -291,6 +310,7 @@ import {
 } from '@/extensions/api/doc-governance'
 
 const activeTab = ref('ledger')
+const pendingApprovalCount = ref(0)
 const ledger = ref<LifecycleRow[]>([])
 const loading = ref(false)
 const statusFilter = ref<string>('')
@@ -406,6 +426,19 @@ function openReview(row: LifecycleRow) {
   selected.value = row
   transitionForm.value = { event: '', effective_from: '', reason: '' }
   activeTab.value = 'review'
+}
+
+function openApprovalPreview(item: { knowledge_id: string; knowledge_base_id: string; title: string; doc_no: string; status: string }) {
+  void openDocPreview({
+    id: item.knowledge_id,
+    knowledge_id: item.knowledge_id,
+    knowledge_base_id: item.knowledge_base_id,
+    tenant_id: 0,
+    doc_no: item.doc_no,
+    doc_version: '-',
+    status: (item.status as any) || 'in_review',
+    title: item.title,
+  })
 }
 
 // 原文档预览抽屉状态与逻辑
@@ -809,6 +842,7 @@ onMounted(async () => {
 .preview-error { padding: 16px 0; }
 .preview-body { position: relative; height: calc(100vh - 170px); overflow: auto; }
 .owner-cell { display: inline-flex; align-items: center; gap: 8px; }
+.tab-label-badge { display: inline-flex; align-items: center; gap: 6px; }
 .preview-image-wrap { display: flex; justify-content: center; padding: 8px; }
 .preview-image { max-width: 100%; max-height: calc(100vh - 200px); object-fit: contain; border: 1px solid var(--td-component-border); border-radius: 6px; }
 .preview-pdf { width: 100%; height: calc(100vh - 190px); border: 1px solid var(--td-component-border); border-radius: 6px; }

@@ -79,32 +79,54 @@ func (s *Service) CreateKnowledgeFromFile(
 	// Web 与 IM 入口都收敛到这里，避免两条路径各写一次。
 	if docparser.IsImageFormat(strings.ToLower(filepath.Ext(knowledge.FileName))) {
 		s.registerImage(ctx, knowledge, file)
+		if _, _, e := docreview.EnforceFolderUploadApproval(ctx, s.db, knowledge); e != nil {
+			logger.Warnf(ctx, "[UploadGuard] folder upload approval check failed: knowledge=%s err=%v", knowledge.ID, e)
+		}
 		return knowledge, nil
 	}
 	docNo, version, _ := docreview.ParseFilename(knowledge.FileName)
-	if docNo == "" {
-		// 非受控文件名不建无编号台账。
-		return knowledge, nil
-	}
-	// 文件名里是 A0/A1，审核流与台账展示用 A/0、A/1。
-	if len(version) == 2 && (version[0] == 'A' || version[0] == 'B') {
-		version = version[:1] + "/" + version[1:]
-	}
-	// 解析归口部门：没有 owner_dept 时审核流的 submit_review 守卫会拒绝。
-	var ownerDept *int64
-	if src, e := file.Open(); e == nil {
-		content, readErr := io.ReadAll(src)
-		_ = src.Close()
-		if readErr == nil {
-			ownerDept = ResolveOwnerDept(ctx, s.db, content)
+	if docNo != "" {
+		// 文件名里是 A0/A1，审核流与台账展示用 A/0、A/1。
+		if len(version) == 2 && (version[0] == 'A' || version[0] == 'B') {
+			version = version[:1] + "/" + version[1:]
+		}
+		// 解析归口部门：没有 owner_dept 时审核流的 submit_review 守卫会拒绝。
+		var ownerDept *int64
+		if src, e := file.Open(); e == nil {
+			content, readErr := io.ReadAll(src)
+			_ = src.Close()
+			if readErr == nil {
+				ownerDept = ResolveOwnerDept(ctx, s.db, content)
+			}
+		}
+		if ownerDept == nil {
+			logger.Warnf(ctx, "[UploadGuard] owner dept unresolved: knowledge=%s file=%s", knowledge.ID, knowledge.FileName)
+		}
+		if e := s.docs.CreateInitial(ctx, knowledge.ID, knowledge.KnowledgeBaseID,
+			knowledge.TenantID, docNo, version, ownerDept); e != nil {
+			logger.Warnf(ctx, "[UploadGuard] create lifecycle failed: knowledge=%s err=%v", knowledge.ID, e)
 		}
 	}
-	if ownerDept == nil {
-		logger.Warnf(ctx, "[UploadGuard] owner dept unresolved: knowledge=%s file=%s", knowledge.ID, knowledge.FileName)
+	// ④ 文件夹负责人审核门禁：受控文件夹的非负责人上传自动置为 in_review 并进入文档治理待审核队列。
+	if _, _, e := docreview.EnforceFolderUploadApproval(ctx, s.db, knowledge); e != nil {
+		logger.Warnf(ctx, "[UploadGuard] folder upload approval check failed: knowledge=%s err=%v", knowledge.ID, e)
 	}
-	if e := s.docs.CreateInitial(ctx, knowledge.ID, knowledge.KnowledgeBaseID,
-		knowledge.TenantID, docNo, version, ownerDept); e != nil {
-		logger.Warnf(ctx, "[UploadGuard] create lifecycle failed: knowledge=%s err=%v", knowledge.ID, e)
+	return knowledge, nil
+}
+
+// CreateKnowledgeFromManual 同样走文件夹负责人上传审核门禁。
+func (s *Service) CreateKnowledgeFromManual(
+	ctx context.Context,
+	kbID string,
+	payload *types.ManualKnowledgePayload,
+	channel string,
+) (*types.Knowledge, error) {
+	knowledge, err := s.KnowledgeService.CreateKnowledgeFromManual(ctx, kbID, payload, channel)
+	if err != nil || knowledge == nil {
+		return knowledge, err
+	}
+	if _, _, e := docreview.EnforceFolderUploadApproval(ctx, s.db, knowledge); e != nil {
+		logger.Warnf(ctx, "[UploadGuard] folder manual upload approval check failed: knowledge=%s err=%v", knowledge.ID, e)
 	}
 	return knowledge, nil
 }

@@ -6,6 +6,7 @@ package container
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	esv7 "github.com/elastic/go-elasticsearch/v7"
 	"github.com/elastic/go-elasticsearch/v8"
 	_ "github.com/go-sql-driver/mysql" // 给 Doris (database/sql) 注册 MySQL 协议驱动
+	"github.com/hibiken/asynq"
 	"github.com/milvus-io/milvus/client/v2/milvusclient"
 	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 	"github.com/panjf2000/ants/v2"
@@ -1018,6 +1020,27 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewKnowledgeBaseHandler))
 	must(container.Provide(handler.NewGraphSearchHandler))
 	must(container.Provide(handler.NewKnowledgeHandler))
+	must(container.Invoke(func(db *gorm.DB, h *docreview.Handler, enq interfaces.TaskEnqueuer) {
+		docreview.SetGlobalFolderApprovalDB(db)
+		if enq != nil {
+			h.SetKnowledgeDeleter(func(ctx context.Context, tenantID uint64, kbID string, ids []string) error {
+				payload := types.KnowledgeListDeletePayload{
+					KnowledgeBaseID: kbID,
+					TenantID:        tenantID,
+					KnowledgeIDs:    ids,
+					Initiator:       types.TaskInitiatorFromContext(ctx),
+				}
+				payloadBytes, err := json.Marshal(payload)
+				if err != nil {
+					return fmt.Errorf("marshal folder approval delete payload: %w", err)
+				}
+				task := asynq.NewTask(types.TypeKnowledgeListDelete, payloadBytes,
+					asynq.Queue(types.QueueMaintenance), asynq.MaxRetry(3), asynq.Timeout(2*time.Hour))
+				_, err = enq.Enqueue(task)
+				return err
+			})
+		}
+	}))
 	must(container.Provide(handler.NewChunkHandler))
 	must(container.Provide(handler.NewFAQHandler))
 	must(container.Provide(handler.NewTagHandler))

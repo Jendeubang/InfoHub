@@ -44,7 +44,7 @@
           :class="{
             active: selectedPath === row.path,
             'is-root': row.kind === 'root',
-            'is-editable': canEdit && row.kind === 'folder',
+            'is-editable': canEdit,
             'is-menu-open': menuOpenPath === row.path,
           }"
           :style="{ '--kb-folder-depth': row.depth }"
@@ -92,13 +92,20 @@
             <span class="kb-folder-row__label">
               {{ row.kind === 'root' ? (rootLabel || t('knowledgeBase.folderTree.rootRow')) : row.name }}
             </span>
+            <t-tooltip
+              v-if="managedFolders?.[row.path]?.length"
+              :content="`受控目录 · 负责人：${managedFolders[row.path].join('、')}（上传/删除需审核）`"
+              placement="top"
+            >
+              <t-icon name="secured" class="kb-folder-row__shield" />
+            </t-tooltip>
             <span class="kb-folder-row__trailing">
               <span class="kb-folder-row__count"
                 :title="t('knowledgeBase.folderTree.countHint', { direct: row.documentCount, total: row.totalCount })">
                 {{ row.totalCount }}
               </span>
               <t-popup
-                v-if="canEdit && row.kind === 'folder'"
+                v-if="canEdit"
                 :visible="menuOpenPath === row.path"
                 trigger="click"
                 placement="bottom-right"
@@ -117,9 +124,13 @@
                 </button>
                 <template #content>
                   <div class="popup-menu kb-folder-row__menu" @click.stop>
-                    <div class="popup-menu-item" @click="onFolderMenuRename(row)">
+                    <div v-if="row.kind === 'folder'" class="popup-menu-item" @click="onFolderMenuRename(row)">
                       <t-icon name="edit" class="menu-icon" />
                       <span>{{ t('knowledgeBase.folderTree.rename') }}</span>
+                    </div>
+                    <div class="popup-menu-item" @click="onFolderMenuManage(row)">
+                      <t-icon name="user-setting" class="menu-icon" />
+                      <span>设置负责人</span>
                     </div>
                   </div>
                 </template>
@@ -152,6 +163,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   collapsed?: boolean
   canEdit?: boolean
+  managedFolders?: Record<string, string[]>
 }>(), {
   loading: false,
   collapsed: false,
@@ -162,6 +174,7 @@ const emit = defineEmits<{
   select: [path: string]
   'update:collapsed': [collapsed: boolean]
   rename: [payload: { from: string; to: string }]
+  'manage-folder': [path: string]
 }>()
 
 const { t } = useI18n()
@@ -206,6 +219,11 @@ const onFolderMenuVisible = (path: string, visible: boolean) => {
 const onFolderMenuRename = async (row: FolderRow) => {
   menuOpenPath.value = null
   await startRename(row)
+}
+
+const onFolderMenuManage = (row: FolderRow) => {
+  menuOpenPath.value = null
+  emit('manage-folder', row.path)
 }
 
 const cancelRename = () => {
@@ -445,6 +463,12 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.kb-folder-row__shield {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--td-success-color);
 }
 
 .kb-folder-row__trailing {

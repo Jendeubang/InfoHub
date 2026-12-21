@@ -52,6 +52,12 @@ import AssistantActionsButton from '@/components/assistant/AssistantActionsButto
 import KbUploadSourceDropdown from './components/KbUploadSourceDropdown.vue';
 import KbFolderTree from './components/KbFolderTree.vue';
 import BatchTagDialog from './components/BatchTagDialog.vue';
+import {
+  listFolderManagers,
+  listUsers as listWecomUsers,
+  saveFolderManager,
+  type FolderManagerRule,
+} from '@/extensions/api/doc-governance';
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess';
 import { useUploadConfirmStore, type UploadConfirmResult } from '@/stores/uploadConfirm';
 import { useUploadTasksStore } from '@/stores/uploadTasks';
@@ -1063,6 +1069,89 @@ const handleFolderTreeCollapsedChange = (value: boolean) => {
   folderTreeCollapsed.value = value;
   writeStoredFlag(FOLDER_TREE_COLLAPSED_KEY, value);
 };
+
+// 文件夹负责人与上传/删除审核管控
+const folderManagerRules = ref<FolderManagerRule[]>([]);
+const folderManagerUsers = ref<Array<{ userid: string; name: string; status: string }>>([]);
+const folderManagerDialogVisible = ref(false);
+const folderManagerSaving = ref(false);
+const folderManagerTargetPath = ref('');
+const folderManagerSelectedIds = ref<string[]>([]);
+const folderManagerRequireUpload = ref(true);
+const folderManagerRequireDelete = ref(true);
+
+const managedFolderMap = computed<Record<string, string[]>>(() => {
+  const map: Record<string, string[]> = {};
+  for (const r of folderManagerRules.value) {
+    if (r.manager_names?.length) {
+      map[r.folder_path || ''] = r.manager_names;
+    }
+  }
+  return map;
+});
+
+const loadFolderManagersForKb = async (kbIdValue: string) => {
+  if (!kbIdValue) {
+    folderManagerRules.value = [];
+    return;
+  }
+  try {
+    const res = await listFolderManagers(kbIdValue);
+    folderManagerRules.value = res?.data || [];
+  } catch {
+    folderManagerRules.value = [];
+  }
+};
+
+const openFolderManagerModal = async (folderPath: string) => {
+  folderManagerTargetPath.value = folderPath || '';
+  const existing = folderManagerRules.value.find((r) => (r.folder_path || '') === (folderPath || ''));
+  folderManagerSelectedIds.value = existing ? [...(existing.manager_ids || [])] : [];
+  folderManagerRequireUpload.value = existing ? existing.require_upload_review : true;
+  folderManagerRequireDelete.value = existing ? existing.require_delete_review : true;
+  folderManagerDialogVisible.value = true;
+  if (folderManagerUsers.value.length === 0) {
+    try {
+      const res = await listWecomUsers();
+      folderManagerUsers.value = res?.data || [];
+    } catch {
+      folderManagerUsers.value = [];
+    }
+  }
+};
+
+const saveFolderManagerModal = async () => {
+  if (!kbId.value) return;
+  folderManagerSaving.value = true;
+  try {
+    await saveFolderManager({
+      kb_id: kbId.value,
+      folder_path: folderManagerTargetPath.value,
+      manager_ids: folderManagerSelectedIds.value,
+      require_upload_review: folderManagerRequireUpload.value,
+      require_delete_review: folderManagerRequireDelete.value,
+    });
+    MessagePlugin.success(
+      folderManagerSelectedIds.value.length > 0
+        ? '已保存文件夹负责人规则（非负责人上传/删除需前往「文档治理」审核）'
+        : '已取消该文件夹的负责人审核管控',
+    );
+    folderManagerDialogVisible.value = false;
+    await loadFolderManagersForKb(kbId.value);
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '保存文件夹负责人失败');
+  } finally {
+    folderManagerSaving.value = false;
+  }
+};
+
+watch(
+  kbId,
+  (newKbId) => {
+    void loadFolderManagersForKb(newKbId);
+  },
+  { immediate: true },
+);
 
 const loadTags = async (kbIdValue: string, reset = false) => {
   if (!kbIdValue) {
@@ -2278,14 +2367,35 @@ const deleteKnowledgeDocuments = async (
       MessagePlugin.error(res?.message || t('knowledgeBase.batchDeleteFailed'));
       return;
     }
+    const isPendingApproval = Boolean(res?.pending_approval || res?.data?.pending_approval);
+    const directDeleteIds: string[] = Array.isArray(res?.data?.direct_ids)
+      ? res.data.direct_ids
+      : (isPendingApproval && Number(res?.data?.deleted_count ?? 0) === 0 ? [] : ids);
+
+    if (isPendingApproval && directDeleteIds.length === 0) {
+      MessagePlugin.warning(
+        res?.message || '已提交删除审核申请，需文件夹负责人前往「文档治理」审核通过后才会正式删除',
+        6000,
+      );
+      if (batch) {
+        clearSelection();
+        batchMode.value = false;
+      }
+      return;
+    }
+
     submitted = true;
-    MessagePlugin.info(t('knowledgeBase.deleteSubmitted'));
+    if (isPendingApproval) {
+      MessagePlugin.warning(res?.message || t('knowledgeBase.deleteSubmitted'), 6000);
+    } else {
+      MessagePlugin.info(t('knowledgeBase.deleteSubmitted'));
+    }
     if (batch) {
       clearSelection();
       batchMode.value = false;
     }
     const result = await waitForKnowledgeDeletion(
-      ids,
+      directDeleteIds,
       async (queryIds) => {
         const query = new URLSearchParams();
         queryIds.forEach(id => query.append('ids', id));
@@ -2551,8 +2661,9 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
         <div class="knowledge-main">
           <KbFolderTree v-if="showFolderTree && !folderTreeCollapsed" :tree="folderTree" :selected-path="selectedFolderPath"
             :loading="folderTreeLoading" :can-edit="canEdit" :root-label="kbInfo?.name"
+            :managed-folders="managedFolderMap"
             @select="handleFolderSelect" @update:collapsed="handleFolderTreeCollapsedChange"
-            @rename="handleFolderRename" />
+            @rename="handleFolderRename" @manage-folder="openFolderManagerModal" />
           <div class="tag-content">
             <div class="doc-card-area">
               <div class="doc-filter-bar">
@@ -2855,6 +2966,46 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     :pre-selected-tag-ids="batchTagPreSelectedIds"
     :confirm-loading="batchTagging"
     @update:visible="batchTagDialogVisible = $event" @confirm="onBatchTagConfirm" />
+
+  <!-- 设置文件夹负责人弹窗 -->
+  <t-dialog
+    v-model:visible="folderManagerDialogVisible"
+    header="设置文件夹负责人（上传/删除审核管控）"
+    :confirm-btn="{ content: '保存规则', loading: folderManagerSaving }"
+    @confirm="saveFolderManagerModal"
+  >
+    <t-form label-width="110px">
+      <t-form-item label="目标文件夹">
+        <span>{{ folderManagerTargetPath ? `/${folderManagerTargetPath}` : '根目录（整个知识库及子文件夹）' }}</span>
+      </t-form-item>
+      <t-form-item label="文件夹负责人">
+        <t-select
+          v-model="folderManagerSelectedIds"
+          multiple
+          filterable
+          clearable
+          placeholder="选择负责该文件夹审核的人员（清空即取消管控）"
+          style="width: 100%"
+        >
+          <t-option
+            v-for="u in folderManagerUsers"
+            :key="u.userid"
+            :value="u.userid"
+            :label="`${u.name} (${u.userid})`"
+          />
+        </t-select>
+      </t-form-item>
+      <t-form-item label="审核范围">
+        <t-space>
+          <t-checkbox v-model="folderManagerRequireUpload">上传文档需审核录入</t-checkbox>
+          <t-checkbox v-model="folderManagerRequireDelete">删除文档需审核通过</t-checkbox>
+        </t-space>
+      </t-form-item>
+    </t-form>
+    <div style="font-size: 12px; color: var(--td-text-color-secondary); margin-top: 8px; line-height: 1.5">
+      说明：设置负责人后，子文件夹自动继承该规则；非负责人对此目录上传或删除文档时，需由负责人前往「文档治理 → 文件夹审核」同意后才会正式录入或删除。
+    </div>
+  </t-dialog>
 
 </template>
 <style>

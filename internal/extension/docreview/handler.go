@@ -35,7 +35,10 @@ func ParseFilename(name string) (docNo, version string, effective *time.Time) {
 	return m[1], m[2], &t
 }
 
-type Handler struct{ repo *Repository }
+type Handler struct {
+	repo              *Repository
+	deleteKnowledgeFn KnowledgeDeleterFn
+}
 
 func NewHandler(repo *Repository) *Handler { return &Handler{repo: repo} }
 

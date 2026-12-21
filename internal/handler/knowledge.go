@@ -16,6 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/filetransport"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/middleware"
@@ -223,12 +224,21 @@ func (h *KnowledgeHandler) resolveKnowledgeAndValidateKBAccess(
 
 // checkDocumentAccess 在按 ID 读取原文/元数据的 handler 边界复用检索漏斗的
 // 部门可见性与生命周期规则；未注册守卫时保持上游行为。
+// 系统管理员与该文件夹指定负责人可在文档治理中预览待审核文档。
 func checkDocumentAccess(c *gin.Context, knowledge *types.Knowledge) error {
 	guard := GetDocumentGuard()
 	if guard == nil || knowledge == nil {
 		return nil
 	}
-	return guard.Check(c.Request.Context(), knowledge.KnowledgeBaseID, knowledge.ID)
+	ctx := c.Request.Context()
+	if err := guard.Check(ctx, knowledge.KnowledgeBaseID, knowledge.ID); err != nil {
+		if types.IsSystemAdminFromContext(ctx) ||
+			docreview.CanActorManageFolder(ctx, knowledge.KnowledgeBaseID, knowledge.FolderPath) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // handleDuplicateKnowledgeError handles cases where duplicate knowledge is detected
@@ -464,10 +474,18 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 		secutils.SanitizeForLog(knowledge.ID),
 		secutils.SanitizeForLog(knowledge.Title),
 	)
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"success": true,
 		"data":    knowledge,
-	})
+	}
+	if pending := docreview.FindPendingUploadApproval(ctx, knowledge.ID); pending != nil {
+		resp["pending_approval"] = true
+		resp["approval_id"] = pending.ID
+		resp["reviewers"] = pending.ReviewerNames
+		resp["message"] = fmt.Sprintf("文档已上传至受控文件夹，需文件夹负责人（%s）前往「文档治理」审核通过后方可正式录入生效",
+			strings.Join(pending.ReviewerNames, "、"))
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // CreateKnowledgeFromURLRequest is the body of the URL import endpoint.
@@ -630,10 +648,18 @@ func (h *KnowledgeHandler) CreateManualKnowledge(c *gin.Context) {
 
 	logger.Infof(ctx, "Manual knowledge created successfully, knowledge ID: %s",
 		secutils.SanitizeForLog(knowledge.ID))
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"success": true,
 		"data":    knowledge,
-	})
+	}
+	if pending := docreview.FindPendingUploadApproval(ctx, knowledge.ID); pending != nil {
+		resp["pending_approval"] = true
+		resp["approval_id"] = pending.ID
+		resp["reviewers"] = pending.ReviewerNames
+		resp["message"] = fmt.Sprintf("文档已提交至受控文件夹，需文件夹负责人（%s）前往「文档治理」审核通过后方可正式录入生效",
+			strings.Join(pending.ReviewerNames, "、"))
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // GetKnowledge godoc
@@ -1860,6 +1886,28 @@ func (h *KnowledgeHandler) DeleteKnowledge(c *gin.Context) {
 		return
 	}
 
+	// 文件夹负责人删除审核门禁：非负责人删除受控文件夹文档时拦截并生成文档治理审核单。
+	if approval, intercepted, aErr := docreview.InterceptFolderDelete(effCtx, effectiveTenantID, knowledge); aErr != nil {
+		logger.Errorf(ctx, "Folder delete approval check failed: %v", aErr)
+		c.Error(errors.NewInternalServerError("Failed to create delete approval request"))
+		return
+	} else if intercepted && approval != nil {
+		msg := fmt.Sprintf("已提交删除审核申请，需文件夹负责人（%s）前往「文档治理」审核通过后才会正式删除",
+			strings.Join(approval.ReviewerNames, "、"))
+		c.JSON(http.StatusOK, gin.H{
+			"success":          true,
+			"pending_approval": true,
+			"message":          msg,
+			"data": gin.H{
+				"pending_approval": true,
+				"approval_id":      approval.ID,
+				"reviewers":        approval.ReviewerNames,
+				"task_id":          "",
+			},
+		})
+		return
+	}
+
 	logger.Infof(ctx, "Enqueuing knowledge delete, ID: %s", secutils.SanitizeForLog(id))
 	taskID, err := h.enqueueKnowledgeListDelete(effCtx, effectiveTenantID, knowledge.KnowledgeBaseID, []string{id})
 	if err != nil {
@@ -1962,22 +2010,75 @@ func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 		}
 	}
 
-	taskID, err := h.enqueueKnowledgeListDelete(ctx, effectiveTenantID, kbID, ids)
+	// 文件夹负责人删除审核门禁：拆分「可直接删除」与「需文件夹负责人审核」两类文档。
+	directIDs := make([]string, 0, len(knowledgeList))
+	pendingIDs := make([]string, 0)
+	reviewerSet := make(map[string]bool)
+	reviewers := make([]string, 0)
+	for _, k := range knowledgeList {
+		approval, intercepted, aErr := docreview.InterceptFolderDelete(ctx, effectiveTenantID, k)
+		if aErr != nil {
+			logger.Errorf(ctx, "Folder batch delete approval check failed: knowledge=%s err=%v", k.ID, aErr)
+			c.Error(errors.NewInternalServerError("Failed to create delete approval request"))
+			return
+		}
+		if intercepted && approval != nil {
+			pendingIDs = append(pendingIDs, k.ID)
+			for _, rn := range approval.ReviewerNames {
+				if !reviewerSet[rn] {
+					reviewerSet[rn] = true
+					reviewers = append(reviewers, rn)
+				}
+			}
+			continue
+		}
+		directIDs = append(directIDs, k.ID)
+	}
+
+	if len(directIDs) == 0 {
+		msg := fmt.Sprintf("已为 %d 篇文档提交删除审核申请，需文件夹负责人（%s）前往「文档治理」审核通过后才会正式删除",
+			len(pendingIDs), strings.Join(reviewers, "、"))
+		c.JSON(http.StatusOK, gin.H{
+			"success":          true,
+			"pending_approval": true,
+			"message":          msg,
+			"data": gin.H{
+				"pending_approval": true,
+				"pending_count":    len(pendingIDs),
+				"deleted_count":    0,
+				"reviewers":        reviewers,
+				"task_id":          "",
+			},
+		})
+		return
+	}
+
+	taskID, err := h.enqueueKnowledgeListDelete(ctx, effectiveTenantID, kbID, directIDs)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to enqueue batch knowledge delete task: %v", err)
 		c.Error(errors.NewInternalServerError("Failed to enqueue batch delete task"))
 		return
 	}
 
-	logger.Infof(ctx, "Batch knowledge delete task enqueued: %s, kb_id: %s, count: %d",
-		taskID, secutils.SanitizeForLog(kbID), len(ids))
+	logger.Infof(ctx, "Batch knowledge delete task enqueued: %s, kb_id: %s, direct: %d, pending_approval: %d",
+		taskID, secutils.SanitizeForLog(kbID), len(directIDs), len(pendingIDs))
 
+	msg := "Batch delete task submitted"
+	if len(pendingIDs) > 0 {
+		msg = fmt.Sprintf("已提交 %d 篇直接删除；另有 %d 篇属于受控文件夹，已转入「文档治理」待负责人（%s）审核",
+			len(directIDs), len(pendingIDs), strings.Join(reviewers, "、"))
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "Batch delete task submitted",
+		"success":          true,
+		"pending_approval": len(pendingIDs) > 0,
+		"message":          msg,
 		"data": gin.H{
-			"task_id":       taskID,
-			"deleted_count": len(ids),
+			"task_id":          taskID,
+			"deleted_count":    len(directIDs),
+			"direct_ids":       directIDs,
+			"pending_approval": len(pendingIDs) > 0,
+			"pending_count":    len(pendingIDs),
+			"reviewers":        reviewers,
 		},
 	})
 }

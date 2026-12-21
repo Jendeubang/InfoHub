@@ -15,6 +15,11 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	grp := r.Group("/ext/doc", g.Contributor())
 	{
 		grp.GET("/ledger", h.Ledger)
+		grp.GET("/folder-managers", h.ListFolderManagers)
+		grp.PUT("/folder-managers", h.UpsertFolderManager)
+		grp.DELETE("/folder-managers", h.DeleteFolderManager)
+		grp.GET("/approvals", h.ListApprovals)
+		grp.POST("/approvals/:id/decide", h.DecideApproval)
 		grp.GET("/:knowledge_id", h.Get)
 		grp.POST("/:knowledge_id/transition", h.Transition)
 		grp.PUT("/:knowledge_id/owner", h.AssignOwner)

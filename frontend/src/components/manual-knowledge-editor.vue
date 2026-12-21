@@ -872,11 +872,18 @@ const handleSave = async (targetStatus: ManualStatus) => {
     }
 
     if (response?.success) {
-      MessagePlugin.success(
-        targetStatus === 'draft'
-          ? t('manualEditor.success.draftSaved')
-          : t('manualEditor.success.published'),
-      )
+      if (response?.pending_approval) {
+        MessagePlugin.warning(
+          response?.message || '文档已提交至受控文件夹，需文件夹负责人前往「文档治理」审核通过后方可正式录入生效',
+          6000,
+        )
+      } else {
+        MessagePlugin.success(
+          targetStatus === 'draft'
+            ? t('manualEditor.success.draftSaved')
+            : t('manualEditor.success.published'),
+        )
+      }
       if (knowledgeID) {
         uiStore.notifyManualEditorSuccess({
           kbId,
