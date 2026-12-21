@@ -62,7 +62,14 @@
             <t-button size="small" variant="text" theme="primary" @click="openReview(row)">{{ t("docGovernance.chooseAction") }}</t-button>
           </template>
         </t-table>
-        <t-pagination v-model="page" :total="ledger.length" :page-size="20" size="small" />
+        <t-pagination
+          v-model="page"
+          v-model:page-size="pageSize"
+          :total="ledger.length"
+          :page-size-options="[5, 10, 20, 50, 100]"
+          size="small"
+          @page-size-change="page = 1"
+        />
       </t-tab-panel>
 
       <!-- T-25 审核发布流 -->
@@ -292,10 +299,10 @@ const page = ref(1)
 const selected = ref<LifecycleRow | null>(null)
 const submitting = ref(false)
 
-const pageSize = 20
+const pageSize = ref(20)
 const pagedLedger = computed(() => {
-  const start = (page.value - 1) * pageSize
-  return ledger.value.slice(start, start + pageSize)
+  const start = (page.value - 1) * pageSize.value
+  return ledger.value.slice(start, start + pageSize.value)
 })
 
 const statuses = computed(() => [
@@ -801,6 +808,7 @@ onMounted(async () => {
 .preview-loading { display: flex; justify-content: center; align-items: center; min-height: 260px; }
 .preview-error { padding: 16px 0; }
 .preview-body { position: relative; height: calc(100vh - 170px); overflow: auto; }
+.owner-cell { display: inline-flex; align-items: center; gap: 8px; }
 .preview-image-wrap { display: flex; justify-content: center; padding: 8px; }
 .preview-image { max-width: 100%; max-height: calc(100vh - 200px); object-fit: contain; border: 1px solid var(--td-component-border); border-radius: 6px; }
 .preview-pdf { width: 100%; height: calc(100vh - 190px); border: 1px solid var(--td-component-border); border-radius: 6px; }
