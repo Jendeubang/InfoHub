@@ -88,8 +88,6 @@ func ValidatePasswordPolicy(password string, complexPasswordEnabled bool) error 
 		}
 		return nil
 	}
-	if (!hasUpper && !hasLower) || !hasDigit {
-		return ErrPasswordPolicy
-	}
+	// 非复杂密码模式：8~32 位即可（支持纯 8 位及以上数字或字母数字组合）
 	return nil
 }

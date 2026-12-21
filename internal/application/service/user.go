@@ -59,7 +59,7 @@ var (
 	// It is exported so HTTP handlers can translate the failure to a 400
 	// without exposing bcrypt or persistence errors.
 	ErrPasswordPolicy = errors.New(
-		"password must be 8-32 characters and contain at least one letter and one number")
+		"password must be 8-32 characters")
 	// ErrComplexPasswordPolicy is returned when the runtime complex-password
 	// switch is on and the new password is missing a required character class.
 	ErrComplexPasswordPolicy = errors.New(

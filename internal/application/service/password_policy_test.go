@@ -27,11 +27,11 @@ func TestValidatePasswordPolicy(t *testing.T) {
 		complex  bool
 		want     error
 	}{
-		{name: "simple missing digit", password: "password", want: ErrPasswordPolicy},
-		{name: "simple too short", password: "Ab1defg", want: ErrPasswordPolicy},
-		{name: "simple too long", password: "Abcdefg1" + "xxxxxxxxxxxxxxxxxxxxxxxxx", want: ErrPasswordPolicy},
+		{name: "simple 8 digits ok", password: "12345678"},
+		{name: "simple letters ok", password: "password"},
+		{name: "simple too short", password: "1234567", want: ErrPasswordPolicy},
+		{name: "simple too long", password: "12345678" + "xxxxxxxxxxxxxxxxxxxxxxxxx", want: ErrPasswordPolicy},
 		{name: "simple ok", password: "password1"},
-		{name: "simple unicode letter is not ASCII", password: "Ä1234567", want: ErrPasswordPolicy},
 		{name: "complex missing special", password: "NewSecure9", complex: true, want: ErrComplexPasswordPolicy},
 		{name: "complex missing upper", password: "newsecure9!", complex: true, want: ErrComplexPasswordPolicy},
 		{name: "complex missing lower", password: "NEWSECURE9!", complex: true, want: ErrComplexPasswordPolicy},

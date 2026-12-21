@@ -31,8 +31,6 @@ export function newPasswordRules(
   }
   return [
     ...common,
-    { pattern: /[a-zA-Z]/, message: t('auth.passwordMustContainLetter'), type: 'error' },
-    { pattern: /\d/, message: t('auth.passwordMustContainNumber'), type: 'error' },
     ...extra,
   ]
 }
