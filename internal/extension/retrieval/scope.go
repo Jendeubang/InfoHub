@@ -19,6 +19,20 @@ type VisibilityLookup interface {
 	Level(ctx context.Context, kbID string) (string, error)
 }
 
+// SensitivityLookup 是可选能力：读取知识库的密级（PUBLIC/INTERNAL/SENSITIVE/RESTRICTED）。
+// 供群聊防串密降级守卫使用，避免高密级知识库即便被设为 public 也在群内泄密。
+type SensitivityLookup interface {
+	Sensitivity(ctx context.Context, kbID string) (string, error)
+}
+
+// GroupDowngradeError 表示群聊防串密策略拒绝了受控/涉密知识库。
+type GroupDowngradeError struct {
+	KBID   string
+	Reason string
+}
+
+func (e *GroupDowngradeError) Error() string { return e.Reason }
+
 // GrantLookup 判断该本地用户是否能通过部门授权访问此知识库。
 type GrantLookup interface {
 	CanAccess(ctx context.Context, localUserID, kbID string) (bool, error)
@@ -57,6 +71,31 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 	level, err := g.visibility.Level(ctx, kbID)
 	if err != nil {
 		return fmt.Errorf("visibility lookup: %w", err)
+	}
+
+	// 群聊防串密降级（最高优先级，早于 public 放行与系统管理员豁免）：
+	// 群聊内 @机器人 时，即便是高管或管理员也绝不允许把部门限定/白名单/涉密库内容答进群聊，
+	// 强制仅放行「全员公开 (public) 且非涉密 (PUBLIC/INTERNAL)」的知识库。
+	if types.IsIMGroupChatFromContext(ctx) {
+		if level != "public" {
+			return &GroupDowngradeError{
+				KBID:   kbID,
+				Reason: fmt.Sprintf("group chat downgrade: KB %s visibility=%s is restricted to DM/Web", kbID, level),
+			}
+		}
+		if sl, ok := g.visibility.(SensitivityLookup); ok {
+			sens, sErr := sl.Sensitivity(ctx, kbID)
+			if sErr != nil {
+				return fmt.Errorf("sensitivity lookup: %w", sErr)
+			}
+			if sens == string(types.SensitivitySensitive) || sens == string(types.SensitivityRestricted) {
+				return &GroupDowngradeError{
+					KBID:   kbID,
+					Reason: fmt.Sprintf("group chat downgrade: KB %s sensitivity=%s cannot be answered in group chat", kbID, sens),
+				}
+			}
+		}
+		return nil
 	}
 
 	// public：无需收窄。

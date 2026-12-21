@@ -102,3 +102,89 @@ export interface ContactsSyncStats {
 export async function syncWecomContacts() {
   return post<ContactsSyncStats>('/api/v1/ext/wecom/contacts/sync', {})
 }
+
+// 权限透视镜（三视角沙盘模拟：Web/私聊、WorkBuddy 员工 MCP、群聊防串密）
+export type PermissionPreviewScenario = 'dm_web' | 'workbuddy_mcp' | 'group_bot'
+
+export interface PreviewSubjectItem {
+  source: 'wecom' | 'local'
+  wecom_userid?: string
+  local_user_id?: string
+  name: string
+  email?: string
+  status: 'active' | 'disabled'
+  departments: string[]
+  mcp_provisioned: boolean
+  mcp_enabled: boolean
+  mcp_endpoint_name?: string
+  mcp_token_hint?: string
+}
+
+export interface PermissionPreviewMCPInfo {
+  status: 'bound_active' | 'bound_disabled' | 'not_provisioned'
+  endpoint_id?: string
+  endpoint_name?: string
+  token_hint?: string
+  tools?: string[]
+  knowledge_base_ids?: string[]
+  last_used_at?: string | null
+  note: string
+}
+
+export interface PermissionPreviewKBDecision {
+  kb_id: string
+  kb_name: string
+  visibility: 'public' | 'dept' | 'whitelist' | string
+  sensitivity_level: 'PUBLIC' | 'INTERNAL' | 'SENSITIVE' | 'RESTRICTED' | string
+  allowed: boolean
+  warning: boolean
+  decision_code: string
+  reason: string
+  total_docs: number
+  published_docs: number
+  blocked_lifecycle_docs: number
+  authorized_targets?: string
+}
+
+export interface PermissionPreviewHit {
+  kb_id: string
+  kb_name: string
+  sensitivity_level: string
+  knowledge_id: string
+  title: string
+  snippet?: string
+  lifecycle_status: string
+  block_type?: 'permission' | 'lifecycle' | string
+  block_reason?: string
+}
+
+export interface PermissionPreviewResult {
+  subject: PreviewSubjectItem
+  scenario: PermissionPreviewScenario
+  query: string
+  mcp: PermissionPreviewMCPInfo
+  summary: {
+    total_kbs: number
+    allowed_kbs: number
+    denied_kbs: number
+    allowed_hit_docs: number
+    blocked_hit_docs: number
+  }
+  kb_decisions: PermissionPreviewKBDecision[]
+  allowed_hits: PermissionPreviewHit[]
+  blocked_hits: PermissionPreviewHit[]
+}
+
+export async function listPermissionPreviewSubjects() {
+  return get<PreviewSubjectItem[]>('/api/v1/ext/wecom/permission-preview/subjects')
+}
+
+export async function runPermissionPreview(payload: {
+  wecom_userid?: string
+  local_user_id?: string
+  scenario: PermissionPreviewScenario
+  query?: string
+  limit?: number
+}) {
+  return post<PermissionPreviewResult>('/api/v1/ext/wecom/permission-preview', payload)
+}

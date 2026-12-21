@@ -38,6 +38,9 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// session (SSE clone) must stamp the same source the request had.
 	PrincipalAuthSourceContextKey: true,
 	BoundLocalUserIDContextKey:    true,
+	// IM group-chat restriction must travel across detached SSE/agent goroutines;
+	// dropping it would fail open and leak private/dept KBs into group chats.
+	IMGroupChatContextKey: true,
 	SystemAdminContextKey:         true,
 	SystemAuditorContextKey:       true,
 	ClientIPContextKey:            true,

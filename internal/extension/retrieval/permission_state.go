@@ -13,6 +13,9 @@ import (
 // 只在确实发生可见性拒绝且没有有权来源支撑答案时使用。
 const PermissionDeniedReply = "当前问题涉及你没有权限访问的知识库。若需检索，请联系管理员申请相应权限。"
 
+// GroupDowngradedReply 是群聊防串密降级拦截后的统一话术，引导用户在私聊中按个人权限检索。
+const GroupDowngradedReply = "为防止跨部门泄密，群聊 @机器人 仅允许回答全员公开且非涉密知识库内容；涉及部门限定或内部敏感资料，请私聊机器人按您的个人权限查询。"
+
 // PermissionDeniedPromptNote 在发生权限拒绝时注入系统提示词。
 // 目的：避免模型把“无权限”误表述成“知识库中没有相关内容”。
 const PermissionDeniedPromptNote = `
@@ -25,9 +28,10 @@ Reply with this exact sentence: 当前问题涉及你没有权限访问的知识
 
 // PermissionState 是请求级可变状态；只由当前请求读写，不跨请求共享。
 type PermissionState struct {
-	mu     sync.Mutex
-	denied bool
-	kbIDs  map[string]struct{}
+	mu              sync.Mutex
+	denied          bool
+	groupDowngraded bool
+	kbIDs           map[string]struct{}
 }
 
 // WithPermissionState 把权限状态注入 context。重复调用复用已有状态。
@@ -73,4 +77,39 @@ func PermissionDenied(ctx context.Context) bool {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	return state.denied
+}
+
+// MarkGroupDowngraded 记录本轮检索因群聊防串密降级而拦截了受控/涉密知识库。
+func MarkGroupDowngraded(ctx context.Context, kbID string) {
+	if ctx == nil {
+		return
+	}
+	state, ok := ctx.Value(types.PermissionStateContextKey).(*PermissionState)
+	if !ok || state == nil {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.denied = true
+	state.groupDowngraded = true
+	if state.kbIDs == nil {
+		state.kbIDs = make(map[string]struct{})
+	}
+	if kbID != "" {
+		state.kbIDs[kbID] = struct{}{}
+	}
+}
+
+// GroupDowngraded 返回本轮是否因群聊防串密降级拦截过知识库。
+func GroupDowngraded(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	state, ok := ctx.Value(types.PermissionStateContextKey).(*PermissionState)
+	if !ok || state == nil {
+		return false
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.groupDowngraded
 }

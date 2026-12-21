@@ -1837,6 +1837,11 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	}
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 	sessionCtx = withIMIdentity(sessionCtx, channel, msg)
+	// 群聊防串密降级开关（默认开启，IM_GROUP_STRICT_ISOLATION=false 可按需关闭）：
+	// 群聊内 @机器人 自动降级为仅检索「全员公开且非涉密」知识库，防止把部门限定/涉密内容答进多人大群。
+	if msg.ChatType == ChatTypeGroup && isGroupStrictIsolationEnabled() {
+		sessionCtx = types.WithIMGroupChat(sessionCtx, msg.ChatID)
+	}
 
 	// 1b. Optional identity binding (SPEC-ID-03/T-10): extension layer may map
 	// the IM userid to a local account. Synthetic IM identity stays intact —
@@ -2998,9 +3003,14 @@ loop:
 	// 可见性拒绝优先于普通无证据兜底：权限不足必须明确告知用户，
 	// 不能表述成“知识库中没有相关内容”。
 	if retrievalext.PermissionDenied(ctx) && len(assistantMsg.KnowledgeReferences) == 0 {
-		answer = retrievalext.PermissionDeniedReply
+		if retrievalext.GroupDowngraded(ctx) {
+			answer = retrievalext.GroupDowngradedReply
+			logger.Warnf(ctx, "[IM] answer replaced with group-downgrade anti-leakage fallback")
+		} else {
+			answer = retrievalext.PermissionDeniedReply
+			logger.Warnf(ctx, "[IM] answer replaced with permission-denied fallback")
+		}
 		parts.Answer = answer
-		logger.Warnf(ctx, "[IM] answer replaced with permission-denied fallback")
 	} else if guard := GetAnswerGuard(); guard != nil && !noVisibleContent {
 		// T-22 (SPEC-MD-06/ERR-07): guard against answers with no cited evidence.
 		// Optional hook; nil keeps upstream behavior. Applied before display and
@@ -3270,8 +3280,13 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 	}
 	// 非流式/回退路径统一执行权限边界与低置信度幻觉兜底，避免流式初始化失败时绕过守卫。
 	if retrievalext.PermissionDenied(ctx) && len(assistantMsg.KnowledgeReferences) == 0 {
-		answer = retrievalext.PermissionDeniedReply
-		logger.Warnf(ctx, "[IM] non-stream answer replaced with permission-denied fallback")
+		if retrievalext.GroupDowngraded(ctx) {
+			answer = retrievalext.GroupDowngradedReply
+			logger.Warnf(ctx, "[IM] non-stream answer replaced with group-downgrade anti-leakage fallback")
+		} else {
+			answer = retrievalext.PermissionDeniedReply
+			logger.Warnf(ctx, "[IM] non-stream answer replaced with permission-denied fallback")
+		}
 	} else if guard := GetAnswerGuard(); guard != nil && answer != imNoAnswerFallback {
 		hasImageEvidence := len(imageURLs) > 0 || imintent.NonKBAttempt(session.ID)
 		if replaced, ok := guard.Replace(answer, len(assistantMsg.KnowledgeReferences), false, hasImageEvidence); ok {
@@ -3627,6 +3642,13 @@ func fileExtension(filename string) string {
 }
 
 // imPlatformToChannel maps an IM platform identifier to a Knowledge.Channel constant.
+// isGroupStrictIsolationEnabled 判断是否开启 IM 群聊防串密强制降级。
+// 默认开启（true），仅显式设置 IM_GROUP_STRICT_ISOLATION=false/0 时关闭。
+func isGroupStrictIsolationEnabled() bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("IM_GROUP_STRICT_ISOLATION")))
+	return v != "false" && v != "0" && v != "off"
+}
+
 func imPlatformToChannel(platform string) string {
 	switch strings.ToLower(platform) {
 	case "wechat":

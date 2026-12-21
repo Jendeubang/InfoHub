@@ -59,6 +59,10 @@ func (g *GuardService) apply(ctx context.Context, kbID string, params *types.Sea
 		// Warning（如 dept 模式未配置授权）仅审计、放行。
 		if w, ok := err.(*Warning); ok {
 			g.recordAudit(ctx, kbID, "retrieval.guard_warning", w.Message)
+		} else if gd, ok := err.(*GroupDowngradeError); ok {
+			MarkGroupDowngraded(ctx, kbID)
+			g.recordAudit(ctx, kbID, "retrieval.group_downgrade_blocked", gd.Reason)
+			return nil, err
 		} else {
 			MarkPermissionDenied(ctx, kbID)
 			g.recordDenial(ctx, kbID, err)

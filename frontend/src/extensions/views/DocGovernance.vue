@@ -140,6 +140,15 @@
           </t-table>
         </div>
       </t-tab-panel>
+
+      <!-- 权限透视镜（三视角只读沙盘模拟） -->
+      <t-tab-panel
+        v-if="authStore.isSystemAdmin || authStore.hasRole('admin')"
+        value="simulator"
+        label="权限透视镜"
+      >
+        <PermissionSimulator :active="activeTab === 'simulator'" />
+      </t-tab-panel>
     </t-tabs>
 
     <!-- 原文档预览抽屉 -->
@@ -228,6 +237,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 import { MessagePlugin } from 'tdesign-vue-next'
+import PermissionSimulator from './PermissionSimulator.vue'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateOnly } from '@/utils'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'

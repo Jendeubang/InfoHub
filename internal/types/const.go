@@ -33,6 +33,10 @@ const (
 	// an IM identity (SPEC-ID-03/T-10). Distinct from UserIDContextKey so the
 	// synthetic IM identity remains intact; T-15 guard reads this for scoping.
 	BoundLocalUserIDContextKey ContextKey = "BoundLocalUserID"
+	// IMGroupChatContextKey marks a request originating from an IM group chat
+	// (carrying the group chat_id) so retrieval guards enforce anti-leakage
+	// downgrade to public + non-confidential knowledge bases only.
+	IMGroupChatContextKey ContextKey = "IMGroupChat"
 	// TenantAPIKeyScopeContextKey carries per-API-key operation and KB scopes.
 	TenantAPIKeyScopeContextKey ContextKey = "TenantAPIKeyScope"
 	// AuditAPIKeyContextKey carries the API key id/name for activity

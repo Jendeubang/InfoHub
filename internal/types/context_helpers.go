@@ -68,6 +68,27 @@ func BoundLocalUserIDFromContext(ctx context.Context) (string, bool) {
 	return v, ok && v != ""
 }
 
+// WithIMGroupChat stamps ctx as originating from an IM group chat so downstream
+// retrieval guards enforce group-safe anti-leakage downgrade (public + non-confidential only).
+func WithIMGroupChat(ctx context.Context, chatID string) context.Context {
+	if chatID == "" {
+		chatID = "group"
+	}
+	return context.WithValue(ctx, IMGroupChatContextKey, chatID)
+}
+
+// IMGroupChatFromContext returns the IM group chat_id and true if ctx is a group chat turn.
+func IMGroupChatFromContext(ctx context.Context) (string, bool) {
+	v, ok := ctx.Value(IMGroupChatContextKey).(string)
+	return v, ok && v != ""
+}
+
+// IsIMGroupChatFromContext reports whether ctx is a group chat turn.
+func IsIMGroupChatFromContext(ctx context.Context) bool {
+	_, ok := IMGroupChatFromContext(ctx)
+	return ok
+}
+
 // WithWikiEditSource marks ctx so wiki page writes performed under it are
 // attributed to the given edit source (WikiEditSourceUser / Agent / Revert).
 // Writes without the mark are attributed to the ingest pipeline.

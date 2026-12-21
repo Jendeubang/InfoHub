@@ -62,6 +62,22 @@ func (d *DBLookups) Level(ctx context.Context, kbID string) (string, error) {
 	return level, nil
 }
 
+// Sensitivity 返回知识库密级（PUBLIC/INTERNAL/SENSITIVE/RESTRICTED）；未配置默认 INTERNAL。
+func (d *DBLookups) Sensitivity(ctx context.Context, kbID string) (string, error) {
+	var sens string
+	err := d.db.WithContext(ctx).Table("knowledge_bases").
+		Where("id = ? AND deleted_at IS NULL", kbID).
+		Select("sensitivity_level").Scan(&sens).Error
+	if err != nil {
+		return "", fmt.Errorf("get sensitivity: %w", err)
+	}
+	lv, ok := types.ParseSensitivityLevel(sens)
+	if !ok {
+		lv = types.SensitivityInternal
+	}
+	return string(lv), nil
+}
+
 // HasAnyGrant 判断知识库是否存在任何授权记录。
 // 按知识库当前可见性级别分别检查 kb_whitelist_entry 或 kb_dept_grant。
 func (d *DBLookups) HasAnyGrant(ctx context.Context, kbID string) (bool, error) {

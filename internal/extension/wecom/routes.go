@@ -58,5 +58,10 @@ func RegisterRoutes(
 			admin.GET("/whitelist", wh.List)
 			admin.PUT("/whitelist", wh.Set)
 		}
+		// 权限透视镜（管理员只读模拟：支持 Web/私聊、WorkBuddy 员工 MCP、企微群聊防串密三视角）。
+		if dh != nil {
+			admin.GET("/permission-preview/subjects", dh.PreviewSubjects)
+			admin.POST("/permission-preview", dh.PermissionPreview)
+		}
 	}
 }
