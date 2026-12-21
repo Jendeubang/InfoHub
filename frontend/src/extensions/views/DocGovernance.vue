@@ -9,18 +9,35 @@
       <!-- T-26 文档台账 -->
       <t-tab-panel value="ledger" :label="t('docGovernance.ledger')">
         <div class="toolbar">
-          <t-select v-model="statusFilter" :placeholder="t('docGovernance.status')" clearable style="width: 160px">
+          <t-select v-model="kbFilter" placeholder="全部知识库" clearable filterable style="width: 190px" @change="loadLedger">
+            <t-option v-for="kb in kbs" :key="kb.id" :value="kb.id" :label="kb.name" />
+          </t-select>
+          <t-select v-model="statusFilter" :placeholder="t('docGovernance.status')" clearable style="width: 140px" @change="loadLedger">
+            <t-option value="all" label="全部状态" />
             <t-option v-for="s in statuses" :key="s.value" :value="s.value" :label="s.label" />
           </t-select>
-          <t-select v-model="expiringDays" :placeholder="t('docGovernance.expiring')" clearable style="width: 180px">
+          <t-select v-model="expiringDays" :placeholder="t('docGovernance.expiring')" clearable style="width: 160px" @change="loadLedger">
             <t-option :value="7" :label="t('docGovernance.days7')" />
             <t-option :value="30" :label="t('docGovernance.days30')" />
             <t-option :value="90" :label="t('docGovernance.days90')" />
           </t-select>
           <t-button size="small" @click="loadLedger">{{ t("docGovernance.refresh") }}</t-button>
+          <t-button
+            size="small"
+            theme="primary"
+            variant="outline"
+            :disabled="selectedLedgerRowKeys.length === 0"
+            @click="openBatchOwnerModal"
+          >
+            批量指派 Owner{{ selectedLedgerRowKeys.length > 0 ? ` (${selectedLedgerRowKeys.length})` : '' }}
+          </t-button>
+          <t-button size="small" theme="primary" @click="openFolderOwnerModal">
+            按文件夹指派 Owner
+          </t-button>
         </div>
         <t-table
-          row-key="id"
+          row-key="knowledge_id"
+          v-model:selected-row-keys="selectedLedgerRowKeys"
           :data="pagedLedger"
           :columns="ledgerColumns"
           :loading="loading"
@@ -37,6 +54,11 @@
             <t-link theme="default" hover="color" @click="openDocPreview(row)">
               {{ row.title || row.file_name || '—' }}
             </t-link>
+          </template>
+          <template #kb_location="{ row }">
+            <span class="kb-location-text">
+              {{ row.kb_name || '—' }}<template v-if="row.folder_path"> / {{ row.folder_path }}</template>
+            </span>
           </template>
           <template #status="{ row }">
             <t-tag :theme="statusTheme(row.status)" variant="light">{{ statusLabel(row.status) }}</t-tag>
@@ -268,11 +290,89 @@
           <span>{{ ownerTarget?.title || ownerTarget?.file_name || ownerTarget?.doc_no }}</span>
         </t-form-item>
         <t-form-item label="知识 Owner">
-          <t-select v-model="selectedOwnerUid" filterable clearable placeholder="选择企微员工为该文档责任人" style="width: 300px">
+          <t-select v-model="selectedOwnerUid" filterable clearable placeholder="选择企微员工为该文档责任人（留空即清除）" style="width: 300px">
             <t-option v-for="u in users" :key="u.userid" :value="u.userid" :label="`${u.name} (${u.userid})`" />
           </t-select>
         </t-form-item>
       </t-form>
+    </t-dialog>
+
+    <!-- 批量指派知识 Owner 弹窗 -->
+    <t-dialog
+      v-model:visible="batchOwnerModalVisible"
+      header="批量指派文档知识 Owner"
+      :confirm-btn="{ content: '确认批量指派', loading: savingBatchOwner }"
+      @confirm="saveBatchDocOwner"
+    >
+      <t-form label-width="100px">
+        <t-form-item label="已选文档">
+          <span>共选中 <strong>{{ selectedLedgerRowKeys.length }}</strong> 篇文档</span>
+        </t-form-item>
+        <t-form-item label="知识 Owner">
+          <t-select v-model="batchOwnerUid" filterable clearable placeholder="选择企微员工（留空则批量清除 Owner）" style="width: 300px">
+            <t-option v-for="u in users" :key="u.userid" :value="u.userid" :label="`${u.name} (${u.userid})`" />
+          </t-select>
+        </t-form-item>
+      </t-form>
+    </t-dialog>
+
+    <!-- 按文件夹级别指派知识 Owner 弹窗 -->
+    <t-dialog
+      v-model:visible="folderOwnerModalVisible"
+      header="按文件夹级别指派知识 Owner"
+      width="580px"
+      :confirm-btn="{ content: '确认指派并保存默认规则', loading: savingFolderOwner }"
+      @confirm="saveFolderDocOwner"
+    >
+      <t-alert
+        theme="info"
+        message="将同步更新该文件夹下所有现有文档的知识 Owner，并保存为默认规则（后续上传到此目录的新文档也会自动继承）。"
+        style="margin-bottom: 12px"
+      />
+      <t-form label-width="110px">
+        <t-form-item label="目标知识库">
+          <t-select v-model="folderOwnerForm.kb_id" filterable placeholder="选择知识库" style="width: 100%" @change="onFolderOwnerKBChange">
+            <t-option v-for="kb in kbs" :key="kb.id" :value="kb.id" :label="kb.name" />
+          </t-select>
+        </t-form-item>
+        <t-form-item label="目标文件夹">
+          <t-select
+            v-model="folderOwnerForm.folder_path"
+            filterable
+            creatable
+            placeholder="留空代表整个知识库（根目录），或选择具体文件夹"
+            style="width: 100%"
+          >
+            <t-option value="" label="整个知识库（根目录）" />
+            <t-option v-for="fp in folderOwnerOptions" :key="fp" :value="fp" :label="`/${fp}`" />
+          </t-select>
+        </t-form-item>
+        <t-form-item label="包含子文件夹">
+          <t-switch v-model="folderOwnerForm.include_subfolders" />
+          <span style="margin-left: 8px; font-size: 12px; color: var(--td-text-color-secondary)">
+            开启后将覆盖所有下级子目录及后续新上传文档
+          </span>
+        </t-form-item>
+        <t-form-item label="知识 Owner">
+          <t-select v-model="folderOwnerForm.owner_wecom_userid" filterable clearable placeholder="选择企微员工（留空即清除该目录默认 Owner）" style="width: 100%">
+            <t-option v-for="u in users" :key="u.userid" :value="u.userid" :label="`${u.name} (${u.userid})`" />
+          </t-select>
+        </t-form-item>
+      </t-form>
+
+      <div v-if="folderOwnerRules.length > 0" style="margin-top: 14px; border-top: 1px solid var(--td-component-border); padding-top: 10px">
+        <div style="font-size: 12px; font-weight: 600; margin-bottom: 6px; color: var(--td-text-color-secondary)">
+          已配置的文件夹默认 Owner 规则
+        </div>
+        <div v-for="rule in folderOwnerRules" :key="`${rule.kb_id}:${rule.folder_path}`" class="folder-owner-rule-item">
+          <span>
+            <strong>{{ rule.kb_name || rule.kb_id }}</strong>
+            / {{ rule.folder_path ? rule.folder_path : '根目录' }}
+            <t-tag v-if="rule.include_subfolders" size="small" variant="light" style="margin-left: 4px">含子目录</t-tag>
+          </span>
+          <t-tag theme="primary" size="small" variant="light">{{ rule.owner_name || rule.owner_wecom_userid }}</t-tag>
+        </div>
+      </div>
     </t-dialog>
 
     <t-drawer
@@ -375,19 +475,22 @@ import {
   previewKnowledgeFile,
 } from '@/api/knowledge-base'
 import {
-  listLedger, transition, assignDocOwner, listDepartments, listUsers, listKBs, getVisibility, setVisibility,
+  listLedger, transition, assignDocOwner, batchAssignDocOwner, listFolderOwners, assignFolderDocOwner,
+  listDepartments, listUsers, listKBs, getVisibility, setVisibility,
   listGrants, setGrants, listWhitelist, setWhitelist, syncWecomContacts, listAccountBindings, saveAccountBinding,
-  type LifecycleRow, type AccountBindingRow, type WecomBindOption,
+  type LifecycleRow, type FolderOwnerRule, type AccountBindingRow, type WecomBindOption,
 } from '@/extensions/api/doc-governance'
 
 const activeTab = ref('ledger')
 const pendingApprovalCount = ref(0)
 const ledger = ref<LifecycleRow[]>([])
 const loading = ref(false)
+const kbFilter = ref<string>('')
 const statusFilter = ref<string>('')
 const expiringDays = ref<number | undefined>(undefined)
 const page = ref(1)
 const selected = ref<LifecycleRow | null>(null)
+const selectedLedgerRowKeys = ref<string[]>([])
 const submitting = ref(false)
 
 const pageSize = ref(20)
@@ -406,15 +509,17 @@ const statuses = computed(() => [
 ])
 
 const ledgerColumns = computed(() => [
-  { colKey: 'doc_no', title: t('docGovernance.docNo'), width: 190, ellipsis: true },
-  { colKey: 'title', title: '文档名称', minWidth: 200, ellipsis: true },
-  { colKey: 'doc_version', title: t('docGovernance.version'), width: 75 },
-  { colKey: 'status', title: t('docGovernance.status'), width: 95 },
-  { colKey: 'retrieval_state', title: '检索状态', width: 155 },
+  { colKey: 'row-select', type: 'multiple' as const, width: 44 },
+  { colKey: 'doc_no', title: t('docGovernance.docNo'), width: 155, ellipsis: true },
+  { colKey: 'title', title: '文档名称', minWidth: 180, ellipsis: true },
+  { colKey: 'kb_location', title: '所属知识库 / 目录', minWidth: 160, ellipsis: true },
+  { colKey: 'doc_version', title: t('docGovernance.version'), width: 65 },
+  { colKey: 'status', title: t('docGovernance.status'), width: 88 },
+  { colKey: 'retrieval_state', title: '检索状态', width: 145 },
   { colKey: 'owner', title: '知识 Owner', width: 145 },
-  { colKey: 'effective_from', title: t('docGovernance.effective'), width: 110 },
-  { colKey: 'effective_to', title: t('docGovernance.expiry'), width: 110 },
-  { colKey: 'op', title: t('docGovernance.op'), width: 90 },
+  { colKey: 'effective_from', title: t('docGovernance.effective'), width: 105 },
+  { colKey: 'effective_to', title: t('docGovernance.expiry'), width: 105 },
+  { colKey: 'op', title: t('docGovernance.op'), width: 85 },
 ])
 
 const ownerModalVisible = ref(false)
@@ -422,10 +527,112 @@ const savingOwner = ref(false)
 const ownerTarget = ref<LifecycleRow | null>(null)
 const selectedOwnerUid = ref('')
 
+const batchOwnerModalVisible = ref(false)
+const savingBatchOwner = ref(false)
+const batchOwnerUid = ref('')
+
+const folderOwnerModalVisible = ref(false)
+const savingFolderOwner = ref(false)
+const folderOwnerOptions = ref<string[]>([])
+const folderOwnerRules = ref<FolderOwnerRule[]>([])
+const folderOwnerForm = ref({
+  kb_id: '',
+  folder_path: '',
+  include_subfolders: true,
+  owner_wecom_userid: '',
+})
+
 function openOwnerModal(row: LifecycleRow) {
   ownerTarget.value = row
   selectedOwnerUid.value = row.owner_wecom_userid || ''
   ownerModalVisible.value = true
+}
+
+function openBatchOwnerModal() {
+  if (selectedLedgerRowKeys.value.length === 0) {
+    MessagePlugin.warning('请先勾选需要指派 Owner 的文档')
+    return
+  }
+  batchOwnerUid.value = ''
+  batchOwnerModalVisible.value = true
+}
+
+async function saveBatchDocOwner() {
+  if (selectedLedgerRowKeys.value.length === 0) return
+  savingBatchOwner.value = true
+  try {
+    const matched = users.value.find((u) => u.userid === batchOwnerUid.value)
+    const res = await batchAssignDocOwner({
+      knowledge_ids: [...selectedLedgerRowKeys.value],
+      owner_wecom_userid: batchOwnerUid.value || '',
+      owner_name: matched?.name || batchOwnerUid.value || '',
+    })
+    batchOwnerModalVisible.value = false
+    selectedLedgerRowKeys.value = []
+    MessagePlugin.success(`已批量更新 ${res?.data?.updated ?? 0} 篇文档的知识 Owner`)
+    await loadLedger()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '批量指派知识 Owner 失败')
+  } finally {
+    savingBatchOwner.value = false
+  }
+}
+
+async function loadFolderOwnerOptions(kbId?: string) {
+  try {
+    const res = await listFolderOwners(kbId || undefined)
+    folderOwnerOptions.value = res?.data?.folders || []
+    folderOwnerRules.value = res?.data?.rules || []
+  } catch {
+    folderOwnerOptions.value = []
+  }
+}
+
+async function openFolderOwnerModal() {
+  const defaultKb = kbFilter.value || kbs.value[0]?.id || ''
+  folderOwnerForm.value = {
+    kb_id: defaultKb,
+    folder_path: '',
+    include_subfolders: true,
+    owner_wecom_userid: '',
+  }
+  folderOwnerModalVisible.value = true
+  await loadFolderOwnerOptions(defaultKb)
+}
+
+async function onFolderOwnerKBChange(kbId: string) {
+  folderOwnerForm.value.folder_path = ''
+  await loadFolderOwnerOptions(kbId)
+}
+
+async function saveFolderDocOwner() {
+  if (!folderOwnerForm.value.kb_id) {
+    MessagePlugin.warning('请先选择目标知识库')
+    return
+  }
+  savingFolderOwner.value = true
+  try {
+    const matched = users.value.find((u) => u.userid === folderOwnerForm.value.owner_wecom_userid)
+    const res = await assignFolderDocOwner({
+      kb_id: folderOwnerForm.value.kb_id,
+      folder_path: folderOwnerForm.value.folder_path || '',
+      include_subfolders: folderOwnerForm.value.include_subfolders,
+      owner_wecom_userid: folderOwnerForm.value.owner_wecom_userid || '',
+      owner_name: matched?.name || folderOwnerForm.value.owner_wecom_userid || '',
+    })
+    const n = res?.data?.updated_docs ?? 0
+    MessagePlugin.success(
+      folderOwnerForm.value.owner_wecom_userid
+        ? `已同步指派该目录下 ${n} 篇文档的 Owner，并保存为默认继承规则`
+        : `已清除该目录默认 Owner 规则及 ${n} 篇文档的 Owner`,
+    )
+    await loadFolderOwnerOptions(folderOwnerForm.value.kb_id)
+    await loadLedger()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '按文件夹指派 Owner 失败')
+  } finally {
+    savingFolderOwner.value = false
+  }
 }
 
 async function saveDocOwner() {
@@ -482,9 +689,11 @@ async function loadLedger() {
   try {
     const res = await listLedger({
       status: statusFilter.value || undefined,
+      kb_id: kbFilter.value || undefined,
       expiring_days: expiringDays.value,
     })
     ledger.value = res.data || []
+    selectedLedgerRowKeys.value = []
     page.value = 1
   } catch (e: any) {
     MessagePlugin.error(e?.message || t('docGovernance.loadFailed'))
@@ -958,7 +1167,7 @@ onMounted(async () => {
 .section-header { margin-bottom: 16px; }
 .section-header h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
 .section-desc { color: var(--td-text-color-secondary); font-size: 12px; }
-.toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+.toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
 .empty-hint { padding: 40px; text-align: center; color: var(--td-text-color-placeholder); }
 .review-panel { padding: 16px; }
 .review-doc { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; flex-wrap: wrap; }
@@ -977,6 +1186,8 @@ onMounted(async () => {
 .preview-error { padding: 16px 0; }
 .preview-body { position: relative; height: calc(100vh - 170px); overflow: auto; }
 .owner-cell { display: inline-flex; align-items: center; gap: 8px; }
+.kb-location-text { font-size: 12px; color: var(--td-text-color-secondary); }
+.folder-owner-rule-item { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 6px; background: var(--td-bg-color-secondarycontainer); margin-bottom: 6px; font-size: 12px; }
 .tab-label-badge { display: inline-flex; align-items: center; gap: 6px; }
 .preview-image-wrap { display: flex; justify-content: center; padding: 8px; }
 .preview-image { max-width: 100%; max-height: calc(100vh - 200px); object-fit: contain; border: 1px solid var(--td-component-border); border-radius: 6px; }

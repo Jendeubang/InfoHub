@@ -35,10 +35,12 @@ type LifecycleRow struct {
 	RejectReason    string     `json:"reject_reason,omitempty"`
 	DeactivateReason string     `json:"deactivate_reason,omitempty"`
 	PublishedAt      *time.Time `json:"published_at,omitempty"`
-	// Title / FileName / FileType 由 knowledges 表关联带出，用于台账展示与原文档预览。
-	Title    string `json:"title,omitempty"`
-	FileName string `json:"file_name,omitempty"`
-	FileType string `json:"file_type,omitempty"`
+	// Title / FileName / FileType / KBName / FolderPath 由 knowledges & knowledge_bases 表关联带出。
+	Title      string `json:"title,omitempty"`
+	FileName   string `json:"file_name,omitempty"`
+	FileType   string `json:"file_type,omitempty"`
+	KBName     string `json:"kb_name,omitempty"`
+	FolderPath string `json:"folder_path,omitempty"`
 	// 第 4 步增强：知识 Owner（具体企微责任人）、归口部门名、以及检索拦截显性证明字段。
 	OwnerDeptName        string `json:"owner_dept_name,omitempty"`
 	OwnerWecomUserID     string `json:"owner_wecom_userid,omitempty"`

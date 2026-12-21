@@ -79,6 +79,7 @@ func (s *Service) CreateKnowledgeFromFile(
 	// Web 与 IM 入口都收敛到这里，避免两条路径各写一次。
 	if docparser.IsImageFormat(strings.ToLower(filepath.Ext(knowledge.FileName))) {
 		s.registerImage(ctx, knowledge, file)
+		_ = docreview.ApplyInheritedFolderOwner(ctx, s.db, knowledge)
 		if _, _, e := docreview.EnforceFolderUploadApproval(ctx, s.db, knowledge); e != nil {
 			logger.Warnf(ctx, "[UploadGuard] folder upload approval check failed: knowledge=%s err=%v", knowledge.ID, e)
 		}
@@ -106,7 +107,14 @@ func (s *Service) CreateKnowledgeFromFile(
 			knowledge.TenantID, docNo, version, ownerDept); e != nil {
 			logger.Warnf(ctx, "[UploadGuard] create lifecycle failed: knowledge=%s err=%v", knowledge.ID, e)
 		}
+	} else {
+		// 普通文件名文档自动登记为已发布台账，确保所有上传文档都能在「文档治理 → 文档台账」中统一展示与指派 Owner
+		if e := s.docs.EnsurePublishedLifecycle(ctx, knowledge); e != nil {
+			logger.Warnf(ctx, "[UploadGuard] ensure published lifecycle failed: knowledge=%s err=%v", knowledge.ID, e)
+		}
 	}
+	// 自动继承所属文件夹（或祖先文件夹）配置的默认知识 Owner
+	_ = docreview.ApplyInheritedFolderOwner(ctx, s.db, knowledge)
 	// ④ 文件夹负责人审核门禁：受控文件夹的非负责人上传自动置为 in_review 并进入文档治理待审核队列。
 	if _, _, e := docreview.EnforceFolderUploadApproval(ctx, s.db, knowledge); e != nil {
 		logger.Warnf(ctx, "[UploadGuard] folder upload approval check failed: knowledge=%s err=%v", knowledge.ID, e)
@@ -114,7 +122,7 @@ func (s *Service) CreateKnowledgeFromFile(
 	return knowledge, nil
 }
 
-// CreateKnowledgeFromManual 同样走文件夹负责人上传审核门禁。
+// CreateKnowledgeFromManual 同样自动登记台账、继承目录 Owner 并走文件夹负责人上传审核门禁。
 func (s *Service) CreateKnowledgeFromManual(
 	ctx context.Context,
 	kbID string,
@@ -125,6 +133,8 @@ func (s *Service) CreateKnowledgeFromManual(
 	if err != nil || knowledge == nil {
 		return knowledge, err
 	}
+	_ = s.docs.EnsurePublishedLifecycle(ctx, knowledge)
+	_ = docreview.ApplyInheritedFolderOwner(ctx, s.db, knowledge)
 	if _, _, e := docreview.EnforceFolderUploadApproval(ctx, s.db, knowledge); e != nil {
 		logger.Warnf(ctx, "[UploadGuard] folder manual upload approval check failed: knowledge=%s err=%v", knowledge.ID, e)
 	}

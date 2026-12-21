@@ -18,6 +18,8 @@ export interface LifecycleRow {
   title?: string
   file_name?: string
   file_type?: string
+  kb_name?: string
+  folder_path?: string
   owner_dept_name?: string
   owner_wecom_userid?: string
   owner_name?: string
@@ -33,9 +35,10 @@ export interface TransitionPayload {
   reason?: string
 }
 
-export async function listLedger(params: { status?: string; expiring_days?: number; limit?: number } = {}) {
+export async function listLedger(params: { status?: string; kb_id?: string; expiring_days?: number; limit?: number } = {}) {
   const q = new URLSearchParams()
   if (params.status) q.set('status', params.status)
+  if (params.kb_id) q.set('kb_id', params.kb_id)
   if (params.expiring_days) q.set('expiring_days', String(params.expiring_days))
   if (params.limit) q.set('limit', String(params.limit))
   const query = q.toString()
@@ -51,6 +54,50 @@ export async function assignDocOwner(
   payload: { owner_wecom_userid: string; owner_name?: string },
 ) {
   return put(`/api/v1/ext/doc/${encodeURIComponent(knowledgeId)}/owner`, payload)
+}
+
+export async function batchAssignDocOwner(payload: {
+  knowledge_ids: string[]
+  owner_wecom_userid: string
+  owner_name?: string
+}) {
+  return post<{ updated: number; owner_wecom_userid: string; owner_name: string }>(
+    '/api/v1/ext/doc/owners/batch',
+    payload,
+  )
+}
+
+export interface FolderOwnerRule {
+  kb_id: string
+  kb_name?: string
+  folder_path: string
+  owner_wecom_userid: string
+  owner_name: string
+  include_subfolders: boolean
+  updated_by?: string
+  updated_at?: string
+}
+
+export async function listFolderOwners(kbId?: string) {
+  const q = kbId ? `?kb_id=${encodeURIComponent(kbId)}` : ''
+  return get<{ rules: FolderOwnerRule[]; folders: string[] }>(`/api/v1/ext/doc/folder-owners${q}`)
+}
+
+export async function assignFolderDocOwner(payload: {
+  kb_id: string
+  folder_path: string
+  include_subfolders?: boolean
+  owner_wecom_userid: string
+  owner_name?: string
+}) {
+  return post<{
+    kb_id: string
+    folder_path: string
+    include_subfolders: boolean
+    updated_docs: number
+    owner_wecom_userid: string
+    owner_name: string
+  }>('/api/v1/ext/doc/owners/by-folder', payload)
 }
 
 export async function listDepartments() {

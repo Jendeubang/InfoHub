@@ -143,6 +143,16 @@ func (h *Handler) Ledger(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	// 按可选知识库筛选
+	if kbID := strings.TrimSpace(c.Query("kb_id")); kbID != "" {
+		filtered := make([]LifecycleRow, 0, len(rows))
+		for _, row := range rows {
+			if row.KnowledgeBaseID == kbID {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
 	// DG-04：按需筛选 N 天内即将失效的文档。
 	if days := c.Query("expiring_days"); days != "" {
 		var n int

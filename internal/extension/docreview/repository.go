@@ -3,6 +3,7 @@ package docreview
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -145,21 +146,138 @@ func (r *Repository) Transition(ctx context.Context, tenantID uint64, req Transi
 	return out, err
 }
 
+// EnsurePublishedLifecycle 为普通文件名（无 WI- 受控编号）的新上传文档自动建立 published 生命周期台账记录。
+// 幂等：若该 knowledge_id 已存在台账行则直接返回。
+func (r *Repository) EnsurePublishedLifecycle(ctx context.Context, knowledge *types.Knowledge) error {
+	if r == nil || r.db == nil || knowledge == nil || strings.TrimSpace(knowledge.ID) == "" {
+		return nil
+	}
+	if !r.db.Migrator().HasTable("doc_lifecycle") {
+		return nil
+	}
+	var cnt int64
+	_ = r.db.WithContext(ctx).Table("doc_lifecycle").Where("knowledge_id = ?", knowledge.ID).Count(&cnt).Error
+	if cnt > 0 {
+		return nil
+	}
+	shortID := knowledge.ID
+	if len(shortID) > 8 {
+		shortID = shortID[:8]
+	}
+	docNo := "DOC-" + strings.ToUpper(shortID)
+	version := "A/0"
+	if parsedNo, parsedVer, _ := ParseFilename(knowledge.FileName); parsedNo != "" {
+		docNo = parsedNo
+		if parsedVer != "" {
+			version = parsedVer
+		}
+	}
+	now := time.Now().UTC()
+	return r.db.WithContext(ctx).Table("doc_lifecycle").Create(&map[string]any{
+		"id":                uuid.New().String(),
+		"knowledge_id":      knowledge.ID,
+		"knowledge_base_id": knowledge.KnowledgeBaseID,
+		"tenant_id":         knowledge.TenantID,
+		"doc_no":            docNo,
+		"doc_version":       version,
+		"status":            StatusPublished,
+		"published_at":      now,
+		"created_at":        now,
+		"updated_at":        now,
+	}).Error
+}
+
+// BackfillMissingLifecycle 将知识库中历史已上传但尚未登记在 doc_lifecycle 的正常文档自动补录为 published 台账，
+// 保障所有上传文档（不论是否按 WI- 编号命名）都能在「文档治理 → 文档台账」中统一展示并指派知识 Owner。
+func (r *Repository) BackfillMissingLifecycle(ctx context.Context, tenantID uint64) error {
+	if r == nil || r.db == nil {
+		return nil
+	}
+	if !r.db.Migrator().HasTable("knowledges") || !r.db.Migrator().HasTable("doc_lifecycle") {
+		return nil
+	}
+	var missing []struct {
+		ID              string    `gorm:"column:id"`
+		KnowledgeBaseID string    `gorm:"column:knowledge_base_id"`
+		TenantID        uint64    `gorm:"column:tenant_id"`
+		FileName        string    `gorm:"column:file_name"`
+		FolderPath      string    `gorm:"column:folder_path"`
+		CreatedAt       time.Time `gorm:"column:created_at"`
+	}
+	q := r.db.WithContext(ctx).Table("knowledges k").
+		Select("k.id, k.knowledge_base_id, k.tenant_id, k.file_name, k.folder_path, k.created_at").
+		Joins("LEFT JOIN doc_lifecycle d ON d.knowledge_id = k.id").
+		Where("k.deleted_at IS NULL AND d.knowledge_id IS NULL")
+	if tenantID > 0 {
+		q = q.Where("k.tenant_id = ?", tenantID)
+	}
+	if err := q.Limit(2000).Scan(&missing).Error; err != nil || len(missing) == 0 {
+		return err
+	}
+
+	now := time.Now().UTC()
+	for _, m := range missing {
+		shortID := m.ID
+		if len(shortID) > 8 {
+			shortID = shortID[:8]
+		}
+		docNo := "DOC-" + strings.ToUpper(shortID)
+		version := "A/0"
+		if parsedNo, parsedVer, _ := ParseFilename(m.FileName); parsedNo != "" {
+			docNo = parsedNo
+			if len(parsedVer) == 2 && (parsedVer[0] == 'A' || parsedVer[0] == 'B') {
+				version = parsedVer[:1] + "/" + parsedVer[1:]
+			} else if parsedVer != "" {
+				version = parsedVer
+			}
+		}
+		created := m.CreatedAt
+		if created.IsZero() {
+			created = now
+		}
+		_ = r.db.WithContext(ctx).Table("doc_lifecycle").Create(&map[string]any{
+			"id":                uuid.New().String(),
+			"knowledge_id":      m.ID,
+			"knowledge_base_id": m.KnowledgeBaseID,
+			"tenant_id":         m.TenantID,
+			"doc_no":            docNo,
+			"doc_version":       version,
+			"status":            StatusPublished,
+			"published_at":      created,
+			"created_at":        created,
+			"updated_at":        now,
+		}).Error
+		_ = ApplyInheritedFolderOwner(ctx, r.db, &types.Knowledge{
+			ID:              m.ID,
+			TenantID:        m.TenantID,
+			KnowledgeBaseID: m.KnowledgeBaseID,
+			FolderPath:      m.FolderPath,
+		})
+	}
+	return nil
+}
+
 // ListByStatus 支撑文档台账（DG-04）与到期扫描（按租户隔离）。
-// 关联 knowledges 表自动过滤已软删除文档，并带出文档标题、文件名与文件类型供点击预览。
+// 自动补录未入台账的知识库历史文档，关联 knowledges 表过滤已软删除文档，并带出文档标题、文件名、文件类型与所在目录。
 func (r *Repository) ListByStatus(ctx context.Context, tenantID uint64, status string) ([]LifecycleRow, error) {
+	_ = r.BackfillMissingLifecycle(ctx, tenantID)
 	var rows []LifecycleRow
 	q := r.db.WithContext(ctx).Table("doc_lifecycle d").
-		Select("d.*, k.title AS title, k.file_name AS file_name, k.file_type AS file_type").
-		Joins("JOIN knowledges k ON k.id = d.knowledge_id AND k.deleted_at IS NULL").
-		Where("d.status = ?", status)
+		Select("d.*, k.title AS title, k.file_name AS file_name, k.file_type AS file_type, k.folder_path AS folder_path").
+		Joins("JOIN knowledges k ON k.id = d.knowledge_id AND k.deleted_at IS NULL")
+	if status != "" && status != "all" {
+		q = q.Where("d.status = ?", status)
+	}
 	if tenantID > 0 {
 		q = q.Where("d.tenant_id = ?", tenantID)
 	}
 	err := q.Order("d.updated_at DESC").Scan(&rows).Error
 	if err != nil && r.db.Dialector.Name() == "sqlite" {
 		// SQLite 单元测试未建 knowledges 表时回退单表查询。
-		fb := r.db.WithContext(ctx).Table("doc_lifecycle").Where("status = ?", status)
+		fb := r.db.WithContext(ctx).Table("doc_lifecycle")
+		if status != "" && status != "all" {
+			fb = fb.Where("status = ?", status)
+		}
 		if tenantID > 0 {
 			fb = fb.Where("tenant_id = ?", tenantID)
 		}
