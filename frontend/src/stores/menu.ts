@@ -127,11 +127,11 @@ export const useMenuStore = defineStore('menuStore', () => {
 
   const isPageAllowed = (pageKey: string): boolean => {
     const authStore = useAuthStore()
-    if (authStore.isSystemAdmin) return true
     if (pageKey === 'logout') return !authStore.isLiteMode
     if (allowedPages.value) {
       return allowedPages.value.has(pageKey)
     }
+    if (authStore.isSystemAdmin) return true
     // 未加载到远程策略时回退内置角色规则
     if (pageKey === 'organizations' && !authStore.hasRole('admin')) return false
     if (pageKey === 'doc-governance' && !authStore.hasRole('contributor')) return false

@@ -99,7 +99,7 @@ func TestRolePagePoliciesSaveAndEffectiveResolution(t *testing.T) {
 		t.Fatalf("admin should never be locked out of doc-governance: %v", resp.Data.AllowedPages)
 	}
 
-	// 5. 系统管理员始终拥有全部 15 个页面
+	// 5. 未关闭全空间模块时，系统管理员默认拥有全部 15 个页面
 	req = httptest.NewRequest(http.MethodGet, "/effective", nil)
 	req.Header.Set("X-Role", "viewer")
 	req.Header.Set("X-SysAdmin", "true")
@@ -108,5 +108,38 @@ func TestRolePagePoliciesSaveAndEffectiveResolution(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &resp)
 	if len(resp.Data.AllowedPages) != len(AllPages) {
 		t.Fatalf("system admin should have all %d pages, got %d", len(AllPages), len(resp.Data.AllowedPages))
+	}
+
+	// 6. 配置「全公司统一模块开关」仅保留 creatChat + knowledge-bases，系统自动保底 doc-governance + settings
+	globalBody, _ := json.Marshal(map[string]any{
+		"global_modules": []string{"creatChat", "knowledge-bases"},
+	})
+	req = httptest.NewRequest(http.MethodPut, "/policies", bytes.NewReader(globalBody))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("save global modules failed: %d %s", w.Code, w.Body.String())
+	}
+
+	// 系统管理员/所有者侧边栏同步精简为 4 项（creatChat + knowledge-bases + 保底 doc-governance + settings）
+	req = httptest.NewRequest(http.MethodGet, "/effective", nil)
+	req.Header.Set("X-Role", "owner")
+	req.Header.Set("X-SysAdmin", "true")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if len(resp.Data.AllowedPages) != 4 {
+		t.Fatalf("expected 4 global enabled pages for owner/sysadmin, got %v", resp.Data.AllowedPages)
+	}
+
+	// 普通成员与全空间开关取交集：原策略 [creatChat, artifacts] -> artifacts 被全局关闭后仅剩 [creatChat]
+	req = httptest.NewRequest(http.MethodGet, "/effective", nil)
+	req.Header.Set("X-Role", "viewer")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if len(resp.Data.AllowedPages) != 1 || resp.Data.AllowedPages[0] != "creatChat" {
+		t.Fatalf("expected viewer intersected to [creatChat], got %v", resp.Data.AllowedPages)
 	}
 }

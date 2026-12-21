@@ -180,18 +180,33 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	}
 }
 
-func (h *Handler) loadTenantPolicies(ctx context.Context, tenantID uint64) (map[string][]string, error) {
+const GlobalModulesRoleKey = "global_modules"
+
+var LockedGlobalPages = []string{"doc-governance", "settings"}
+
+func intersectPages(pages []string, allowedSet map[string]bool) []string {
+	out := make([]string, 0, len(pages))
+	for _, p := range pages {
+		if allowedSet[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (h *Handler) loadTenantPolicies(ctx context.Context, tenantID uint64) (map[string][]string, []string, error) {
 	out := make(map[string][]string, len(DefaultRolePages))
 	for role, pages := range DefaultRolePages {
 		cp := make([]string, len(pages))
 		copy(cp, pages)
 		out[role] = cp
 	}
+	globalModules := allPageKeys()
 	if h.db == nil {
-		return out, nil
+		return out, globalModules, nil
 	}
 	if err := ensureTable(h.db); err != nil {
-		return out, err
+		return out, globalModules, err
 	}
 	var rows []struct {
 		Role             string `gorm:"column:role"`
@@ -201,15 +216,20 @@ func (h *Handler) loadTenantPolicies(ctx context.Context, tenantID uint64) (map[
 		Where("tenant_id = ?", tenantID).
 		Select("role, allowed_pages_json").
 		Scan(&rows).Error; err != nil {
-		return out, err
+		return out, globalModules, err
 	}
 	for _, row := range rows {
 		var parsed []string
 		if err := json.Unmarshal([]byte(row.AllowedPagesJSON), &parsed); err == nil {
-			out[row.Role] = sanitizePages(parsed)
+			clean := sanitizePages(parsed)
+			if row.Role == GlobalModulesRoleKey {
+				globalModules = ensureContains(clean, LockedGlobalPages...)
+			} else {
+				out[row.Role] = clean
+			}
 		}
 	}
-	return out, nil
+	return out, globalModules, nil
 }
 
 func sanitizePages(raw []string) []string {
@@ -259,16 +279,21 @@ func (h *Handler) GetEffective(c *gin.Context) {
 	isSystemAdmin := types.IsSystemAdminFromContext(ctx)
 	isSystemAuditor := types.IsSystemAuditorFromContext(ctx)
 
+	policies, globalModules, err := h.loadTenantPolicies(ctx, tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	globalSet := make(map[string]bool, len(globalModules))
+	for _, p := range globalModules {
+		globalSet[p] = true
+	}
+
 	var allowed []string
 	if isSystemAdmin {
-		// 系统管理员始终保留全部页面入口，防止误操作锁死后台
-		allowed = allPageKeys()
+		// 系统管理员/所有者同样受「全公司统一模块开关」控制，精简侧边栏；始终保底保留文档治理与设置防误锁
+		allowed = ensureContains(intersectPages(allPageKeys(), globalSet), LockedGlobalPages...)
 	} else {
-		policies, err := h.loadTenantPolicies(ctx, tenantID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
-			return
-		}
 		if p, ok := policies[role]; ok {
 			allowed = p
 		} else {
@@ -284,6 +309,11 @@ func (h *Handler) GetEffective(c *gin.Context) {
 		// 若普通访客被指定为任意文件夹管理员，自动开放「文档治理」入口以审核其负责目录的文档
 		if docreview.IsActorAnyFolderManager(ctx) {
 			allowed = ensureContains(allowed, "doc-governance")
+		}
+		// 统一与全公司模块开关取交集：全局关闭的模块对全员隐藏
+		allowed = intersectPages(allowed, globalSet)
+		if role == "admin" || role == "owner" {
+			allowed = ensureContains(allowed, LockedGlobalPages...)
 		}
 	}
 
@@ -318,7 +348,7 @@ func (h *Handler) GetEffective(c *gin.Context) {
 func (h *Handler) GetPolicies(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID, _ := types.TenantIDFromContext(ctx)
-	policies, err := h.loadTenantPolicies(ctx, tenantID)
+	policies, globalModules, err := h.loadTenantPolicies(ctx, tenantID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
@@ -326,16 +356,41 @@ func (h *Handler) GetPolicies(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"pages":    AllPages,
-			"roles":    ConfigurableRoles,
-			"policies": policies,
-			"defaults": DefaultRolePages,
+			"pages":               AllPages,
+			"roles":               ConfigurableRoles,
+			"policies":            policies,
+			"defaults":            DefaultRolePages,
+			"global_modules":      globalModules,
+			"locked_global_pages": LockedGlobalPages,
 		},
 	})
 }
 
 type savePoliciesBody struct {
-	Policies map[string][]string `json:"policies" binding:"required"`
+	Policies      map[string][]string `json:"policies"`
+	GlobalModules []string            `json:"global_modules"`
+}
+
+func upsertPolicyRow(tx *gorm.DB, tenantID uint64, role string, pages []string, actor string, now time.Time) error {
+	rawJSON, _ := json.Marshal(pages)
+	var cnt int64
+	_ = tx.Table("role_page_policies").Where("tenant_id = ? AND role = ?", tenantID, role).Count(&cnt).Error
+	if cnt > 0 {
+		return tx.Table("role_page_policies").
+			Where("tenant_id = ? AND role = ?", tenantID, role).
+			Updates(map[string]any{
+				"allowed_pages_json": string(rawJSON),
+				"updated_by":         actor,
+				"updated_at":         now,
+			}).Error
+	}
+	return tx.Table("role_page_policies").Create(&map[string]any{
+		"tenant_id":          tenantID,
+		"role":               role,
+		"allowed_pages_json": string(rawJSON),
+		"updated_by":         actor,
+		"updated_at":         now,
+	}).Error
 }
 
 // SavePolicies 处理 PUT /api/v1/ext/page-acl/policies
@@ -345,8 +400,8 @@ func (h *Handler) SavePolicies(c *gin.Context) {
 		return
 	}
 	var body savePoliciesBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "policies is required"})
+	if err := c.ShouldBindJSON(&body); err != nil || (body.Policies == nil && body.GlobalModules == nil) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "policies or global_modules is required"})
 		return
 	}
 	ctx := c.Request.Context()
@@ -360,8 +415,16 @@ func (h *Handler) SavePolicies(c *gin.Context) {
 
 	allowedRoles := map[string]bool{"viewer": true, "contributor": true, "admin": true, "owner": true}
 	saved := make(map[string][]string)
+	var savedGlobal []string
 
 	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if body.GlobalModules != nil {
+			cleanGlobal := ensureContains(sanitizePages(body.GlobalModules), LockedGlobalPages...)
+			if e := upsertPolicyRow(tx, tenantID, GlobalModulesRoleKey, cleanGlobal, actor, now); e != nil {
+				return e
+			}
+			savedGlobal = cleanGlobal
+		}
 		for role, rawPages := range body.Policies {
 			role = strings.ToLower(strings.TrimSpace(role))
 			if !allowedRoles[role] {
@@ -375,29 +438,8 @@ func (h *Handler) SavePolicies(c *gin.Context) {
 			if role == "admin" || role == "owner" {
 				clean = ensureContains(clean, "doc-governance", "settings")
 			}
-			rawJSON, _ := json.Marshal(clean)
-			var cnt int64
-			_ = tx.Table("role_page_policies").Where("tenant_id = ? AND role = ?", tenantID, role).Count(&cnt).Error
-			if cnt > 0 {
-				if e := tx.Table("role_page_policies").
-					Where("tenant_id = ? AND role = ?", tenantID, role).
-					Updates(map[string]any{
-						"allowed_pages_json": string(rawJSON),
-						"updated_by":         actor,
-						"updated_at":         now,
-					}).Error; e != nil {
-					return e
-				}
-			} else {
-				if e := tx.Table("role_page_policies").Create(&map[string]any{
-					"tenant_id":          tenantID,
-					"role":               role,
-					"allowed_pages_json": string(rawJSON),
-					"updated_by":         actor,
-					"updated_at":         now,
-				}).Error; e != nil {
-					return e
-				}
+			if e := upsertPolicyRow(tx, tenantID, role, clean, actor, now); e != nil {
+				return e
 			}
 			saved[role] = clean
 		}
@@ -409,13 +451,15 @@ func (h *Handler) SavePolicies(c *gin.Context) {
 	}
 
 	chataudit.EmitEvent(ctx, types.AuditAction("system.page_acl.update"), "tenant", fmt.Sprintf("%d", tenantID), map[string]any{
-		"policies": saved,
+		"policies":       saved,
+		"global_modules": savedGlobal,
 	})
 
-	policies, _ := h.loadTenantPolicies(ctx, tenantID)
+	policies, globalModules, _ := h.loadTenantPolicies(ctx, tenantID)
 	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "角色页面权限已保存生效",
-		"data":    policies,
+		"success":        true,
+		"message":        "页面与模块显示配置已保存生效",
+		"data":           policies,
+		"global_modules": globalModules,
 	})
 }

@@ -26,6 +26,8 @@ export interface PageACLPoliciesResp {
   roles: RoleDefinition[]
   policies: Record<string, string[]>
   defaults: Record<string, string[]>
+  global_modules?: string[]
+  locked_global_pages?: string[]
 }
 
 export function getEffectivePageACL() {
@@ -36,6 +38,12 @@ export function getPageACLPolicies() {
   return get<PageACLPoliciesResp>('/api/v1/ext/page-acl/policies')
 }
 
-export function savePageACLPolicies(policies: Record<string, string[]>) {
-  return put<Record<string, string[]>>('/api/v1/ext/page-acl/policies', { policies })
+export function savePageACLPolicies(
+  policies?: Record<string, string[]>,
+  globalModules?: string[],
+) {
+  const payload: Record<string, unknown> = {}
+  if (policies) payload.policies = policies
+  if (globalModules) payload.global_modules = globalModules
+  return put<Record<string, string[]>>('/api/v1/ext/page-acl/policies', payload)
 }
