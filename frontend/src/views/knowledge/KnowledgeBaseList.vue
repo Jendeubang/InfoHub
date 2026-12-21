@@ -151,14 +151,15 @@
             <!-- 我的知识库卡片 -->
             <div v-if="kb.isMine" v-show="!isKbSectionCollapsed(kbSectionOf(kb))" class="kb-card" :class="{
               'uninitialized': !isInitialized(kb),
+              'is-locked': (kb as any).accessible === false,
               'kb-type-document': (kb.type || 'document') === 'document',
               'kb-type-faq': kb.type === 'faq',
               'highlight-flash': highlightedKbId !== null && highlightedKbId === kb.id
             }"
               :ref="el => { if (highlightedKbId !== null && highlightedKbId === kb.id && el) highlightedCardRef = el as HTMLElement }"
               role="link" tabindex="0" @keydown.enter.self.prevent="handleCardClick(kb)" @keydown.space.self.prevent="handleCardClick(kb)" @click="handleCardClick(kb)">
-              <!-- 行尾收藏操作，与更多菜单分开。 -->
-              <button type="button" class="kb-favorite-star" :class="{ 'is-favorited': isKbFavorited(kb.id) }"
+              <!-- 行尾收藏操作，与更多菜单分开。无访问权限时隐藏收藏。 -->
+              <button v-if="(kb as any).accessible !== false" type="button" class="kb-favorite-star" :class="{ 'is-favorited': isKbFavorited(kb.id) }"
                 :aria-label="$t('listSpaceSidebar.favorites')" :aria-pressed="isKbFavorited(kb.id)" @click.stop="toggleFavoriteKb(kb.id, $event)">
                 <t-icon :name="isKbFavorited(kb.id) ? 'star-filled' : 'star'" size="14px" />
               </button>
@@ -168,11 +169,21 @@
                 <span class="card-title" :title="kb.name">
                   <span class="card-title-text">{{ kb.name }}</span>
                 </span>
+                <t-tooltip
+                  v-if="(kb as any).accessible === false"
+                  :content="(kb as any).access_denied_reason || '权限有限：您暂无此知识库的访问与提问权限'"
+                  placement="top"
+                >
+                  <span class="kb-locked-badge" @click.stop="handleCardClick(kb)">
+                    <t-icon name="lock-on" size="12px" />
+                    <span>权限有限</span>
+                  </span>
+                </t-tooltip>
                 <!-- The card menu always exists when the card is visible: pin
                      is now per-user and available to anyone who can see the KB
                      (backend route only requires KB read access). Settings /
                      Delete are mutations, so they stay behind canManageKBCard. -->
-                <t-popup :visible="openKbMenuId === kb.id" @visible-change="(visible: boolean) => setOpenKbMenu(kb.id, visible)"
+                <t-popup v-else :visible="openKbMenuId === kb.id" @visible-change="(visible: boolean) => setOpenKbMenu(kb.id, visible)"
                   overlayClassName="card-more-popup" trigger="click" destroy-on-close placement="bottom-right">
                   <button type="button" :aria-label="$t('common.expand')" class="more-wrap" @click.stop
                     :class="{ 'active-more': openKbMenuId === kb.id }" :aria-expanded="openKbMenuId === kb.id" aria-haspopup="true">
@@ -386,13 +397,14 @@
             </div>
             <div v-show="!isKbSectionCollapsed(kbSectionOf(kb))" class="kb-card" :class="{
               'uninitialized': !isInitialized(kb),
+              'is-locked': (kb as any).accessible === false,
               'kb-type-document': (kb.type || 'document') === 'document',
               'kb-type-faq': kb.type === 'faq',
               'highlight-flash': highlightedKbId !== null && highlightedKbId === kb.id
             }"
               :ref="el => { if (highlightedKbId !== null && highlightedKbId === kb.id && el) highlightedCardRef = el as HTMLElement }"
               role="link" tabindex="0" @keydown.enter.self.prevent="handleCardClick(kb)" @keydown.space.self.prevent="handleCardClick(kb)" @click="handleCardClick(kb)">
-              <button type="button" class="kb-favorite-star" :class="{ 'is-favorited': isKbFavorited(kb.id) }"
+              <button v-if="(kb as any).accessible !== false" type="button" class="kb-favorite-star" :class="{ 'is-favorited': isKbFavorited(kb.id) }"
                 :aria-label="$t('listSpaceSidebar.favorites')" :aria-pressed="isKbFavorited(kb.id)" @click.stop="toggleFavoriteKb(kb.id, $event)">
                 <t-icon :name="isKbFavorited(kb.id) ? 'star-filled' : 'star'" size="14px" />
               </button>
@@ -402,9 +414,19 @@
                 <span class="card-title" :title="kb.name">
                   <span class="card-title-text">{{ kb.name }}</span>
                 </span>
+                <t-tooltip
+                  v-if="(kb as any).accessible === false"
+                  :content="(kb as any).access_denied_reason || '权限有限：您暂无此知识库的访问与提问权限'"
+                  placement="top"
+                >
+                  <span class="kb-locked-badge" @click.stop="handleCardClick(kb)">
+                    <t-icon name="lock-on" size="12px" />
+                    <span>权限有限</span>
+                  </span>
+                </t-tooltip>
                 <!-- See the matching block in the "all" tab template for why
                      this is no longer gated by canManageKBCard. -->
-                <t-popup :visible="openKbMenuId === kb.id" @visible-change="(visible: boolean) => setOpenKbMenu(kb.id, visible)"
+                <t-popup v-else :visible="openKbMenuId === kb.id" @visible-change="(visible: boolean) => setOpenKbMenu(kb.id, visible)"
                   overlayClassName="card-more-popup" trigger="click" destroy-on-close placement="bottom-right">
                   <button type="button" :aria-label="$t('common.expand')" class="more-wrap" @click.stop
                     :class="{ 'active-more': openKbMenuId === kb.id }" :aria-expanded="openKbMenuId === kb.id" aria-haspopup="true">
@@ -1485,6 +1507,13 @@ const hasUninitializedKbs = computed(() => {
 })
 
 const handleCardClick = (kb: KB) => {
+  if ((kb as any)?.accessible === false) {
+    MessagePlugin.warning(
+      (kb as any)?.access_denied_reason || '权限有限：您暂无此知识库的访问与提问权限，请联系管理员或所属部门负责人授权',
+      4500,
+    )
+    return
+  }
   // Track this open in the per-user "recent" list before navigating —
   // matches the user mental model "this is what I last worked on".
   pins.touchRecent('kb', kb.id)
@@ -2111,6 +2140,34 @@ watch(keyword, () => { collapsedKbSections.value = new Set() })
   .shared-detail-drawer {
     transform: translateX(100%);
   }
+}
+
+.kb-card.is-locked {
+  opacity: 0.68;
+  cursor: not-allowed;
+  background: var(--td-bg-color-secondarycontainer);
+  border-style: dashed;
+
+  &:hover {
+    transform: none;
+    box-shadow: none;
+    border-color: var(--td-component-border);
+  }
+}
+
+.kb-locked-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--td-warning-color);
+  background: var(--td-warning-color-light);
+  border: 1px solid var(--td-warning-color-focus);
+  white-space: nowrap;
 }
 
 </style>

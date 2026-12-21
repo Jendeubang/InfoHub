@@ -160,6 +160,26 @@ func buildKBResponse(
 //
 // Resolver failures degrade gracefully: every own-tenant bound KB renders
 // as unavailable instead of breaking the list response.
+// kbAccessExtras 复用 retrieval.DocumentAccessGuard.CheckKB，为知识库列表和详情打标：
+// 无访问/提问权限的成员仍可见知识库卡片，但前端会置灰上锁显示「权限有限」且禁止进入。
+func kbAccessExtras(ctx context.Context, kbID string) map[string]interface{} {
+	guard := GetDocumentGuard()
+	if guard == nil || kbID == "" {
+		return map[string]interface{}{"accessible": true}
+	}
+	if kbChecker, ok := guard.(interface {
+		CheckKB(ctx context.Context, kbID string) error
+	}); ok {
+		if err := kbChecker.CheckKB(ctx, kbID); err != nil {
+			return map[string]interface{}{
+				"accessible":           false,
+				"access_denied_reason": "权限有限：您暂无此知识库的访问与提问权限，请联系管理员或所属部门负责人授权",
+			}
+		}
+	}
+	return map[string]interface{}{"accessible": true}
+}
+
 func (h *KnowledgeBaseHandler) buildKBListResponse(
 	ctx context.Context, kbs []*types.KnowledgeBase, callerTenantID uint64,
 ) []interface{} {
@@ -181,7 +201,7 @@ func (h *KnowledgeBaseHandler) buildKBListResponse(
 				view = v
 			}
 		}
-		out = append(out, buildKBResponse(kb, view, nil))
+		out = append(out, buildKBResponse(kb, view, kbAccessExtras(ctx, kb.ID)))
 	}
 	return out
 }
@@ -593,10 +613,10 @@ func (h *KnowledgeBaseHandler) GetKnowledgeBase(c *gin.Context) {
 	}
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	storeView := h.resolveKBStoreView(c.Request.Context(), kb, tenantID)
-	var extras map[string]interface{}
+	extras := kbAccessExtras(c.Request.Context(), kb.ID)
 	if kb.TenantID != tenantID && permission != "" {
 		// Include my_permission in data so frontend can show role (e.g. "只读") instead of "--" for agent-visible KBs
-		extras = map[string]interface{}{"my_permission": permission}
+		extras["my_permission"] = permission
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": buildKBResponse(kb, storeView, extras)})
 }

@@ -1271,8 +1271,14 @@ const loadKnowledgeBaseInfo = async (targetKbId: string, force = false) => {
     selectedTagIds.value = [];
     selectedTagNames.value = {};
     uiStore.clearSelectedTagIds();
-    // 重置store中的标签选择状态，避免上传文档时自动带上之前选择的标签
-    uiStore.clearSelectedTagIds();
+    // 若当前用户对该知识库无访问/提问权限，禁止拉取文档并展示「权限有限」拦截页
+    if ((data as any)?.accessible === false) {
+      cardList.value = [];
+      total.value = 0;
+      folderTree.value = null;
+      docListLoading.value = false;
+      return;
+    }
     if (!isFAQ.value) {
       loadKnowledgeFiles(targetKbId);
       void loadFolderTree(targetKbId);
@@ -2595,7 +2601,18 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
 </script>
 
 <template>
-  <template v-if="!isFAQ">
+  <div v-if="(kbInfo as any)?.accessible === false" class="kb-locked-page">
+    <div class="kb-locked-card">
+      <t-icon name="lock-on" size="42px" class="kb-locked-card__icon" />
+      <h3>权限有限</h3>
+      <p class="kb-locked-card__name">{{ kbInfo?.name }}</p>
+      <p class="kb-locked-card__desc">
+        {{ (kbInfo as any)?.access_denied_reason || '您暂无此知识库的访问与提问权限，请联系管理员或所属部门负责人授权。' }}
+      </p>
+      <t-button theme="primary" @click="handleNavigateToKbList">返回知识库列表</t-button>
+    </div>
+  </div>
+  <template v-else-if="!isFAQ">
     <div class="knowledge-layout">
       <div class="document-header">
         <div class="document-header-title">
@@ -3055,6 +3072,50 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
   border: 1px solid var(--td-component-stroke);
   border-radius: var(--app-radius-xl);
   box-shadow: 0 8px 32px rgb(0 0 0 / 10%);
+}
+
+.kb-locked-page {
+  flex: 1;
+  min-height: 60vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+}
+
+.kb-locked-card {
+  max-width: 440px;
+  text-align: center;
+  padding: 36px 28px;
+  border-radius: 12px;
+  border: 1px dashed var(--td-warning-color-focus);
+  background: var(--td-bg-color-container);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 5%);
+}
+
+.kb-locked-card__icon {
+  color: var(--td-warning-color);
+  margin-bottom: 12px;
+}
+
+.kb-locked-card h3 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.kb-locked-card__name {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+}
+
+.kb-locked-card__desc {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--td-text-color-secondary);
 }
 
 .doc-folder-manager-pill {
