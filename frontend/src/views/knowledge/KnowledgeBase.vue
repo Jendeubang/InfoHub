@@ -1090,6 +1090,27 @@ const managedFolderMap = computed<Record<string, string[]>>(() => {
   return map;
 });
 
+// 解析当前浏览目录生效的负责人（支持向父目录与根目录继承）
+const currentFolderManagerInfo = computed<{ names: string[]; inheritedFrom: string | null }>(() => {
+  const path = selectedFolderPath.value || '';
+  if (managedFolderMap.value[path]?.length) {
+    return { names: managedFolderMap.value[path], inheritedFrom: null };
+  }
+  if (path) {
+    const parts = path.split('/');
+    for (let i = parts.length - 1; i >= 1; i--) {
+      const parent = parts.slice(0, i).join('/');
+      if (managedFolderMap.value[parent]?.length) {
+        return { names: managedFolderMap.value[parent], inheritedFrom: `/${parent}` };
+      }
+    }
+    if (managedFolderMap.value['']?.length) {
+      return { names: managedFolderMap.value[''], inheritedFrom: '根目录' };
+    }
+  }
+  return { names: [], inheritedFrom: null };
+});
+
 const loadFolderManagersForKb = async (kbIdValue: string) => {
   if (!kbIdValue) {
     folderManagerRules.value = [];
@@ -2691,6 +2712,26 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                   <t-tooltip v-if="showFolderTree && isFiltering" :content="$t('knowledgeBase.folderTree.searchingSubtree')">
                     <t-icon name="info-circle" class="doc-folder-path__sep" />
                   </t-tooltip>
+                  <t-tooltip
+                    v-if="canEdit || currentFolderManagerInfo.names.length > 0"
+                    :content="currentFolderManagerInfo.names.length
+                      ? `当前目录受控（${currentFolderManagerInfo.inheritedFrom ? `继承自${currentFolderManagerInfo.inheritedFrom}，` : ''}负责人：${currentFolderManagerInfo.names.join('、')}）；非负责人上传/删除需在文档治理审核${canEdit ? '，点击可修改' : ''}`
+                      : '为当前目录（含子文件夹）设置管理负责人：非负责人上传/删除需经负责人审核通过'"
+                    placement="top"
+                  >
+                    <button
+                      type="button"
+                      class="doc-folder-manager-pill"
+                      :class="{ 'is-managed': currentFolderManagerInfo.names.length > 0, 'is-readonly': !canEdit }"
+                      @click="canEdit && openFolderManagerModal(selectedFolderPath)"
+                    >
+                      <t-icon :name="currentFolderManagerInfo.names.length ? 'secured' : 'user-setting'" size="14px" />
+                      <span v-if="currentFolderManagerInfo.names.length">
+                        负责人：{{ currentFolderManagerInfo.names.join('、') }}
+                      </span>
+                      <span v-else>设置负责人</span>
+                    </button>
+                  </t-tooltip>
                 </nav>
                 <div class="doc-filter-bar__trailing">
                   <t-input v-model.trim="docSearchKeyword" :placeholder="$t('knowledgeBase.docSearchPlaceholder')"
@@ -3014,6 +3055,41 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
   border: 1px solid var(--td-component-stroke);
   border-radius: var(--app-radius-xl);
   box-shadow: 0 8px 32px rgb(0 0 0 / 10%);
+}
+
+.doc-folder-manager-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 10px;
+  padding: 2px 10px;
+  height: 24px;
+  border-radius: 12px;
+  border: 1px solid var(--td-component-border);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+
+  &:hover:not(.is-readonly) {
+    border-color: var(--td-brand-color);
+    color: var(--td-brand-color);
+    background: var(--td-brand-color-light);
+  }
+
+  &.is-managed {
+    border-color: var(--td-success-color-focus);
+    background: var(--td-success-color-light);
+    color: var(--td-success-color);
+    font-weight: 500;
+  }
+
+  &.is-readonly {
+    cursor: default;
+  }
 }
 
 </style>
