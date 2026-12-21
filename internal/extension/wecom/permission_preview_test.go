@@ -20,7 +20,8 @@ func setupPreviewTestDB(t *testing.T) *gorm.DB {
 		`CREATE TABLE wecom_user (id TEXT PRIMARY KEY, userid TEXT, name TEXT, status TEXT, local_user_id TEXT, deleted_at DATETIME);`,
 		`CREATE TABLE user_dept_map (user_id TEXT, dept_id INTEGER);`,
 		`CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id INTEGER, username TEXT, email TEXT, is_active BOOLEAN, status TEXT, deleted_at DATETIME);`,
-		`CREATE TABLE knowledge_bases (id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, sensitivity_level TEXT, deleted_at DATETIME);`,
+		`CREATE TABLE knowledge_bases (id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, deleted_at DATETIME);`,
+		`CREATE TABLE kb_sensitivity (kb_id TEXT PRIMARY KEY, level TEXT);`,
 		`CREATE TABLE kb_visibility (kb_id TEXT PRIMARY KEY, level TEXT);`,
 		`CREATE TABLE kb_dept_grant (kb_id TEXT, dept_id INTEGER, include_children BOOLEAN);`,
 		`CREATE TABLE kb_whitelist_entry (kb_id TEXT, subject_type TEXT, subject_id TEXT);`,
@@ -42,7 +43,8 @@ func setupPreviewTestDB(t *testing.T) *gorm.DB {
 	db.Exec(`INSERT INTO user_dept_map VALUES ('u-tech',2),('u-fin',3),('u-off',3)`)
 	db.Exec(`INSERT INTO users VALUES ('local-fin',10000,'李财务','fin@corp.com',1,'active',NULL),('local-off',10000,'王离职','off@corp.com',0,'disabled',NULL)`)
 	// 知识库：公开制度库、财务敏感库(dept=3)、高管白名单库(whitelist=fin1)
-	db.Exec(`INSERT INTO knowledge_bases VALUES ('kb-pub',10000,'公司制度','INTERNAL',NULL),('kb-fin',10000,'财务报价库','SENSITIVE',NULL),('kb-wl',10000,'高管白名单库','RESTRICTED',NULL)`)
+	db.Exec(`INSERT INTO knowledge_bases VALUES ('kb-pub',10000,'公司制度',NULL),('kb-fin',10000,'财务报价库',NULL),('kb-wl',10000,'高管白名单库',NULL)`)
+	db.Exec(`INSERT INTO kb_sensitivity VALUES ('kb-pub','INTERNAL'),('kb-fin','SENSITIVE'),('kb-wl','RESTRICTED')`)
 	db.Exec(`INSERT INTO kb_visibility VALUES ('kb-pub','public'),('kb-fin','dept'),('kb-wl','whitelist')`)
 	db.Exec(`INSERT INTO kb_dept_grant VALUES ('kb-fin',3,1)`)
 	db.Exec(`INSERT INTO kb_whitelist_entry VALUES ('kb-wl','user','fin1')`)

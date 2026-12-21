@@ -62,12 +62,16 @@ func (d *DBLookups) Level(ctx context.Context, kbID string) (string, error) {
 	return level, nil
 }
 
-// Sensitivity 返回知识库密级（PUBLIC/INTERNAL/SENSITIVE/RESTRICTED）；未配置默认 INTERNAL。
+// Sensitivity 返回知识库密级（PUBLIC/INTERNAL/SENSITIVE/RESTRICTED）；
+// 从 kb_sensitivity 扩展表读取，未配置时默认 INTERNAL。
 func (d *DBLookups) Sensitivity(ctx context.Context, kbID string) (string, error) {
+	if !d.db.Migrator().HasTable("kb_sensitivity") {
+		return string(types.SensitivityInternal), nil
+	}
 	var sens string
-	err := d.db.WithContext(ctx).Table("knowledge_bases").
-		Where("id = ? AND deleted_at IS NULL", kbID).
-		Select("sensitivity_level").Scan(&sens).Error
+	err := d.db.WithContext(ctx).Table("kb_sensitivity").
+		Where("kb_id = ?", kbID).
+		Select("level").Scan(&sens).Error
 	if err != nil {
 		return "", fmt.Errorf("get sensitivity: %w", err)
 	}

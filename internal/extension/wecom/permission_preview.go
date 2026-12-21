@@ -346,20 +346,20 @@ func (h *DepartmentsHandler) evaluatePermissionPreview(
 
 	// 加载本租户全部知识库
 	var kbs []struct {
-		ID               string `gorm:"column:id"`
-		Name             string `gorm:"column:name"`
-		SensitivityLevel string `gorm:"column:sensitivity_level"`
+		ID   string `gorm:"column:id"`
+		Name string `gorm:"column:name"`
 	}
 	if err := h.db.WithContext(ctx).Table("knowledge_bases").
 		Where("tenant_id = ? AND deleted_at IS NULL", tenantID).
 		Order("name ASC").
-		Select("id, name, sensitivity_level").
+		Select("id, name").
 		Scan(&kbs).Error; err != nil {
 		return nil, fmt.Errorf("load knowledge bases: %w", err)
 	}
 
-	// 批量加载可见性、部门授权、白名单、文档生命周期统计
+	// 批量加载可见性、密级（kb_sensitivity 扩展表）、部门授权、白名单、文档生命周期统计
 	visMap := h.loadKBVisibilityMap(ctx)
+	sensMap := h.loadKBSensitivityMap(ctx)
 	deptGrantsMap := h.loadKBDeptGrantsMap(ctx)
 	whitelistMap := h.loadKBWhitelistMap(ctx)
 	docStatsMap, lifecycleBlockedDocs := h.loadKBDocStats(ctx, tenantID)
@@ -373,7 +373,7 @@ func (h *DepartmentsHandler) evaluatePermissionPreview(
 		if vis == "" {
 			vis = string(types.DefaultVisibility)
 		}
-		sensLv, ok := types.ParseSensitivityLevel(kb.SensitivityLevel)
+		sensLv, ok := types.ParseSensitivityLevel(sensMap[kb.ID])
 		if !ok {
 			sensLv = types.SensitivityInternal
 		}
@@ -810,6 +810,22 @@ func (h *DepartmentsHandler) loadKBVisibilityMap(ctx context.Context) map[string
 		Level string `gorm:"column:level"`
 	}
 	_ = h.db.WithContext(ctx).Table("kb_visibility").Select("kb_id, level").Scan(&rows).Error
+	for _, r := range rows {
+		out[r.KBID] = r.Level
+	}
+	return out
+}
+
+func (h *DepartmentsHandler) loadKBSensitivityMap(ctx context.Context) map[string]string {
+	out := make(map[string]string)
+	if !h.db.Migrator().HasTable("kb_sensitivity") {
+		return out
+	}
+	var rows []struct {
+		KBID  string `gorm:"column:kb_id"`
+		Level string `gorm:"column:level"`
+	}
+	_ = h.db.WithContext(ctx).Table("kb_sensitivity").Select("kb_id, level").Scan(&rows).Error
 	for _, r := range rows {
 		out[r.KBID] = r.Level
 	}
