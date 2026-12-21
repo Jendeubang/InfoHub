@@ -215,18 +215,28 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 	}
 
 	// 兜底确保用户存在 tenant_members 记录（防止开启 RBAC 时首次登录 403）。
+	// 注意：tenant_members.id 为自增整型序列（BIGSERIAL），绝不可传 UUID 字符串。
 	if user.TenantID > 0 && h.db != nil && h.db.Migrator().HasTable("tenant_members") {
-		now := time.Now().UTC()
+		var memberCnt int64
 		_ = h.db.WithContext(ctx).Table("tenant_members").
-			Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&map[string]any{
-				"id":         uuid.New().String(),
-				"tenant_id":  user.TenantID,
-				"user_id":    user.ID,
-				"role":       string(types.TenantRoleViewer),
-				"created_at": now,
-				"updated_at": now,
-			}).Error
+			Where("tenant_id = ? AND user_id = ? AND deleted_at IS NULL", user.TenantID, user.ID).
+			Count(&memberCnt).Error
+		if memberCnt == 0 {
+			now := time.Now().UTC()
+			if mErr := h.db.WithContext(ctx).Table("tenant_members").
+				Clauses(clause.OnConflict{DoNothing: true}).
+				Create(&map[string]any{
+					"tenant_id":  user.TenantID,
+					"user_id":    user.ID,
+					"role":       string(types.TenantRoleViewer),
+					"status":     "active",
+					"joined_at":  now,
+					"created_at": now,
+					"updated_at": now,
+				}).Error; mErr != nil {
+				logger.Warnf(ctx, "[WecomOAuth] ensure tenant_members failed: tenant=%d user=%s err=%v", user.TenantID, user.ID, mErr)
+			}
+		}
 	}
 
 	access, refresh, err := h.issueTokens(ctx, user)
