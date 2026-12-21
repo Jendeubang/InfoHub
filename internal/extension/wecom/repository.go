@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -77,11 +78,33 @@ func (r *Repository) UpsertUsers(ctx context.Context, users []User, at time.Time
 				return fmt.Errorf("upsert user %s: %w", u.UserID, e)
 			}
 
-			// 解析该用户的本地 UUID
-			var userPK string
+			// 解析该用户的本地 UUID 与已绑定的中台账号 ID
+			var wcMeta struct {
+				ID          string  `gorm:"column:id"`
+				LocalUserID *string `gorm:"column:local_user_id"`
+			}
 			if e := tx.Table("wecom_user").Where("userid = ?", u.UserID).
-				Select("id").Scan(&userPK).Error; e != nil {
+				Select("id, local_user_id").Scan(&wcMeta).Error; e != nil {
 				return fmt.Errorf("lookup user %s: %w", u.UserID, e)
+			}
+			userPK := wcMeta.ID
+
+			// 若该企微成员已绑定中台本地账号，同步企微通讯录时自动按企业微信姓名更新用户名（避免冲突）
+			if wcMeta.LocalUserID != nil && strings.TrimSpace(*wcMeta.LocalUserID) != "" && strings.TrimSpace(u.Name) != "" && tx.Migrator().HasTable("users") {
+				boundID := strings.TrimSpace(*wcMeta.LocalUserID)
+				desiredName := strings.TrimSpace(u.Name)
+				var dupCnt int64
+				_ = tx.Table("users").
+					Where("username = ? AND id <> ? AND deleted_at IS NULL", desiredName, boundID).
+					Count(&dupCnt).Error
+				if dupCnt == 0 {
+					_ = tx.Table("users").
+						Where("id = ? AND deleted_at IS NULL", boundID).
+						Updates(map[string]any{
+							"username":   desiredName,
+							"updated_at": at,
+						}).Error
+				}
 			}
 
 			// 替换部门关系（以企微通讯录为准，去重并防御重复主键冲突）

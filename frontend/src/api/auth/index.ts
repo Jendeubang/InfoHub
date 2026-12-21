@@ -364,6 +364,23 @@ export async function getCurrentUser(): Promise<{ success: boolean; data?: { use
 }
 
 /**
+ * 更新当前用户的基础资料（用户名 / 邮箱）。
+ */
+export async function updateMyProfile(
+  patch: { username?: string; email?: string },
+): Promise<{ success: boolean; data?: { user: UserInfo }; message?: string }> {
+  try {
+    const response = await put('/api/v1/auth/me/profile', patch)
+    return response as unknown as { success: boolean; data?: { user: UserInfo }; message?: string }
+  } catch (error: any) {
+    return {
+      success: false,
+      message: error?.message || '更新用户信息失败',
+    }
+  }
+}
+
+/**
  * 更新当前用户的偏好设置（PATCH 语义：只发要改的字段，后端只覆盖发了的 key，
  * 其它 key 保持不变）。后端会返回更新后的完整 preferences 对象。
  */

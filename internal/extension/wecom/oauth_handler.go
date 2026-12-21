@@ -207,6 +207,16 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 			h.redirectError(ctx, c, fe, "login_failed", "local user not found")
 			return
 		}
+		// 若已有企微自动建号的用户名仍为占位符 wecom_xxx，登录时自动同步为企业微信真实姓名
+		if strings.HasPrefix(user.Username, "wecom_") && strings.TrimSpace(displayName) != "" {
+			digest := sha256.Sum256([]byte(wecomUserID))
+			short := hex.EncodeToString(digest[:])[:16]
+			if desired := pickUniqueWecomUsername(ctx, h.userRepo, user.ID, displayName, short); desired != "" && desired != user.Username {
+				user.Username = desired
+				user.UpdatedAt = time.Now().UTC()
+				_ = h.userRepo.UpdateUser(ctx, user)
+			}
+		}
 	}
 
 	if !user.IsActive || user.Status == string(types.UserStatusDisabled) {
@@ -282,26 +292,52 @@ func (h *OAuthHandler) lookupWecomUser(ctx context.Context, wecomUserID string) 
 	return localID, strings.TrimSpace(row.Name), strings.TrimSpace(row.Status), true, nil
 }
 
+func pickUniqueWecomUsername(
+	ctx context.Context,
+	userRepo interfaces.UserRepository,
+	selfID, displayName, shortHash string,
+) string {
+	clean := strings.TrimSpace(displayName)
+	if clean == "" {
+		return "wecom_" + shortHash
+	}
+	if userRepo == nil {
+		return clean
+	}
+	if existing, err := userRepo.GetUserByUsername(ctx, clean); err != nil || existing == nil || existing.ID == selfID {
+		return clean
+	}
+	suffix := shortHash
+	if len(suffix) > 4 {
+		suffix = suffix[:4]
+	}
+	alt := clean + "_" + suffix
+	if existing, err := userRepo.GetUserByUsername(ctx, alt); err != nil || existing == nil || existing.ID == selfID {
+		return alt
+	}
+	return "wecom_" + shortHash
+}
+
 func (h *OAuthHandler) autoProvisionAndBind(ctx context.Context, wecomUserID, displayName string) (*types.User, error) {
 	tenantID := resolveDefaultTenantID(ctx, h.db)
 	digest := sha256.Sum256([]byte(wecomUserID))
 	short := hex.EncodeToString(digest[:])[:16]
-	username := "wecom_" + short
-	if displayName != "" {
-		// 保持 username 唯一稳定，避免重名冲突
-		_ = displayName
-	}
+	email := "wecom+" + short + "@local.invalid"
+	username := pickUniqueWecomUsername(ctx, h.userRepo, "", displayName, short)
 	local := &types.User{
 		ID:           uuid.New().String(),
 		Username:     username,
-		Email:        "wecom+" + short + "@local.invalid",
+		Email:        email,
 		PasswordHash: "!" + hex.EncodeToString(digest[:]),
 		TenantID:     tenantID,
 		IsActive:     true,
 		Status:       string(types.UserStatusActive),
 	}
 	if err := h.userRepo.CreateUser(ctx, local); err != nil {
-		existing, gErr := h.userRepo.GetUserByUsername(ctx, username)
+		existing, gErr := h.userRepo.GetUserByEmail(ctx, email)
+		if gErr != nil || existing == nil {
+			existing, gErr = h.userRepo.GetUserByUsername(ctx, username)
+		}
 		if gErr != nil || existing == nil {
 			return nil, fmt.Errorf("auto-provision user for %s: %w", wecomUserID, err)
 		}

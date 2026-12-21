@@ -33,18 +33,60 @@
         </div>
       </div>
 
-      <!-- 用户名 -->
+      <!-- 用户名（支持在线编辑；若绑定并同步了企业微信通讯录，也会自动按企微姓名同步） -->
       <div class="setting-row">
         <div class="setting-info">
           <label>{{ $t('tenant.api.usernameLabel') }}</label>
-          <p class="desc">{{ $t('tenant.api.usernameDescription') }}</p>
+          <p class="desc">{{ $t('tenant.api.usernameDescription') }}（支持手动修改；同步企微通讯录后将按企微姓名同步）</p>
         </div>
         <div class="setting-control">
           <span class="info-value">{{ userInfo?.username || '-' }}</span>
+          <t-popup
+            v-model="usernamePopupVisible"
+            trigger="click"
+            placement="bottom-end"
+            destroy-on-close
+            overlay-class-name="wk-popover wk-popover--form user-profile-password-popup-overlay"
+          >
+            <t-button
+              theme="default"
+              variant="text"
+              shape="square"
+              size="small"
+              class="edit-btn"
+              title="修改用户名"
+              aria-label="修改用户名"
+            >
+              <template #icon>
+                <t-icon name="edit" />
+              </template>
+            </t-button>
+            <template #content>
+              <div class="password-popup-inner" @click.stop>
+                <div class="password-popup-title">修改用户名</div>
+                <p class="password-popup-hint">输入新的显示名称，保存后立即生效（1–50 个字符，不可与已有账号重名）。</p>
+                <t-input
+                  v-model="usernameDraft"
+                  :disabled="profileSubmitting"
+                  placeholder="请输入新用户名"
+                  maxlength="50"
+                  @enter="submitUsernameChange"
+                />
+                <div class="password-popup-footer">
+                  <t-button variant="outline" :disabled="profileSubmitting" @click="usernamePopupVisible = false">
+                    {{ $t('common.cancel') }}
+                  </t-button>
+                  <t-button theme="primary" :loading="profileSubmitting" @click="submitUsernameChange">
+                    保存
+                  </t-button>
+                </div>
+              </div>
+            </template>
+          </t-popup>
         </div>
       </div>
 
-      <!-- 邮箱 -->
+      <!-- 邮箱（支持在线编辑，便于把企微自动占位邮箱改为真实工作邮箱） -->
       <div class="setting-row">
         <div class="setting-info">
           <label>{{ $t('tenant.api.emailLabel') }}</label>
@@ -52,6 +94,48 @@
         </div>
         <div class="setting-control">
           <span class="info-value">{{ userInfo?.email || '-' }}</span>
+          <t-popup
+            v-model="emailPopupVisible"
+            trigger="click"
+            placement="bottom-end"
+            destroy-on-close
+            overlay-class-name="wk-popover wk-popover--form user-profile-password-popup-overlay"
+          >
+            <t-button
+              theme="default"
+              variant="text"
+              shape="square"
+              size="small"
+              class="edit-btn"
+              title="修改邮箱"
+              aria-label="修改邮箱"
+            >
+              <template #icon>
+                <t-icon name="edit" />
+              </template>
+            </t-button>
+            <template #content>
+              <div class="password-popup-inner" @click.stop>
+                <div class="password-popup-title">修改邮箱</div>
+                <p class="password-popup-hint">可修改为您的真实工作邮箱，便于接收通知或邮箱登录。</p>
+                <t-input
+                  v-model="emailDraft"
+                  :disabled="profileSubmitting"
+                  placeholder="请输入邮箱地址"
+                  maxlength="120"
+                  @enter="submitEmailChange"
+                />
+                <div class="password-popup-footer">
+                  <t-button variant="outline" :disabled="profileSubmitting" @click="emailPopupVisible = false">
+                    {{ $t('common.cancel') }}
+                  </t-button>
+                  <t-button theme="primary" :loading="profileSubmitting" @click="submitEmailChange">
+                    保存
+                  </t-button>
+                </div>
+              </div>
+            </template>
+          </t-popup>
         </div>
       </div>
 
@@ -178,6 +262,7 @@ import {
   getCurrentUser,
   getAuthConfig,
   changePassword,
+  updateMyProfile,
   logout as logoutApi,
   type UserInfo,
 } from '@/api/auth'
@@ -193,6 +278,77 @@ const userInfo = ref<UserInfo | null>(null)
 const complexPasswordEnabled = ref(false)
 const loading = ref(true)
 const error = ref('')
+
+const usernamePopupVisible = ref(false)
+const usernameDraft = ref('')
+const emailPopupVisible = ref(false)
+const emailDraft = ref('')
+const profileSubmitting = ref(false)
+
+watch(usernamePopupVisible, (open) => {
+  if (open) usernameDraft.value = userInfo.value?.username || ''
+})
+watch(emailPopupVisible, (open) => {
+  if (open) emailDraft.value = userInfo.value?.email || ''
+})
+
+const submitUsernameChange = async () => {
+  if (profileSubmitting.value) return
+  const trimmed = usernameDraft.value.trim()
+  if (!trimmed) {
+    MessagePlugin.warning('用户名不能为空')
+    return
+  }
+  profileSubmitting.value = true
+  try {
+    const resp = await updateMyProfile({ username: trimmed })
+    if (!resp.success) {
+      MessagePlugin.error(resp.message || '修改用户名失败')
+      return
+    }
+    if (userInfo.value) {
+      userInfo.value = { ...userInfo.value, username: resp.data?.user?.username || trimmed }
+    }
+    if (authStore.user) {
+      authStore.setUser({ ...authStore.user, username: resp.data?.user?.username || trimmed })
+    }
+    usernamePopupVisible.value = false
+    MessagePlugin.success('用户名已更新')
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '修改用户名失败')
+  } finally {
+    profileSubmitting.value = false
+  }
+}
+
+const submitEmailChange = async () => {
+  if (profileSubmitting.value) return
+  const trimmed = emailDraft.value.trim()
+  if (!trimmed || !trimmed.includes('@')) {
+    MessagePlugin.warning('请输入有效的邮箱地址')
+    return
+  }
+  profileSubmitting.value = true
+  try {
+    const resp = await updateMyProfile({ email: trimmed })
+    if (!resp.success) {
+      MessagePlugin.error(resp.message || '修改邮箱失败')
+      return
+    }
+    if (userInfo.value) {
+      userInfo.value = { ...userInfo.value, email: resp.data?.user?.email || trimmed }
+    }
+    if (authStore.user) {
+      authStore.setUser({ ...authStore.user, email: resp.data?.user?.email || trimmed })
+    }
+    emailPopupVisible.value = false
+    MessagePlugin.success('邮箱已更新')
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '修改邮箱失败')
+  } finally {
+    profileSubmitting.value = false
+  }
+}
 
 const passwordPopupVisible = ref(false)
 const passwordFormRef = ref<FormInstanceFunctions | null>(null)

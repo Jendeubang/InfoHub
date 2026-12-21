@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -776,6 +777,79 @@ func (h *AuthHandler) UpdateMyPreferences(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    prefs,
+	})
+}
+
+type updateMyProfileRequest struct {
+	Username *string `json:"username"`
+	Email    *string `json:"email"`
+}
+
+// UpdateMyProfile 允许当前登录用户修改自己的用户名与邮箱（如将企微自动生成的 wecom_xxx 改为常用名或真实邮箱）。
+// PUT /api/v1/auth/me/profile
+func (h *AuthHandler) UpdateMyProfile(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	user, err := h.userService.GetCurrentUser(ctx)
+	if err != nil {
+		appErr := errors.NewUnauthorizedError("Failed to get user information").WithDetails(err.Error())
+		c.Error(appErr)
+		return
+	}
+
+	var req updateMyProfileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		appErr := errors.NewValidationError("请求参数格式错误").WithDetails(err.Error())
+		c.Error(appErr)
+		return
+	}
+	if req.Username == nil && req.Email == nil {
+		c.Error(errors.NewValidationError("请提供需要修改的用户名或邮箱"))
+		return
+	}
+
+	if req.Username != nil {
+		newName := strings.TrimSpace(*req.Username)
+		n := utf8.RuneCountInString(newName)
+		if n < 1 || n > 50 {
+			c.Error(errors.NewValidationError("用户名长度需在 1 到 50 个字符之间"))
+			return
+		}
+		if newName != user.Username {
+			if existing, gErr := h.userService.GetUserByUsername(ctx, newName); gErr == nil && existing != nil && existing.ID != user.ID {
+				c.Error(errors.NewBadRequestError("该用户名已被占用，请更换其他名称"))
+				return
+			}
+			user.Username = newName
+		}
+	}
+
+	if req.Email != nil {
+		newEmail := strings.TrimSpace(*req.Email)
+		if newEmail == "" || !strings.Contains(newEmail, "@") || len(newEmail) > 120 {
+			c.Error(errors.NewValidationError("请输入有效的邮箱地址"))
+			return
+		}
+		if !strings.EqualFold(newEmail, user.Email) {
+			if existing, gErr := h.userService.GetUserByEmail(ctx, newEmail); gErr == nil && existing != nil && existing.ID != user.ID {
+				c.Error(errors.NewBadRequestError("该邮箱已被其他账号使用"))
+				return
+			}
+			user.Email = newEmail
+		}
+	}
+
+	if err := h.userService.UpdateUser(ctx, user); err != nil {
+		logger.Errorf(ctx, "Failed to update profile for user %s: %v", user.ID, err)
+		c.Error(errors.NewBadRequestError("更新用户信息失败").WithDetails(err.Error()))
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"user": user.ToUserInfo(),
+		},
 	})
 }
 
