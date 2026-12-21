@@ -39,6 +39,12 @@ type LifecycleRow struct {
 	Title    string `json:"title,omitempty"`
 	FileName string `json:"file_name,omitempty"`
 	FileType string `json:"file_type,omitempty"`
+	// 第 4 步增强：知识 Owner（具体企微责任人）、归口部门名、以及检索拦截显性证明字段。
+	OwnerDeptName        string `json:"owner_dept_name,omitempty"`
+	OwnerWecomUserID     string `json:"owner_wecom_userid,omitempty"`
+	OwnerName            string `json:"owner_name,omitempty"`
+	Retrievable          bool   `json:"retrievable"`
+	RetrievalStatusLabel string `json:"retrieval_status_label,omitempty"`
 }
 
 // 状态转换事件（SPEC §6.1 表格）。

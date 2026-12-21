@@ -18,6 +18,11 @@ export interface LifecycleRow {
   title?: string
   file_name?: string
   file_type?: string
+  owner_dept_name?: string
+  owner_wecom_userid?: string
+  owner_name?: string
+  retrievable?: boolean
+  retrieval_status_label?: string
 }
 
 export interface TransitionPayload {
@@ -39,6 +44,13 @@ export async function listLedger(params: { status?: string; expiring_days?: numb
 
 export async function transition(knowledgeId: string, payload: TransitionPayload) {
   return post<LifecycleRow>(`/api/v1/ext/doc/${encodeURIComponent(knowledgeId)}/transition`, payload)
+}
+
+export async function assignDocOwner(
+  knowledgeId: string,
+  payload: { owner_wecom_userid: string; owner_name?: string },
+) {
+  return put(`/api/v1/ext/doc/${encodeURIComponent(knowledgeId)}/owner`, payload)
 }
 
 export async function listDepartments() {

@@ -17,5 +17,6 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 		grp.GET("/ledger", h.Ledger)
 		grp.GET("/:knowledge_id", h.Get)
 		grp.POST("/:knowledge_id/transition", h.Transition)
+		grp.PUT("/:knowledge_id/owner", h.AssignOwner)
 	}
 }

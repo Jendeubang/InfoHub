@@ -154,5 +154,7 @@ func (h *Handler) Ledger(c *gin.Context) {
 			rows = filtered
 		}
 	}
+	// 补齐知识 Owner（具体企微责任人）、归口部门名与「是否已自动退出检索」显性状态
+	h.enrichLedgerRows(ctx, rows)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
 }

@@ -41,6 +41,17 @@
           <template #status="{ row }">
             <t-tag :theme="statusTheme(row.status)" variant="light">{{ statusLabel(row.status) }}</t-tag>
           </template>
+          <template #retrieval_state="{ row }">
+            <t-tag :theme="row.retrievable === false ? 'danger' : 'success'" variant="light" size="small">
+              {{ row.retrieval_status_label || (row.retrievable === false ? '已自动退出检索' : '正常参与检索') }}
+            </t-tag>
+          </template>
+          <template #owner="{ row }">
+            <div class="owner-cell">
+              <span>{{ row.owner_name || row.owner_dept_name || '未指派' }}</span>
+              <t-link theme="primary" size="small" @click="openOwnerModal(row)">指派</t-link>
+            </div>
+          </template>
           <template #effective_from="{ row }">
             <span>{{ formatDateOnly(row.effective_from) }}</span>
           </template>
@@ -151,7 +162,25 @@
       </t-tab-panel>
     </t-tabs>
 
-    <!-- 原文档预览抽屉 -->
+      <!-- 原文档预览抽屉 -->
+    <t-dialog
+      v-model:visible="ownerModalVisible"
+      header="指派文档知识 Owner（企微责任人）"
+      :confirm-btn="{ content: '确认指派', loading: savingOwner }"
+      @confirm="saveDocOwner"
+    >
+      <t-form label-width="100px">
+        <t-form-item label="目标文档">
+          <span>{{ ownerTarget?.title || ownerTarget?.file_name || ownerTarget?.doc_no }}</span>
+        </t-form-item>
+        <t-form-item label="知识 Owner">
+          <t-select v-model="selectedOwnerUid" filterable clearable placeholder="选择企微员工为该文档责任人" style="width: 300px">
+            <t-option v-for="u in users" :key="u.userid" :value="u.userid" :label="`${u.name} (${u.userid})`" />
+          </t-select>
+        </t-form-item>
+      </t-form>
+    </t-dialog>
+
     <t-drawer
       v-model:visible="previewVisible"
       size="820px"
@@ -250,7 +279,7 @@ import {
   previewKnowledgeFile,
 } from '@/api/knowledge-base'
 import {
-  listLedger, transition, listDepartments, listUsers, listKBs, getVisibility, setVisibility,
+  listLedger, transition, assignDocOwner, listDepartments, listUsers, listKBs, getVisibility, setVisibility,
   listGrants, setGrants, listWhitelist, setWhitelist, syncWecomContacts, type LifecycleRow,
 } from '@/extensions/api/doc-governance'
 
@@ -279,14 +308,46 @@ const statuses = computed(() => [
 ])
 
 const ledgerColumns = computed(() => [
-  { colKey: 'doc_no', title: t('docGovernance.docNo'), width: 210, ellipsis: true },
-  { colKey: 'title', title: '文档名称', minWidth: 220, ellipsis: true },
-  { colKey: 'doc_version', title: t('docGovernance.version'), width: 85 },
-  { colKey: 'status', title: t('docGovernance.status'), width: 105 },
-  { colKey: 'effective_from', title: t('docGovernance.effective'), width: 120 },
-  { colKey: 'effective_to', title: t('docGovernance.expiry'), width: 120 },
-  { colKey: 'op', title: t('docGovernance.op'), width: 95 },
+  { colKey: 'doc_no', title: t('docGovernance.docNo'), width: 190, ellipsis: true },
+  { colKey: 'title', title: '文档名称', minWidth: 200, ellipsis: true },
+  { colKey: 'doc_version', title: t('docGovernance.version'), width: 75 },
+  { colKey: 'status', title: t('docGovernance.status'), width: 95 },
+  { colKey: 'retrieval_state', title: '检索状态', width: 155 },
+  { colKey: 'owner', title: '知识 Owner', width: 145 },
+  { colKey: 'effective_from', title: t('docGovernance.effective'), width: 110 },
+  { colKey: 'effective_to', title: t('docGovernance.expiry'), width: 110 },
+  { colKey: 'op', title: t('docGovernance.op'), width: 90 },
 ])
+
+const ownerModalVisible = ref(false)
+const savingOwner = ref(false)
+const ownerTarget = ref<LifecycleRow | null>(null)
+const selectedOwnerUid = ref('')
+
+function openOwnerModal(row: LifecycleRow) {
+  ownerTarget.value = row
+  selectedOwnerUid.value = row.owner_wecom_userid || ''
+  ownerModalVisible.value = true
+}
+
+async function saveDocOwner() {
+  if (!ownerTarget.value) return
+  savingOwner.value = true
+  try {
+    const matched = users.value.find((u) => u.userid === selectedOwnerUid.value)
+    await assignDocOwner(ownerTarget.value.knowledge_id, {
+      owner_wecom_userid: selectedOwnerUid.value || '',
+      owner_name: matched?.name || selectedOwnerUid.value || '',
+    })
+    ownerModalVisible.value = false
+    MessagePlugin.success('已更新文档知识 Owner')
+    await loadLedger()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '更新知识 Owner 失败')
+  } finally {
+    savingOwner.value = false
+  }
+}
 
 const transitionForm = ref({ event: '', effective_from: '', reason: '' })
 

@@ -7,11 +7,15 @@
     </div>
 
     <t-tabs v-model="activeTab" style="margin-bottom: 16px">
+      <t-tab-panel value="roi" label="老板 ROI 经营看板" />
+      <t-tab-panel value="eval" label="准确率评测与验收中心" />
       <t-tab-panel value="overview" label="链路与成本监控" />
       <t-tab-panel value="feedback_gaps" label="问答反馈与知识盲区" />
     </t-tabs>
 
-    <QaFeedbackGapPanel v-if="activeTab === 'feedback_gaps'" />
+    <BossRoiDashboard v-if="activeTab === 'roi'" />
+    <EvalCenterPanel v-else-if="activeTab === 'eval'" />
+    <QaFeedbackGapPanel v-else-if="activeTab === 'feedback_gaps'" />
 
     <template v-else>
     <div class="stat-grid">
@@ -164,6 +168,8 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateTime as formatDateTimeSafe } from '@/utils'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import QaFeedbackGapPanel from '@/extensions/components/QaFeedbackGapPanel.vue'
+import BossRoiDashboard from '@/extensions/views/BossRoiDashboard.vue'
+import EvalCenterPanel from '@/extensions/views/EvalCenterPanel.vue'
 import {
   getObservabilitySummary,
   getObservabilityTraceDetail,
@@ -177,7 +183,7 @@ import type {
 } from '@/extensions/api/observability'
 
 const { t } = useI18n()
-const activeTab = ref('overview')
+const activeTab = ref('roi')
 const loading = ref(false)
 const summary = ref<ObservabilitySummary | null>(null)
 const traces = ref<ObservabilityTrace[]>([])
