@@ -14,12 +14,20 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-var docOwnerTableOnce sync.Map
+var (
+	docOwnerTableMu   sync.Mutex
+	docOwnerTableOnce sync.Map
+)
 
 func ensureDocOwnerTable(db *gorm.DB) error {
 	if db == nil {
 		return nil
 	}
+	if _, ok := docOwnerTableOnce.Load(db); ok {
+		return nil
+	}
+	docOwnerTableMu.Lock()
+	defer docOwnerTableMu.Unlock()
 	if _, ok := docOwnerTableOnce.Load(db); ok {
 		return nil
 	}

@@ -17,12 +17,20 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-var deptBudgetTableOnce sync.Map
+var (
+	deptBudgetTableMu   sync.Mutex
+	deptBudgetTableOnce sync.Map
+)
 
 func ensureDeptBudgetTable(db *gorm.DB) error {
 	if db == nil {
 		return nil
 	}
+	if _, ok := deptBudgetTableOnce.Load(db); ok {
+		return nil
+	}
+	deptBudgetTableMu.Lock()
+	defer deptBudgetTableMu.Unlock()
 	if _, ok := deptBudgetTableOnce.Load(db); ok {
 		return nil
 	}

@@ -32,6 +32,7 @@ const (
 type KnowledgeDeleterFn func(ctx context.Context, tenantID uint64, kbID string, ids []string) error
 
 var (
+	folderGovTableMu       sync.Mutex
 	folderGovTableOnce     sync.Map
 	globalFolderApprovalDB atomic.Pointer[gorm.DB]
 )
@@ -139,6 +140,11 @@ func ensureFolderGovTables(db *gorm.DB) error {
 	if db == nil {
 		return nil
 	}
+	if _, ok := folderGovTableOnce.Load(db); ok {
+		return nil
+	}
+	folderGovTableMu.Lock()
+	defer folderGovTableMu.Unlock()
 	if _, ok := folderGovTableOnce.Load(db); ok {
 		return nil
 	}

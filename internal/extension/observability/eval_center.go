@@ -93,12 +93,20 @@ type EvalRun struct {
 	CreatedAt       time.Time        `json:"created_at"`
 }
 
-var evalTablesOnce sync.Map
+var (
+	evalTablesMu   sync.Mutex
+	evalTablesOnce sync.Map
+)
 
 func ensureEvalTables(db *gorm.DB) error {
 	if db == nil {
 		return fmt.Errorf("database not configured")
 	}
+	if _, ok := evalTablesOnce.Load(db); ok {
+		return nil
+	}
+	evalTablesMu.Lock()
+	defer evalTablesMu.Unlock()
 	if _, ok := evalTablesOnce.Load(db); ok {
 		return nil
 	}

@@ -107,6 +107,7 @@ var DefaultRolePages = map[string][]string{
 }
 
 var (
+	tableMu       sync.Mutex
 	tableOnce     sync.Map
 	validPageKeys = func() map[string]bool {
 		m := make(map[string]bool, len(AllPages))
@@ -129,6 +130,11 @@ func ensureTable(db *gorm.DB) error {
 	if db == nil {
 		return nil
 	}
+	if _, ok := tableOnce.Load(db); ok {
+		return nil
+	}
+	tableMu.Lock()
+	defer tableMu.Unlock()
 	if _, ok := tableOnce.Load(db); ok {
 		return nil
 	}

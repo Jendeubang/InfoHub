@@ -46,6 +46,7 @@ type GeneratedArtifact struct {
 type ArchiveToKBFn func(ctx context.Context, tenantID uint64, kbID, title, markdown string) (knowledgeID string, pendingApproval bool, message string, err error)
 
 var (
+	tableMu     sync.Mutex
 	tableOnce   sync.Map
 	globalStore atomic.Pointer[Store]
 )
@@ -75,6 +76,11 @@ func ensureArtifactTable(db *gorm.DB) error {
 	if db == nil {
 		return nil
 	}
+	if _, ok := tableOnce.Load(db); ok {
+		return nil
+	}
+	tableMu.Lock()
+	defer tableMu.Unlock()
 	if _, ok := tableOnce.Load(db); ok {
 		return nil
 	}
