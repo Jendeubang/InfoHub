@@ -290,6 +290,42 @@ func MatchFolderManagerRule(ctx context.Context, db *gorm.DB, kbID, folderPath s
 	return nil, nil
 }
 
+// isWorkspaceOwnerOrSysAdmin 判断当前操作人是否为系统管理员或当前空间的所有者/管理员。
+func isWorkspaceOwnerOrSysAdmin(ctx context.Context) bool {
+	if types.IsSystemAdminFromContext(ctx) {
+		return true
+	}
+	role := types.TenantRoleFromContext(ctx)
+	if role == "" {
+		role = types.CallerFromContext(ctx).Role
+	}
+	return role == types.TenantRoleOwner || role == types.TenantRoleAdmin
+}
+
+// IsActorPendingUploader 判断当前操作人是否为某篇待审上传文档的提交人（用于在审核前放行本人的进度轮询与预览，避免被前端误判为已删除）。
+func IsActorPendingUploader(ctx context.Context, knowledgeID string) bool {
+	db := GetGlobalFolderApprovalDB()
+	if db == nil || strings.TrimSpace(knowledgeID) == "" {
+		return false
+	}
+	actorID := currentActorID(ctx)
+	if actorID == "" {
+		return false
+	}
+	if err := ensureFolderGovTables(db); err != nil {
+		return false
+	}
+	var requestedBy string
+	if err := db.WithContext(ctx).Table("doc_change_approvals").
+		Select("requested_by").
+		Where("knowledge_id = ? AND action_type = ? AND status = ?", knowledgeID, ApprovalActionUpload, ApprovalStatusPending).
+		Order("created_at DESC").Limit(1).Scan(&requestedBy).Error; err != nil || strings.TrimSpace(requestedBy) == "" {
+		return false
+	}
+	identities, _ := resolveActorIdentities(ctx, db, actorID)
+	return identities[strings.TrimSpace(requestedBy)]
+}
+
 // currentActorID 从上下文提取操作人 ID。
 func currentActorID(ctx context.Context) string {
 	if uid, ok := types.UserIDFromContext(ctx); ok && strings.TrimSpace(uid) != "" {
@@ -609,6 +645,10 @@ func EnforceFolderUploadApproval(
 		return nil, false, nil
 	}
 
+	if isWorkspaceOwnerOrSysAdmin(ctx) {
+		// 空间所有者 / 管理员直接生效，无需受控文件夹自审
+		return nil, false, nil
+	}
 	actorID := currentActorID(ctx)
 	identities, requesterName := resolveActorIdentities(ctx, db, actorID)
 	if isIdentityInList(identities, rule.ManagerIDs) {
@@ -784,6 +824,10 @@ func InterceptFolderDeleteWithDB(
 		return nil, false, nil
 	}
 
+	if isWorkspaceOwnerOrSysAdmin(ctx) {
+		// 空间所有者 / 管理员直接删，无需受控文件夹自审
+		return nil, false, nil
+	}
 	actorID := currentActorID(ctx)
 	identities, requesterName := resolveActorIdentities(ctx, db, actorID)
 	if isIdentityInList(identities, rule.ManagerIDs) {
@@ -1180,9 +1224,8 @@ func (h *Handler) ListApprovals(c *gin.Context) {
 
 	actorID := currentActorID(ctx)
 	identities, _ := resolveActorIdentities(ctx, h.repo.db, actorID)
-	isAdmin := types.IsSystemAdminFromContext(ctx)
-	tenantRole := types.TenantRoleFromContext(ctx)
-	canSeeAllTenantApprovals := isAdmin || tenantRole == types.TenantRoleAdmin || tenantRole == types.TenantRoleOwner
+	isAdmin := isWorkspaceOwnerOrSysAdmin(ctx)
+	canSeeAllTenantApprovals := isAdmin
 
 	items := make([]DocChangeApproval, 0, len(rows))
 	var visiblePending int64
@@ -1266,7 +1309,7 @@ func (h *Handler) DecideApproval(c *gin.Context) {
 	identities, reviewerName := resolveActorIdentities(ctx, h.repo.db, actorID)
 	reviewerIDs := decodeStringSlice(row.ReviewerIDsJSON)
 	reviewerNames := decodeStringSlice(row.ReviewerNamesJSON)
-	isAdmin := types.IsSystemAdminFromContext(ctx)
+	isAdmin := isWorkspaceOwnerOrSysAdmin(ctx)
 	if !isIdentityInList(identities, reviewerIDs) && !isAdmin {
 		c.JSON(http.StatusForbidden, gin.H{
 			"success": false,

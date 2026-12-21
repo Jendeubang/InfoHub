@@ -255,4 +255,38 @@ func TestFolderThreeTierPermissionsSameDepartment(t *testing.T) {
 	if CanActorUploadToFolder(viewerCtx, "kb-1", "品质标准/来料") || CanActorDeleteInFolder(viewerCtx, "kb-1", "品质标准/来料") {
 		t.Fatalf("expected readonly viewer wangwu denied upload/delete")
 	}
+
+	// 4. 空间所有者（即便不是 SystemAdmin 且不在文件夹负责人名单中）上传与删除均默认免审
+	ownerCtx := context.WithValue(testCtxWithUser("user-owner-only", false), types.TenantRoleContextKey, types.TenantRoleOwner)
+	ownerDoc := &types.Knowledge{
+		ID:              "doc-owner-1",
+		TenantID:        1,
+		KnowledgeBaseID: "kb-1",
+		Title:           "老板直传.pdf",
+		FolderPath:      "品质标准/来料",
+	}
+	if _, pending, err := EnforceFolderUploadApproval(ownerCtx, db, ownerDoc); err != nil || pending {
+		t.Fatalf("expected workspace owner upload to bypass folder approval, got pending=%v err=%v", pending, err)
+	}
+	if _, intercepted, err := InterceptFolderDeleteWithDB(ownerCtx, db, 1, ownerDoc); err != nil || intercepted {
+		t.Fatalf("expected workspace owner delete to bypass folder approval, got intercepted=%v err=%v", intercepted, err)
+	}
+
+	// 5. 授权编辑李四上传进入待审后，IsActorPendingUploader 仅对提交人李四返回 true（防止前端进度轮询误报“已删除”）
+	edDoc := &types.Knowledge{
+		ID:              "doc-ed-pending",
+		TenantID:        1,
+		KnowledgeBaseID: "kb-1",
+		Title:           "编辑提交待审.pdf",
+		FolderPath:      "品质标准/来料",
+	}
+	if _, pending, err := EnforceFolderUploadApproval(editorCtx, db, edDoc); err != nil || !pending {
+		t.Fatalf("expected editor upload to enter pending approval, got pending=%v err=%v", pending, err)
+	}
+	if !IsActorPendingUploader(editorCtx, "doc-ed-pending") {
+		t.Fatalf("expected IsActorPendingUploader=true for uploader lisi")
+	}
+	if IsActorPendingUploader(viewerCtx, "doc-ed-pending") {
+		t.Fatalf("expected IsActorPendingUploader=false for unrelated viewer wangwu")
+	}
 }

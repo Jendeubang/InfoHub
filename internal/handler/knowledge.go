@@ -222,9 +222,20 @@ func (h *KnowledgeHandler) resolveKnowledgeAndValidateKBAccess(
 	return knowledge, grant.Context(ctx), nil
 }
 
+func isWorkspaceOwnerOrSysAdminCtx(ctx context.Context) bool {
+	if types.IsSystemAdminFromContext(ctx) {
+		return true
+	}
+	role := types.TenantRoleFromContext(ctx)
+	if role == "" {
+		role = types.CallerFromContext(ctx).Role
+	}
+	return role == types.TenantRoleOwner || role == types.TenantRoleAdmin
+}
+
 // checkDocumentAccess 在按 ID 读取原文/元数据的 handler 边界复用检索漏斗的
 // 部门可见性与生命周期规则；未注册守卫时保持上游行为。
-// 系统管理员与该文件夹指定负责人可在文档治理中预览待审核文档。
+// 系统管理员/空间所有者、文件夹指定负责人，以及刚提交待审上传的本人可查看/轮询待审文档。
 func checkDocumentAccess(c *gin.Context, knowledge *types.Knowledge) error {
 	guard := GetDocumentGuard()
 	if guard == nil || knowledge == nil {
@@ -232,8 +243,17 @@ func checkDocumentAccess(c *gin.Context, knowledge *types.Knowledge) error {
 	}
 	ctx := c.Request.Context()
 	if err := guard.Check(ctx, knowledge.KnowledgeBaseID, knowledge.ID); err != nil {
-		if types.IsSystemAdminFromContext(ctx) ||
-			docreview.CanActorManageFolder(ctx, knowledge.KnowledgeBaseID, knowledge.FolderPath) {
+		if isWorkspaceOwnerOrSysAdminCtx(ctx) {
+			return nil
+		}
+		// 非管理员放行待审文档前必须先满足知识库级部门/白名单可见性，严禁越权
+		if kbChecker, ok := guard.(interface{ CheckKB(context.Context, string) error }); ok {
+			if kbErr := kbChecker.CheckKB(ctx, knowledge.KnowledgeBaseID); kbErr != nil {
+				return err
+			}
+		}
+		if docreview.CanActorManageFolder(ctx, knowledge.KnowledgeBaseID, knowledge.FolderPath) ||
+			docreview.IsActorPendingUploader(ctx, knowledge.ID) {
 			return nil
 		}
 		return err
@@ -2435,14 +2455,30 @@ func (h *KnowledgeHandler) GetKnowledgeBatch(c *gin.Context) {
 		knowledges = filterKnowledgesByKBAllowSet(knowledges, allowedKBSet)
 	}
 
-	// 按部门可见性与文档生命周期过滤批量查询结果，防止通过 /knowledge/batch 绕过单文档守卫。
+	// 按部门可见性与文档生命周期过滤批量查询结果，防止通过 /knowledge/batch 绕过单文档守卫；
+	// 同时放行空间所有者/管理员、文件夹负责人以及刚提交待审文档的上传者本人轮询解析状态，
+	// 避免前端连续 3 次查不到待审文档而误报「上传已取消 / 已删除」。
 	if docGuard := GetDocumentGuard(); docGuard != nil && len(knowledges) > 0 {
+		isAdminOrOwner := isWorkspaceOwnerOrSysAdminCtx(ctx)
+		kbChecker, hasKBChecker := docGuard.(interface{ CheckKB(context.Context, string) error })
 		filtered := make([]*types.Knowledge, 0, len(knowledges))
 		for _, item := range knowledges {
 			if item == nil {
 				continue
 			}
 			if err := docGuard.Check(ctx, item.KnowledgeBaseID, item.ID); err == nil {
+				filtered = append(filtered, item)
+				continue
+			}
+			if isAdminOrOwner {
+				filtered = append(filtered, item)
+				continue
+			}
+			if hasKBChecker && kbChecker.CheckKB(ctx, item.KnowledgeBaseID) != nil {
+				continue
+			}
+			if docreview.CanActorManageFolder(ctx, item.KnowledgeBaseID, item.FolderPath) ||
+				docreview.IsActorPendingUploader(ctx, item.ID) {
 				filtered = append(filtered, item)
 			}
 		}
