@@ -3,6 +3,7 @@ import { defineComponent } from 'vue'
 import type { RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
+import { useMenuStore } from '@/stores/menu'
 import { useSettingsStore } from '@/stores/settings'
 import { autoSetup, userInfoFromApi } from '@/api/auth'
 import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
@@ -137,7 +138,7 @@ const router = createRouter({
           path: "artifacts",
           name: "artifactLibrary",
           component: () => import("../views/artifacts/ArtifactLibrary.vue"),
-          meta: { requiresInit: true, requiresAuth: true, requiredCapability: 'settings.sandbox' }
+          meta: { requiresInit: true, requiresAuth: true }
         },
         {
           path: "toolbox/:section?",
@@ -422,6 +423,22 @@ router.beforeEach(async (to, from, next) => {
     if (!authStore.hasRole('contributor') && !authStore.isSystemAdmin) {
       next('/platform/knowledge-bases')
       return
+    }
+  }
+
+  // 角色页面权限矩阵守卫（防止直接输入 URL 访问未对当前角色开放的页面）
+  const menuStore = useMenuStore()
+  await menuStore.loadPageACL()
+  if (to.path.startsWith('/platform/') && !authStore.isSystemAdmin) {
+    const seg = to.path.replace(/^\/platform\//, '').split('/')[0]
+    const pageKey = seg === 'chat' ? 'creatChat' : seg
+    if (pageKey && !menuStore.isPageAllowed(pageKey)) {
+      const fallback = menuStore.defaultHomePath || '/platform/creatChat'
+      if (to.path !== fallback) {
+        MessagePlugin.warning('您当前角色未开放此页面权限')
+        next(fallback)
+        return
+      }
     }
   }
 

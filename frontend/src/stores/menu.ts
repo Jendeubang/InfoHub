@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import i18n from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
+import { getEffectivePageACL } from '@/extensions/api/page-acl'
 import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
 import type { QuestionOrigin } from '@/utils/questionOrigin'
 
@@ -31,8 +32,8 @@ export const useMenuStore = defineStore('menuStore', () => {
       children: createMenuChildren()
     },
     { title: '', titleKey: 'menu.knowledgeBase', icon: 'zhishiku', path: 'knowledge-bases' },
-    // Artifacts only exist where skills run in a sandbox.
-    { title: '', titleKey: 'menu.artifacts', icon: 'artifact', path: 'artifacts', requiredCapability: 'settings.sandbox' },
+    // 产物库不再硬绑定沙盒，默认承接机器人生成文档/PDF及技能沙盒产物
+    { title: '', titleKey: 'menu.artifacts', icon: 'artifact', path: 'artifacts' },
     { title: '', titleKey: 'menu.agents', icon: 'agent', path: 'agents', requiredCapability: 'agents' },
     { title: '', titleKey: 'menu.automations', icon: 'automation', path: 'automations' },
     { title: '', titleKey: 'toolbox.title', icon: 'toolbox', path: 'toolbox' },
@@ -84,9 +85,63 @@ export const useMenuStore = defineStore('menuStore', () => {
 
   const liteHiddenPaths = new Set(['logout', 'organizations'])
 
-  // 共享空间 (organizations) 仅对当前空间的 admin / owner 暴露入口。
-  // viewer / contributor 即便在共享空间里拥有资源，也无需自行管理共享关系，
-  // 入口在侧栏只会徒增噪音；后端 RBAC 才是权限的最终来源（见 middleware/rbac.go）。
+  // 角色-页面可见性矩阵（由后端 /api/v1/ext/page-acl/effective 动态下发）
+  const allowedPages = ref<Set<string> | null>(null)
+  const defaultHomePath = ref<string>('/platform/knowledge-bases')
+  const pageAclTenantKey = ref<string>('')
+  let pageAclInFlight: Promise<void> | null = null
+
+  const loadPageACL = async (force = false) => {
+    const authStore = useAuthStore()
+    if (!authStore.isLoggedIn) {
+      allowedPages.value = null
+      pageAclTenantKey.value = ''
+      return
+    }
+    const cacheKey = `${authStore.user?.id || ''}:${authStore.effectiveTenantId || ''}:${authStore.currentTenantRole || ''}`
+    if (!force && allowedPages.value && pageAclTenantKey.value === cacheKey) {
+      return
+    }
+    if (!force && pageAclInFlight) {
+      return pageAclInFlight
+    }
+    pageAclInFlight = (async () => {
+      try {
+        const res = await getEffectivePageACL()
+        const pages = res?.data?.allowed_pages
+        if (Array.isArray(pages)) {
+          allowedPages.value = new Set(pages)
+          pageAclTenantKey.value = cacheKey
+          if (res?.data?.default_home) {
+            defaultHomePath.value = res.data.default_home
+          }
+        }
+      } catch {
+        // 降级保留内置角色判定
+      } finally {
+        pageAclInFlight = null
+      }
+    })()
+    return pageAclInFlight
+  }
+
+  const isPageAllowed = (pageKey: string): boolean => {
+    const authStore = useAuthStore()
+    if (authStore.isSystemAdmin) return true
+    if (pageKey === 'logout') return !authStore.isLiteMode
+    if (allowedPages.value) {
+      return allowedPages.value.has(pageKey)
+    }
+    // 未加载到远程策略时回退内置角色规则
+    if (pageKey === 'organizations' && !authStore.hasRole('admin')) return false
+    if (pageKey === 'doc-governance' && !authStore.hasRole('contributor')) return false
+    if ((pageKey === 'observability' || pageKey === 'wecom-workspace') && !authStore.hasRole('admin')) return false
+    if ((pageKey === 'audit-console' || pageKey === 'hybrid-routing') && !authStore.isSystemAuditor) return false
+    if (pageKey === 'lexiang-sync' || pageKey === 'chat-capture') return false
+    return true
+  }
+
+  // 左侧菜单可见项：结合部署能力开关与管理员配置的角色页面权限矩阵
   const visibleMenuArr = computed(() => {
     const authStore = useAuthStore()
     const deploymentCapabilities = useDeploymentCapabilitiesStore()
@@ -94,19 +149,7 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (authStore.isLiteMode && liteHiddenPaths.has(item.path)) {
         return false
       }
-      if (item.path === 'organizations' && !authStore.hasRole('admin')) {
-        return false
-      }
-      if (item.path === 'doc-governance' && !authStore.hasRole('contributor') && !authStore.isSystemAdmin) {
-        return false
-      }
-      if ((item.path === 'observability' || item.path === 'wecom-workspace') && !authStore.hasRole('admin') && !authStore.isSystemAdmin) {
-        return false
-      }
-      if ((item.path === 'audit-console' || item.path === 'hybrid-routing') && !authStore.isSystemAdmin && !authStore.isSystemAuditor) {
-        return false
-      }
-      if ((item.path === 'lexiang-sync' || item.path === 'chat-capture') && !authStore.isSystemAdmin) {
+      if (!isPageAllowed(item.path)) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {
@@ -180,6 +223,10 @@ export const useMenuStore = defineStore('menuStore', () => {
   return {
     menuArr,
     visibleMenuArr,
+    allowedPages,
+    defaultHomePath,
+    loadPageACL,
+    isPageAllowed,
     isFirstSession,
     firstQuery,
     firstMentionedItems,

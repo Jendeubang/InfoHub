@@ -1,0 +1,112 @@
+package pageacl
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+func TestRolePagePoliciesSaveAndEffectiveResolution(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	h := NewHandler(db)
+
+	r := gin.New()
+	r.PUT("/policies", func(c *gin.Context) {
+		ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "admin-1", Role: types.TenantRoleAdmin})
+		c.Request = c.Request.WithContext(ctx)
+		h.SavePolicies(c)
+	})
+	r.GET("/effective", func(c *gin.Context) {
+		role := types.TenantRole(c.GetHeader("X-Role"))
+		ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "u-1", Role: role})
+		if c.GetHeader("X-SysAdmin") == "true" {
+			ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
+		}
+		c.Request = c.Request.WithContext(ctx)
+		h.GetEffective(c)
+	})
+
+	// 1. 默认情况下普通成员只有 4 个清爽页面（含产物，无自动化/工具箱）
+	req := httptest.NewRequest(http.MethodGet, "/effective", nil)
+	req.Header.Set("X-Role", "viewer")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get default effective failed: %d %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Data struct {
+			AllowedPages []string `json:"allowed_pages"`
+			DefaultHome  string   `json:"default_home"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if len(resp.Data.AllowedPages) != 4 {
+		t.Fatalf("expected 4 default viewer pages, got %v", resp.Data.AllowedPages)
+	}
+
+	// 2. 管理员将普通成员配置为仅看「新建对话」和「产物」
+	saveBody, _ := json.Marshal(map[string]any{
+		"policies": map[string][]string{
+			"viewer": {"creatChat", "artifacts", "nonexistent-page"},
+			"admin":  {"creatChat"}, // 应自动保底保留 doc-governance 和 settings
+		},
+	})
+	req = httptest.NewRequest(http.MethodPut, "/policies", bytes.NewReader(saveBody))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("save policies failed: %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. 普通成员生效结果：仅 creatChat + artifacts，且默认首页自动切到 /platform/creatChat
+	req = httptest.NewRequest(http.MethodGet, "/effective", nil)
+	req.Header.Set("X-Role", "viewer")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if len(resp.Data.AllowedPages) != 2 || resp.Data.DefaultHome != "/platform/creatChat" {
+		t.Fatalf("expected [creatChat artifacts] & /platform/creatChat, got pages=%v home=%s",
+			resp.Data.AllowedPages, resp.Data.DefaultHome)
+	}
+
+	// 4. 空间管理员不会把自己锁死：自动包含 doc-governance 与 settings
+	req = httptest.NewRequest(http.MethodGet, "/effective", nil)
+	req.Header.Set("X-Role", "admin")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	hasDocGov := false
+	for _, p := range resp.Data.AllowedPages {
+		if p == "doc-governance" {
+			hasDocGov = true
+		}
+	}
+	if !hasDocGov {
+		t.Fatalf("admin should never be locked out of doc-governance: %v", resp.Data.AllowedPages)
+	}
+
+	// 5. 系统管理员始终拥有全部 15 个页面
+	req = httptest.NewRequest(http.MethodGet, "/effective", nil)
+	req.Header.Set("X-Role", "viewer")
+	req.Header.Set("X-SysAdmin", "true")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if len(resp.Data.AllowedPages) != len(AllPages) {
+		t.Fatalf("system admin should have all %d pages, got %d", len(AllPages), len(resp.Data.AllowedPages))
+	}
+}

@@ -90,6 +90,12 @@
                     :title="$t('agent.addToKnowledgeBase')">
                     <ChatActionIcon name="bookmark-add" />
                 </t-button>
+                <SaveAsArtifactButton
+                    v-if="!embeddedMode"
+                    :content="getActualContent()"
+                    :session-id="sessionId"
+                    :message-id="session.id"
+                />
                 <QaFeedbackButtons
                     v-if="!embeddedMode"
                     :session-id="sessionId"
@@ -164,6 +170,7 @@ import ChatActionIcon from '@/components/ChatActionIcon.vue';
 import AssistantActionsButton from '@/components/assistant/AssistantActionsButton.vue';
 import ChatRequestInfoButton from '@/components/ChatRequestInfoButton.vue';
 import QaFeedbackButtons from '@/extensions/components/QaFeedbackButtons.vue';
+import SaveAsArtifactButton from '@/extensions/components/SaveAsArtifactButton.vue';
 import ChatCitationFloat from '@/components/ChatCitationFloat.vue';
 import picturePreview from '@/components/picture-preview.vue';
 import ChatArtifactsDrawer from './ChatArtifactsDrawer.vue';

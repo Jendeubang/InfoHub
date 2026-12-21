@@ -185,6 +185,15 @@
       >
         <PermissionSimulator :active="activeTab === 'simulator'" />
       </t-tab-panel>
+
+      <!-- 角色页面权限矩阵 -->
+      <t-tab-panel
+        v-if="authStore.isSystemAdmin || authStore.hasRole('admin')"
+        value="page-acl"
+        label="页面权限配置"
+      >
+        <PageAclPanel :active="activeTab === 'page-acl'" />
+      </t-tab-panel>
     </t-tabs>
 
       <!-- 原文档预览抽屉 -->
@@ -294,6 +303,7 @@ const { t } = useI18n()
 import { MessagePlugin } from 'tdesign-vue-next'
 import PermissionSimulator from './PermissionSimulator.vue'
 import FolderApprovalPanel from './FolderApprovalPanel.vue'
+import PageAclPanel from './PageAclPanel.vue'
 import SecurityWatermark from '@/components/SecurityWatermark.vue'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateOnly } from '@/utils'

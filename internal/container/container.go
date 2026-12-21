@@ -82,6 +82,7 @@ import (
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
 	"github.com/Tencent/WeKnora/internal/event"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
+	"github.com/Tencent/WeKnora/internal/extension/artifacthub"
 	"github.com/Tencent/WeKnora/internal/extension/auditguard"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
@@ -97,6 +98,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/openapi"
+	"github.com/Tencent/WeKnora/internal/extension/pageacl"
 	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
@@ -299,6 +301,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(docreview.NewRepository))
 	must(container.Provide(docreview.NewLifecycleRule))
 	must(container.Provide(docreview.NewHandler))
+	must(container.Provide(pageacl.NewHandler))
+	must(container.Provide(artifacthub.NewStore))
+	must(container.Provide(artifacthub.NewHandler))
 	must(container.Provide(auditguard.NewStore))
 	// Stage 2：敏感本地 / 非敏感云端混合部署确定性路由守卫。
 	must(container.Provide(func(db *gorm.DB) modelrouter.Store {
@@ -1020,8 +1025,27 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewKnowledgeBaseHandler))
 	must(container.Provide(handler.NewGraphSearchHandler))
 	must(container.Provide(handler.NewKnowledgeHandler))
-	must(container.Invoke(func(db *gorm.DB, h *docreview.Handler, enq interfaces.TaskEnqueuer) {
+	must(container.Invoke(func(db *gorm.DB, h *docreview.Handler, enq interfaces.TaskEnqueuer, artStore *artifacthub.Store, artHandler *artifacthub.Handler, ks interfaces.KnowledgeService) {
 		docreview.SetGlobalFolderApprovalDB(db)
+		artifacthub.SetGlobalStore(artStore)
+		if artHandler != nil && ks != nil {
+			artHandler.SetArchiveToKBFn(func(ctx context.Context, tenantID uint64, kbID, title, markdown string) (string, bool, string, error) {
+				execCtx := types.WithExecutionTenant(ctx, tenantID)
+				payload := &types.ManualKnowledgePayload{
+					Title:   title,
+					Content: markdown,
+					Status:  types.ManualKnowledgeStatusPublish,
+				}
+				k, err := ks.CreateKnowledgeFromManual(execCtx, kbID, payload, "artifact_archive")
+				if err != nil {
+					return "", false, "", err
+				}
+				if pending := docreview.FindPendingUploadApproval(execCtx, k.ID); pending != nil {
+					return k.ID, true, fmt.Sprintf("产物已提交至受控知识库，需文件夹负责人（%s）审核通过后生效", strings.Join(pending.ReviewerNames, "、")), nil
+				}
+				return k.ID, false, "产物已成功归档录入知识库", nil
+			})
+		}
 		if enq != nil {
 			h.SetKnowledgeDeleter(func(ctx context.Context, tenantID uint64, kbID string, ids []string) error {
 				payload := types.KnowledgeListDeletePayload{

@@ -551,6 +551,12 @@
                   :title="$t('agent.addToKnowledgeBase')">
                   <ChatActionIcon name="bookmark-add" />
                 </t-button>
+                <SaveAsArtifactButton
+                  v-if="!embeddedMode"
+                  :content="getActualContent(event)"
+                  :session-id="sessionId"
+                  :message-id="session?.id"
+                />
                 <!-- Includes files delivered by child agents. Embedded assistants
                      use the same entry and open the artifact drawer. -->
                 <span v-if="hasArtifacts || artifactsCollecting" class="answer-toolbar__artifact"
@@ -897,6 +903,7 @@ import { useTypewriter } from '@/composables/useTypewriter';
 import { vStableHtml } from '@/directives/stableHtml';
 
 import BrowserToolDetails from './BrowserToolDetails.vue';
+import SaveAsArtifactButton from '@/extensions/components/SaveAsArtifactButton.vue';
 import { browserToolTitle } from '@/utils/browserToolDisplay';
 const getToolIconName = getAgentToolIconName;
 

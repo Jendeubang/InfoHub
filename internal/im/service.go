@@ -24,6 +24,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/extension/artifacthub"
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	imfallback "github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/imagegov"
@@ -3041,6 +3042,24 @@ loop:
 		answer = appendIMAuthNotice(answer, notice)
 	}
 
+	// 自动沉淀机器人生成的文档/PDF/Word/Excel 到中台「产物」库
+	if captured := artifacthub.AutoCaptureBotReply(
+		ctx,
+		tenant.ID,
+		msg.UserID,
+		msg.UserName,
+		"im_"+strings.ToLower(fmt.Sprint(msg.Platform)),
+		session.ID,
+		session.Title,
+		assistantMsg.ID,
+		msg.Content,
+		answer,
+	); captured != nil {
+		artTip := fmt.Sprintf("\n\n---\n📄 **已自动沉淀至「产物」库**：`%s`（可前往中台「产物」页面预览、下载或归档至知识库）", captured.FileName)
+		finalDisplay += artTip
+		answer += artTip
+	}
+
 	finalizeErr := streamer.FinalizeStream(outCtx, msg, streamID, finalDisplay)
 	if finalizeErr != nil {
 		logger.Warnf(ctx, "[IM] FinalizeStream failed: %v", finalizeErr)
@@ -3296,6 +3315,22 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 	}
 	if notice := s.buildIMMCPAuthNotice(ctx, authServices); notice != "" {
 		answer = appendIMAuthNotice(answer, notice)
+	}
+
+	// 非流式路径同样自动沉淀机器人生成的文档/PDF 到「产物」库
+	if captured := artifacthub.AutoCaptureBotReply(
+		ctx,
+		session.TenantID,
+		userKey,
+		"",
+		"im_bot",
+		session.ID,
+		session.Title,
+		assistantMsg.ID,
+		query,
+		answer,
+	); captured != nil {
+		answer += fmt.Sprintf("\n\n---\n📄 **已自动沉淀至「产物」库**：`%s`（可前往中台「产物」页面预览、下载或归档至知识库）", captured.FileName)
 	}
 
 	// Update assistant message with the full answer (including citation tags for web rendering).

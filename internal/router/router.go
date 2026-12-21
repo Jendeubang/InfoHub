@@ -17,6 +17,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	uploadadm "github.com/Tencent/WeKnora/internal/extension/admission"
+	"github.com/Tencent/WeKnora/internal/extension/artifacthub"
 	"github.com/Tencent/WeKnora/internal/extension/auditguard"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
@@ -25,6 +26,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/openapi"
+	"github.com/Tencent/WeKnora/internal/extension/pageacl"
 	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
@@ -66,6 +68,8 @@ type RouterParams struct {
 	WecomWorkspaceHandler        *wecomsync.Handler      `optional:"true"`
 	OpsAlertHandler              *wecomnotify.OpsHandler `optional:"true"`
 	QAFeedbackHandler            *qafeedback.Handler     `optional:"true"`
+	PageACLHandler               *pageacl.Handler        `optional:"true"`
+	ArtifactHubHandler           *artifacthub.Handler    `optional:"true"`
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -467,6 +471,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		auditguard.RegisterRoutes(v1, rbacGuards, params.AuditGuardStore, params.UserService, params.AuditLogService)
 		wecomnotify.RegisterOpsRoutes(v1, params.OpsAlertHandler, rbacGuards)
 		qafeedback.RegisterRoutes(v1, params.QAFeedbackHandler, rbacGuards)
+		pageacl.RegisterRoutes(v1, params.PageACLHandler, rbacGuards)
+		artifacthub.RegisterRoutes(v1, params.ArtifactHubHandler, rbacGuards)
 		extRegistry.RegisterAllRoutes(v1)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

@@ -19,6 +19,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/extension/artifacthub"
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -2287,6 +2288,26 @@ func (h *Handler) completeAssistantMessage(
 		return err
 	}
 	chataudit.Emit(ctx, userQuery, assistantMessage, "web", "")
+	// 若用户要求生成文档/PDF/方案/表格且本轮未由沙盒产出文件，自动沉淀至「产物」库
+	if len(assistantMessage.Artifacts) == 0 && userQuery != "" && assistantMessage.Content != "" {
+		tenantID, _ := types.TenantIDFromContext(ctx)
+		ownerID, _ := types.UserIDFromContext(ctx)
+		if ownerID == "" {
+			ownerID, _ = types.BoundLocalUserIDFromContext(ctx)
+		}
+		go artifacthub.AutoCaptureBotReply(
+			context.WithoutCancel(ctx),
+			tenantID,
+			ownerID,
+			"",
+			"web",
+			assistantMessage.SessionID,
+			"",
+			assistantMessage.ID,
+			userQuery,
+			assistantMessage.Content,
+		)
+	}
 	h.ackBackgroundNotices(ctx, assistantMessage)
 
 	// Asynchronously index the Q&A pair into the chat history knowledge base for vector search.
