@@ -15,6 +15,10 @@
     />
 
     <t-tabs v-model="activeTab" style="margin-top: 16px">
+      <t-tab-panel value="audit" label="全链路零出网自检">
+        <EgressAuditPanel :active="activeTab === 'audit'" />
+      </t-tab-panel>
+
       <t-tab-panel value="policy" label="混合路由策略与本地模型池">
         <t-form :data="form" label-width="180px" style="max-width: 720px; margin-top: 12px">
           <t-form-item label="允许非敏感数据走云 API">
@@ -150,12 +154,13 @@ import {
   type HybridModelSummary,
 } from '@/extensions/api/hybrid-routing'
 import { listDepartments, listKBs } from '@/extensions/api/doc-governance'
+import EgressAuditPanel from './EgressAuditPanel.vue'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
 const isSystemAdmin = computed(() => authStore.isSystemAdmin)
 
-const activeTab = ref('policy')
+const activeTab = ref('audit')
 const loading = ref(false)
 const saving = ref(false)
 const cloudEnvUnlocked = ref(false)

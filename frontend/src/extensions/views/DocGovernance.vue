@@ -194,7 +194,8 @@
         <t-alert theme="warning" :message="previewError" />
       </div>
 
-      <div v-else class="preview-body">
+      <div v-else class="preview-body preview-body--watermarked">
+        <SecurityWatermark />
         <!-- 原文件预览模式 -->
         <template v-if="previewMode === 'original'">
           <div v-if="previewKind === 'image' && previewObjectUrl" class="preview-image-wrap">
@@ -238,6 +239,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 import { MessagePlugin } from 'tdesign-vue-next'
 import PermissionSimulator from './PermissionSimulator.vue'
+import SecurityWatermark from '@/components/SecurityWatermark.vue'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateOnly } from '@/utils'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
@@ -737,7 +739,7 @@ onMounted(async () => {
 .preview-meta { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 12px; margin-bottom: 12px; background: var(--td-bg-color-container-hover); border-radius: 6px; font-size: 12px; color: var(--td-text-color-secondary); }
 .preview-loading { display: flex; justify-content: center; align-items: center; min-height: 260px; }
 .preview-error { padding: 16px 0; }
-.preview-body { height: calc(100vh - 170px); overflow: auto; }
+.preview-body { position: relative; height: calc(100vh - 170px); overflow: auto; }
 .preview-image-wrap { display: flex; justify-content: center; padding: 8px; }
 .preview-image { max-width: 100%; max-height: calc(100vh - 200px); object-fit: contain; border: 1px solid var(--td-component-border); border-radius: 6px; }
 .preview-pdf { width: 100%; height: calc(100vh - 190px); border: 1px solid var(--td-component-border); border-radius: 6px; }

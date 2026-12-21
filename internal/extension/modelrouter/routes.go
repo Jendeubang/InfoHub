@@ -17,6 +17,7 @@ func RegisterRoutes(v1 *gin.RouterGroup, h *Handler, g guards) {
 	{
 		grp.GET("/config", g.AuditReader(), h.GetConfig)
 		grp.PUT("/config", g.SystemAdmin(), h.UpdateConfig)
+		grp.GET("/egress-audit", g.AuditReader(), h.EgressAudit)
 		grp.GET("/levels", g.AuditReader(), h.ListLevels)
 		grp.PUT("/levels/dept/:dept_id", g.SystemAdmin(), h.SetDeptLevel)
 		grp.PUT("/levels/kb/:kb_id", g.SystemAdmin(), h.SetKBLevel)

@@ -72,3 +72,49 @@ export async function setDeptSensitivity(deptId: number, level: SensitivityLevel
 export async function setKBSensitivity(kbId: string, level: SensitivityLevel): Promise<void> {
   await put(`/api/v1/system/admin/hybrid/levels/kb/${encodeURIComponent(kbId)}`, { level })
 }
+
+export interface EgressCheckItem {
+  key: string
+  name: string
+  category: string
+  status: 'pass' | 'warn' | 'fail'
+  summary: string
+  detail: string
+  remediation?: string
+  affected_items?: string[]
+}
+
+export interface KBEmbeddingAuditRow {
+  kb_id: string
+  kb_name: string
+  sensitivity_level: string
+  embedding_model_id: string
+  embedding_name: string
+  embedding_source: string
+  embedding_endpoint?: string
+  is_local: boolean
+  intranet_endpoint: boolean
+  compliant: boolean
+  reason: string
+}
+
+export interface EgressAuditResult {
+  checked_at: string
+  overall_status: 'pass' | 'warn' | 'fail'
+  score: number
+  cloud_env_unlocked: boolean
+  cloud_effective: boolean
+  summary: {
+    total: number
+    pass: number
+    warn: number
+    fail: number
+  }
+  items: EgressCheckItem[]
+  kb_embedding_audit: KBEmbeddingAuditRow[]
+}
+
+export async function getEgressAudit(): Promise<EgressAuditResult> {
+  const res = await get<{ success: boolean; data: EgressAuditResult }>('/api/v1/system/admin/hybrid/egress-audit')
+  return (res as any)?.data ?? (res as any)
+}

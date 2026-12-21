@@ -47,6 +47,7 @@ import {
   scrollRectIntoContainer,
 } from '@/utils/sourceLocatorDom';
 import { renderEpubPreview } from '@/utils/epubPreview';
+import SecurityWatermark from '@/components/SecurityWatermark.vue';
 
 
 const VueOfficePptx = defineAsyncComponent(() => import('@vue-office/pptx'));
@@ -969,6 +970,7 @@ onUnmounted(() => {
 
 <template>
   <div ref="previewRoot" tabindex="-1" :aria-label="fileName" class="document-preview" :class="{ 'is-fullscreen': isFullscreen, 'fill-height': fillHeight }">
+    <SecurityWatermark />
     <!-- Toolbar -->
     <Teleport :to="toolbarTarget || 'body'" :disabled="isFullscreen || !toolbarTarget">
       <div class="preview-toolbar" :class="{ 'is-inline': toolbarTarget && !isFullscreen }" v-if="isFullscreen || (!loading && !error && previewType !== 'unsupported')">
