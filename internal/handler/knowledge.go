@@ -342,10 +342,14 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 	}
 	ctx = types.WithExecutionTenant(c.Request.Context(), effectiveTenantID)
 
-	// Check write permission
+	// Check write permission: 空间 Admin/Editor 可上传，或者被显式授予本知识库文件夹管理员/可编辑权的普通成员可上传
+	folderGrantWrite := false
 	if permission != types.OrgRoleAdmin && permission != types.OrgRoleEditor {
-		c.Error(errors.NewForbiddenError("No permission to create knowledge"))
-		return
+		if !docreview.HasAnyFolderWriteGrantInKB(ctx, kbID) {
+			c.Error(errors.NewForbiddenError("No permission to create knowledge"))
+			return
+		}
+		folderGrantWrite = true
 	}
 
 	// Validate file size — read MAX_FILE_SIZE_MB env (50MB default).
@@ -386,6 +390,26 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 	if customFileName != "" {
 		displayFileName = customFileName
 		logger.Infof(ctx, "Using custom filename: %s (original: %s)", customFileName, displayFileName)
+	}
+	// 对仅靠文件夹授权进入的普通成员，精确校验目标文件夹路径与知识库部门可见权
+	if folderGrantWrite {
+		normName := strings.ReplaceAll(displayFileName, "\\", "/")
+		targetFolder := ""
+		if idx := strings.LastIndex(normName, "/"); idx > 0 {
+			targetFolder = types.NormalizeKnowledgeFolderPath(normName[:idx])
+		}
+		if !docreview.CanActorUploadToFolder(ctx, kbID, targetFolder) {
+			c.Error(errors.NewForbiddenError("您仅在已授权文件夹内拥有上传权限，无权上传至当前目录"))
+			return
+		}
+		if docGuard := GetDocumentGuard(); docGuard != nil {
+			if kbChecker, ok := docGuard.(interface{ CheckKB(context.Context, string) error }); ok {
+				if kbErr := kbChecker.CheckKB(ctx, kbID); kbErr != nil {
+					c.Error(errors.NewForbiddenError("无权访问该知识库"))
+					return
+				}
+			}
+		}
 	}
 
 	logger.Infof(ctx, "File upload successful, filename: %s, size: %.2f KB", displayFileName, float64(file.Size)/1024)
@@ -620,10 +644,20 @@ func (h *KnowledgeHandler) CreateManualKnowledge(c *gin.Context) {
 	}
 	ctx = types.WithExecutionTenant(c.Request.Context(), effectiveTenantID)
 
-	// Check write permission
+	// Check write permission（允许被授予根目录文件夹管理员/可编辑权的普通成员手工录入，并走审核门禁）
 	if permission != types.OrgRoleAdmin && permission != types.OrgRoleEditor {
-		c.Error(errors.NewForbiddenError("No permission to create knowledge"))
-		return
+		if !docreview.CanActorUploadToFolder(ctx, kbID, "") {
+			c.Error(errors.NewForbiddenError("No permission to create knowledge"))
+			return
+		}
+		if docGuard := GetDocumentGuard(); docGuard != nil {
+			if kbChecker, ok := docGuard.(interface{ CheckKB(context.Context, string) error }); ok {
+				if kbErr := kbChecker.CheckKB(ctx, kbID); kbErr != nil {
+					c.Error(errors.NewForbiddenError("无权访问该知识库"))
+					return
+				}
+			}
+		}
 	}
 
 	var req types.ManualKnowledgePayload
@@ -1867,8 +1901,23 @@ func (h *KnowledgeHandler) DeleteKnowledge(c *gin.Context) {
 
 	knowledge, effCtx, err := h.resolveKnowledgeAndValidateKBAccess(c, id, types.OrgRoleEditor)
 	if err != nil {
-		c.Error(err)
-		return
+		// 若普通成员被显式授予了该文档所在文件夹的管理员或可编辑权限，允许降级校验读取权后进入删除/审核流程
+		if kView, viewCtx, viewErr := h.resolveKnowledgeAndValidateKBAccess(c, id, types.OrgRoleViewer); viewErr == nil && kView != nil &&
+			docreview.CanActorDeleteInFolder(viewCtx, kView.KnowledgeBaseID, kView.FolderPath) {
+			if docGuard := GetDocumentGuard(); docGuard != nil {
+				if kbChecker, ok := docGuard.(interface{ CheckKB(context.Context, string) error }); ok {
+					if kbErr := kbChecker.CheckKB(viewCtx, kView.KnowledgeBaseID); kbErr != nil {
+						c.Error(errors.NewForbiddenError("无权访问该知识库"))
+						return
+					}
+				}
+			}
+			knowledge = kView
+			effCtx = viewCtx
+		} else {
+			c.Error(err)
+			return
+		}
 	}
 
 	if err := access.RejectMovingKnowledge(knowledge); err != nil {
@@ -1975,13 +2024,21 @@ func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 		c.Error(err)
 		return
 	}
+	folderGrantBatchDelete := false
 	if permission != types.OrgRoleAdmin && permission != types.OrgRoleEditor {
-		c.Error(errors.NewForbiddenError("No permission to delete knowledge"))
-		return
-	}
-	if err := h.requireKBOwnershipOrAdmin(c, kbID); err != nil {
-		c.Error(err)
-		return
+		if !docreview.HasAnyFolderWriteGrantInKB(c.Request.Context(), kbID) {
+			c.Error(errors.NewForbiddenError("No permission to delete knowledge"))
+			return
+		}
+		folderGrantBatchDelete = true
+	} else {
+		if err := h.requireKBOwnershipOrAdmin(c, kbID); err != nil {
+			if !docreview.HasAnyFolderWriteGrantInKB(c.Request.Context(), kbID) {
+				c.Error(err)
+				return
+			}
+			folderGrantBatchDelete = true
+		}
 	}
 	ctx = types.WithExecutionTenant(c.Request.Context(), effectiveTenantID)
 
@@ -2006,6 +2063,10 @@ func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 			c.Error(errors.NewBadRequestError(
 				fmt.Sprintf("Knowledge %s does not belong to knowledge base %s",
 					secutils.SanitizeForLog(k.ID), secutils.SanitizeForLog(kbID))))
+			return
+		}
+		if folderGrantBatchDelete && !docreview.CanActorDeleteInFolder(ctx, k.KnowledgeBaseID, k.FolderPath) {
+			c.Error(errors.NewForbiddenError("包含未授权目录的文档，仅可删除已授权文件夹内的文档"))
 			return
 		}
 	}

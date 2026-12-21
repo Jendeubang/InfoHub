@@ -124,9 +124,9 @@
     <div class="panel-card">
       <div class="panel-card__header">
         <div>
-          <h3 class="panel-card__title">知识库文件夹负责人配置</h3>
+          <h3 class="panel-card__title">知识库文件夹管理员与可编辑权限配置</h3>
           <span class="panel-card__desc">
-            指定某文件夹（或知识库根目录）的负责人后，其子目录自动继承该规则；非负责人上传或删除文档需经负责人在此审核生效。
+            同部门成员内精细分权：①「文件夹管理员」免审管理并负责审核；②「授权可编辑成员」即使仅是普通访客也可上传/删除本目录（需管理员审核生效）；③其余成员仅可查看。子目录自动继承父目录规则。
           </span>
         </div>
       </div>
@@ -136,7 +136,7 @@
           v-model="formKbId"
           placeholder="选择知识库"
           filterable
-          style="width: 220px"
+          style="width: 200px"
           @change="onFormKbChange"
         >
           <t-option v-for="kb in kbs" :key="kb.id" :value="kb.id" :label="kb.name" />
@@ -148,7 +148,7 @@
           filterable
           creatable
           clearable
-          style="width: 240px"
+          style="width: 220px"
           :disabled="!formKbId"
           :loading="loadingFolders"
         >
@@ -158,11 +158,22 @@
 
         <t-select
           v-model="formManagerIds"
-          placeholder="选择文件夹负责人（可多选）"
+          placeholder="文件夹管理员（管理+审核，免审）"
           multiple
           filterable
           clearable
-          style="min-width: 260px; flex: 1"
+          style="min-width: 240px; flex: 1"
+        >
+          <t-option v-for="u in users" :key="u.userid" :value="u.userid" :label="`${u.name} (${u.userid})`" />
+        </t-select>
+
+        <t-select
+          v-model="formEditorIds"
+          placeholder="授权可编辑成员（普通成员可传/删，需审核）"
+          multiple
+          filterable
+          clearable
+          style="min-width: 250px; flex: 1"
         >
           <t-option v-for="u in users" :key="u.userid" :value="u.userid" :label="`${u.name} (${u.userid})`" />
         </t-select>
@@ -172,7 +183,7 @@
           <t-checkbox v-model="formRequireDelete">删除需审核</t-checkbox>
         </div>
 
-        <t-button theme="primary" size="small" :loading="savingRule" :disabled="!formKbId || formManagerIds.length === 0" @click="handleSaveRule">
+        <t-button theme="primary" size="small" :loading="savingRule" :disabled="!formKbId || (formManagerIds.length === 0 && formEditorIds.length === 0)" @click="handleSaveRule">
           保存规则
         </t-button>
       </div>
@@ -185,16 +196,25 @@
         hover
         stripe
         size="small"
-        empty="尚未配置任何文件夹负责人（未配置的文件夹保持原有自由上传/删除模式）"
+        empty="尚未配置任何文件夹权限规则"
       >
         <template #folder_path="{ row }">
           <span class="folder-badge">{{ row.folder_path ? `/${row.folder_path}` : '根目录（整库继承）' }}</span>
         </template>
         <template #managers="{ row }">
           <div class="tag-list">
-            <t-tag v-for="(name, idx) in (row.manager_names || [])" :key="idx" size="small" theme="primary" variant="light">
+            <t-tag v-for="(name, idx) in (row.manager_names || [])" :key="idx" size="small" theme="success" variant="light">
               {{ name }}
             </t-tag>
+            <span v-if="!row.manager_names?.length" class="muted-text">系统管理员兜底</span>
+          </div>
+        </template>
+        <template #editors="{ row }">
+          <div class="tag-list">
+            <t-tag v-for="(name, idx) in (row.editor_names || [])" :key="idx" size="small" theme="primary" variant="light">
+              {{ name }}
+            </t-tag>
+            <span v-if="!row.editor_names?.length" class="muted-text">未额外授权普通成员</span>
           </div>
         </template>
         <template #gates="{ row }">
@@ -295,6 +315,7 @@ const rules = ref<FolderManagerRule[]>([])
 const formKbId = ref('')
 const formFolderPath = ref('')
 const formManagerIds = ref<string[]>([])
+const formEditorIds = ref<string[]>([])
 const formRequireUpload = ref(true)
 const formRequireDelete = ref(true)
 const folderOptions = ref<string[]>([])
@@ -309,11 +330,12 @@ const managerRows = computed(() =>
 )
 
 const managerColumns = [
-  { colKey: 'kb_display', title: '所属知识库', width: 180, ellipsis: true },
-  { colKey: 'folder_path', title: '受控文件夹路径', minWidth: 190 },
-  { colKey: 'managers', title: '文件夹负责人', minWidth: 180 },
-  { colKey: 'gates', title: '管控范围', width: 175 },
-  { colKey: 'op', title: '操作', width: 120 },
+  { colKey: 'kb_display', title: '所属知识库', width: 170, ellipsis: true },
+  { colKey: 'folder_path', title: '受控文件夹路径', minWidth: 160 },
+  { colKey: 'managers', title: '文件夹管理员（免审+审核）', minWidth: 165 },
+  { colKey: 'editors', title: '授权可编辑成员（需审核）', minWidth: 165 },
+  { colKey: 'gates', title: '审核范围', width: 165 },
+  { colKey: 'op', title: '操作', width: 115 },
 ]
 
 function flattenFolders(nodes: KnowledgeFolderNode[] | undefined, acc: string[] = []): string[] {
@@ -373,17 +395,18 @@ async function loadRules() {
 }
 
 async function handleSaveRule() {
-  if (!formKbId.value || formManagerIds.value.length === 0) return
+  if (!formKbId.value || (formManagerIds.value.length === 0 && formEditorIds.value.length === 0)) return
   savingRule.value = true
   try {
     await saveFolderManager({
       kb_id: formKbId.value,
       folder_path: formFolderPath.value || '',
       manager_ids: formManagerIds.value,
+      editor_ids: formEditorIds.value,
       require_upload_review: formRequireUpload.value,
       require_delete_review: formRequireDelete.value,
     })
-    MessagePlugin.success('已保存文件夹负责人规则')
+    MessagePlugin.success('已保存文件夹管理员与可编辑成员权限规则')
     await loadRules()
   } catch (e: any) {
     MessagePlugin.error(e?.message || '保存失败')
@@ -397,6 +420,7 @@ async function editRule(row: FolderManagerRule) {
   await onFormKbChange()
   formFolderPath.value = row.folder_path || ''
   formManagerIds.value = [...(row.manager_ids || [])]
+  formEditorIds.value = [...(row.editor_ids || [])]
   formRequireUpload.value = row.require_upload_review
   formRequireDelete.value = row.require_delete_review
 }

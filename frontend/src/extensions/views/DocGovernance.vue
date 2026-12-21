@@ -157,6 +157,66 @@
             </template>
           </t-table>
         </div>
+
+        <!-- 分享链接/邮箱注册账号 ↔ 企业微信通讯录成员绑定 -->
+        <div v-if="authStore.isSystemAdmin || authStore.hasRole('admin')" class="account-bind-wrap">
+          <div class="account-bind-header">
+            <div>
+              <h3 style="margin: 0 0 4px; font-size: 15px">中台账号 ↔ 企业微信通讯录绑定</h3>
+              <span class="dept-hint" style="margin: 0">
+                通过分享链接或邮箱注册的账号（含测试账号），在此绑定到对应的企业微信成员后，立刻继承其部门知识库权限、文件夹管理员/可编辑权限及企微机器人产物。
+              </span>
+            </div>
+            <t-button size="small" :loading="loadingBindings" @click="loadAccountBindingsData">刷新列表</t-button>
+          </div>
+          <t-table
+            row-key="local_user_id"
+            :data="accountBindings"
+            :columns="accountBindColumns"
+            :loading="loadingBindings"
+            size="small"
+            hover
+            stripe
+          >
+            <template #tenant_role="{ row }">
+              <t-tag size="small" variant="light" :theme="row.tenant_role === 'admin' || row.tenant_role === 'owner' ? 'primary' : row.tenant_role === 'contributor' ? 'success' : 'default'">
+                {{ roleCnLabel(row.tenant_role) }}
+              </t-tag>
+            </template>
+            <template #wecom_departments="{ row }">
+              <span v-if="row.wecom_departments?.length">{{ row.wecom_departments.join('、') }}</span>
+              <span v-else style="color: var(--td-text-color-placeholder)">未绑定企微部门</span>
+            </template>
+            <template #bind_select="{ row }">
+              <div class="bind-action-row">
+                <t-select
+                  v-model="bindDraftMap[row.local_user_id]"
+                  filterable
+                  clearable
+                  size="small"
+                  placeholder="选择要绑定的企微通讯录成员"
+                  style="width: 240px"
+                >
+                  <t-option
+                    v-for="opt in wecomBindOptions"
+                    :key="opt.userid"
+                    :value="opt.userid"
+                    :label="`${opt.name}${opt.departments?.length ? ` (${opt.departments.join('/')})` : ''} - ${opt.userid}`"
+                  />
+                </t-select>
+                <t-button
+                  size="small"
+                  theme="primary"
+                  variant="outline"
+                  :loading="savingBindId === row.local_user_id"
+                  @click="handleSaveAccountBinding(row)"
+                >
+                  保存绑定
+                </t-button>
+              </div>
+            </template>
+          </t-table>
+        </div>
       </t-tab-panel>
 
       <!-- 文件夹审核与负责人 -->
@@ -316,7 +376,8 @@ import {
 } from '@/api/knowledge-base'
 import {
   listLedger, transition, assignDocOwner, listDepartments, listUsers, listKBs, getVisibility, setVisibility,
-  listGrants, setGrants, listWhitelist, setWhitelist, syncWecomContacts, type LifecycleRow,
+  listGrants, setGrants, listWhitelist, setWhitelist, syncWecomContacts, listAccountBindings, saveAccountBinding,
+  type LifecycleRow, type AccountBindingRow, type WecomBindOption,
 } from '@/extensions/api/doc-governance'
 
 const activeTab = ref('ledger')
@@ -823,10 +884,71 @@ async function handleSyncContacts() {
   }
 }
 
+// 中台账号 ↔ 企微成员手动绑定
+const loadingBindings = ref(false)
+const savingBindId = ref('')
+const accountBindings = ref<AccountBindingRow[]>([])
+const wecomBindOptions = ref<WecomBindOption[]>([])
+const bindDraftMap = ref<Record<string, string>>({})
+
+const accountBindColumns = [
+  { colKey: 'username', title: '账号昵称', width: 130, ellipsis: true },
+  { colKey: 'email', title: '注册邮箱', minWidth: 180, ellipsis: true },
+  { colKey: 'tenant_role', title: '空间角色', width: 95 },
+  { colKey: 'wecom_departments', title: '已继承企微部门', minWidth: 150, ellipsis: true },
+  { colKey: 'bind_select', title: '绑定企微通讯录成员', width: 340 },
+]
+
+function roleCnLabel(role: string) {
+  if (role === 'owner') return '所有者'
+  if (role === 'admin') return '管理员'
+  if (role === 'contributor') return '编辑'
+  return '访客'
+}
+
+async function loadAccountBindingsData() {
+  if (!authStore.isSystemAdmin && !authStore.hasRole('admin')) return
+  loadingBindings.value = true
+  try {
+    const res = await listAccountBindings()
+    accountBindings.value = res.data?.accounts || []
+    wecomBindOptions.value = res.data?.wecom_options || []
+    const draft: Record<string, string> = {}
+    for (const acc of accountBindings.value) {
+      draft[acc.local_user_id] = acc.wecom_userid || ''
+    }
+    bindDraftMap.value = draft
+  } catch {
+    accountBindings.value = []
+  } finally {
+    loadingBindings.value = false
+  }
+}
+
+async function handleSaveAccountBinding(row: AccountBindingRow) {
+  savingBindId.value = row.local_user_id
+  try {
+    const targetWecomUid = bindDraftMap.value[row.local_user_id] || ''
+    const res: any = await saveAccountBinding(row.local_user_id, targetWecomUid)
+    MessagePlugin.success(res?.message || '已更新企微绑定')
+    await loadAccountBindingsData()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '绑定失败')
+  } finally {
+    savingBindId.value = ''
+  }
+}
+
 onMounted(async () => {
-  await loadLedger()
+  // 若是仅靠「文件夹管理员」进入文档治理的普通访客，默认直接切到「文件夹审核」标签页
+  if (!authStore.isSystemAdmin && !authStore.hasRole('contributor')) {
+    activeTab.value = 'folder-approvals'
+  } else {
+    await loadLedger()
+  }
   try {
     await loadAuthMeta()
+    await loadAccountBindingsData()
   } catch { /* 部门数据未同步时静默 */ }
 })
 </script>
@@ -844,6 +966,9 @@ onMounted(async () => {
 .dept-tree-wrap { margin-top: 16px; padding: 16px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-md); }
 .dept-hint { margin-bottom: 12px; color: var(--td-text-color-secondary); font-size: 12px; }
 .whitelist-wrap { margin-top: 16px; padding: 16px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-md); }
+.account-bind-wrap { margin-top: 20px; padding: 16px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-md); background: var(--td-bg-color-container); }
+.account-bind-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.bind-action-row { display: flex; align-items: center; gap: 8px; }
 .preview-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding-right: 24px; flex-wrap: wrap; }
 .preview-header-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .preview-title { font-size: 15px; font-weight: 600; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

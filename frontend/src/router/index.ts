@@ -419,16 +419,18 @@ router.beforeEach(async (to, from, next) => {
       return
     }
   }
+  // 角色页面权限矩阵守卫（含文件夹管理员访客动态开放 doc-governance）
+  const menuStore = useMenuStore()
+  await menuStore.loadPageACL()
+
   if (to.meta.requiresContributor === true) {
-    if (!authStore.hasRole('contributor') && !authStore.isSystemAdmin) {
+    const folderManagerAllowedDocGov = to.name === 'docGovernance' && menuStore.isPageAllowed('doc-governance')
+    if (!authStore.hasRole('contributor') && !authStore.isSystemAdmin && !folderManagerAllowedDocGov) {
       next('/platform/knowledge-bases')
       return
     }
   }
 
-  // 角色页面权限矩阵守卫（防止直接输入 URL 访问未对当前角色开放的页面）
-  const menuStore = useMenuStore()
-  await menuStore.loadPageACL()
   if (to.path.startsWith('/platform/') && !authStore.isSystemAdmin) {
     const seg = to.path.replace(/^\/platform\//, '').split('/')[0]
     const pageKey = seg === 'chat' ? 'creatChat' : seg

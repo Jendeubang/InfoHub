@@ -105,9 +105,9 @@ const policies = reactive<Record<string, string[]>>({
 
 const columns = [
   { colKey: 'page', title: '功能页面', minWidth: 280 },
-  { colKey: 'viewer', title: '普通成员 (Viewer)', width: 155, align: 'center' as const },
-  { colKey: 'contributor', title: '部门协作者 (Contributor)', width: 175, align: 'center' as const },
-  { colKey: 'admin', title: '空间管理员 (Admin)', width: 165, align: 'center' as const },
+  { colKey: 'viewer', title: '访客 (Viewer)', width: 155, align: 'center' as const },
+  { colKey: 'contributor', title: '编辑 (Contributor)', width: 175, align: 'center' as const },
+  { colKey: 'admin', title: '管理员 (Admin)', width: 165, align: 'center' as const },
 ]
 
 function groupLabel(g: string) {

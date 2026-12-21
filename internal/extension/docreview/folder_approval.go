@@ -53,8 +53,12 @@ func (h *Handler) SetKnowledgeDeleter(fn KnowledgeDeleterFn) {
 	}
 }
 
-// FolderManagerRule 定义单个知识库文件夹的负责人及上传/删除审核开关。
-// FolderPath == "" 表示整个知识库根目录（其下所有未单独配置负责人的子文件夹自动继承）。
+// FolderManagerRule 定义单个知识库文件夹的管理员、授权可编辑成员及上传/删除审核开关。
+// FolderPath == "" 表示整个知识库根目录（其下所有未单独配置规则的子文件夹自动继承）。
+// 同部门三档权限：
+//  1. 文件夹管理员（ManagerIDs）：免审直接上传/删除 + 负责在「文档治理」审核本目录申请
+//  2. 授权可编辑成员（EditorIDs）：即使空间角色仅为访客，也可在本目录上传/删除，但需经文件夹管理员审核通过才生效
+//  3. 未列入以上两名单的同部门普通成员：纯只读，只能查看与 AI 提问
 type FolderManagerRule struct {
 	KBID                string    `json:"kb_id"`
 	KBName              string    `json:"kb_name,omitempty"`
@@ -62,6 +66,8 @@ type FolderManagerRule struct {
 	TenantID            uint64    `json:"tenant_id"`
 	ManagerIDs          []string  `json:"manager_ids"`
 	ManagerNames        []string  `json:"manager_names"`
+	EditorIDs           []string  `json:"editor_ids"`
+	EditorNames         []string  `json:"editor_names"`
 	RequireUploadReview bool      `json:"require_upload_review"`
 	RequireDeleteReview bool      `json:"require_delete_review"`
 	UpdatedBy           string    `json:"updated_by,omitempty"`
@@ -99,6 +105,8 @@ type folderManagerDBRow struct {
 	TenantID            uint64    `gorm:"column:tenant_id"`
 	ManagerIDsJSON      string    `gorm:"column:manager_ids_json"`
 	ManagerNamesJSON    string    `gorm:"column:manager_names_json"`
+	EditorIDsJSON       string    `gorm:"column:editor_ids_json"`
+	EditorNamesJSON     string    `gorm:"column:editor_names_json"`
 	RequireUploadReview bool      `gorm:"column:require_upload_review"`
 	RequireDeleteReview bool      `gorm:"column:require_delete_review"`
 	UpdatedBy           string    `gorm:"column:updated_by"`
@@ -141,6 +149,8 @@ func ensureFolderGovTables(db *gorm.DB) error {
 			tenant_id BIGINT NOT NULL DEFAULT 0,
 			manager_ids_json TEXT NOT NULL DEFAULT '[]',
 			manager_names_json TEXT NOT NULL DEFAULT '[]',
+			editor_ids_json TEXT NOT NULL DEFAULT '[]',
+			editor_names_json TEXT NOT NULL DEFAULT '[]',
 			require_upload_review BOOLEAN NOT NULL DEFAULT TRUE,
 			require_delete_review BOOLEAN NOT NULL DEFAULT TRUE,
 			updated_by TEXT NOT NULL DEFAULT '',
@@ -176,6 +186,13 @@ func ensureFolderGovTables(db *gorm.DB) error {
 			return fmt.Errorf("ensure folder governance tables: %w", err)
 		}
 	}
+	// 兼容存量已建表：自动补齐授权可编辑成员字段（Postgres / SQLite 通用）
+	if !db.Migrator().HasColumn("kb_folder_managers", "editor_ids_json") {
+		_ = db.Exec(`ALTER TABLE kb_folder_managers ADD COLUMN editor_ids_json TEXT NOT NULL DEFAULT '[]'`).Error
+	}
+	if !db.Migrator().HasColumn("kb_folder_managers", "editor_names_json") {
+		_ = db.Exec(`ALTER TABLE kb_folder_managers ADD COLUMN editor_names_json TEXT NOT NULL DEFAULT '[]'`).Error
+	}
 	folderGovTableOnce.Store(db, true)
 	return nil
 }
@@ -210,6 +227,8 @@ func toFolderManagerRule(row folderManagerDBRow, kbName string) FolderManagerRul
 		TenantID:            row.TenantID,
 		ManagerIDs:          decodeStringSlice(row.ManagerIDsJSON),
 		ManagerNames:        decodeStringSlice(row.ManagerNamesJSON),
+		EditorIDs:           decodeStringSlice(row.EditorIDsJSON),
+		EditorNames:         decodeStringSlice(row.EditorNamesJSON),
 		RequireUploadReview: row.RequireUploadReview,
 		RequireDeleteReview: row.RequireDeleteReview,
 		UpdatedBy:           row.UpdatedBy,
@@ -257,7 +276,7 @@ func MatchFolderManagerRule(ctx context.Context, db *gorm.DB, kbID, folderPath s
 	for _, p := range candidates {
 		if r, ok := byPath[p]; ok {
 			rule := toFolderManagerRule(r, "")
-			if len(rule.ManagerIDs) > 0 {
+			if len(rule.ManagerIDs) > 0 || len(rule.EditorIDs) > 0 {
 				return &rule, nil
 			}
 		}
@@ -369,20 +388,132 @@ func isIdentityInList(identities map[string]bool, managerIDs []string) bool {
 
 // CanActorManageFolder 判断当前用户是否为指定文件夹的负责人（用于放行「文档治理」中的待审文档预览）。
 func CanActorManageFolder(ctx context.Context, kbID, folderPath string) bool {
-	db := GetGlobalFolderApprovalDB()
-	if db == nil {
-		return false
+	return ResolveActorFolderRole(ctx, GetGlobalFolderApprovalDB(), kbID, folderPath) == "manager"
+}
+
+// ResolveActorFolderRole 解析当前操作人在 (kbID, folderPath) 的文件夹级授权身份：
+// "manager"（文件夹管理员，免审直接编辑/删除 + 审核权）| "editor"（授权可编辑成员，可上传/删除但需管理员审核）| ""（无文件夹特授）。
+func ResolveActorFolderRole(ctx context.Context, db *gorm.DB, kbID, folderPath string) string {
+	if db == nil || strings.TrimSpace(kbID) == "" {
+		return ""
+	}
+	actorID := currentActorID(ctx)
+	if actorID == "" {
+		return ""
 	}
 	rule, err := MatchFolderManagerRule(ctx, db, kbID, folderPath)
 	if err != nil || rule == nil {
+		return ""
+	}
+	identities, _ := resolveActorIdentities(ctx, db, actorID)
+	if isIdentityInList(identities, rule.ManagerIDs) {
+		return "manager"
+	}
+	if isIdentityInList(identities, rule.EditorIDs) {
+		return "editor"
+	}
+	return ""
+}
+
+// CanActorUploadToFolder 判断普通成员是否被显式授予指定文件夹（或其祖先目录）的上传权限。
+func CanActorUploadToFolder(ctx context.Context, kbID, folderPath string) bool {
+	role := ResolveActorFolderRole(ctx, GetGlobalFolderApprovalDB(), kbID, folderPath)
+	return role == "manager" || role == "editor"
+}
+
+// CanActorDeleteInFolder 判断普通成员是否被显式授予指定文件夹（或其祖先目录）的删除权限。
+func CanActorDeleteInFolder(ctx context.Context, kbID, folderPath string) bool {
+	role := ResolveActorFolderRole(ctx, GetGlobalFolderApprovalDB(), kbID, folderPath)
+	return role == "manager" || role == "editor"
+}
+
+// HasAnyFolderWriteGrantInKB 判断当前用户在 kbID 内是否对任意文件夹拥有管理员或可编辑授权（用于路由中间件放行，handler 内再做精确路径校验）。
+func HasAnyFolderWriteGrantInKB(ctx context.Context, kbID string) bool {
+	db := GetGlobalFolderApprovalDB()
+	if db == nil || strings.TrimSpace(kbID) == "" {
 		return false
 	}
 	actorID := currentActorID(ctx)
 	if actorID == "" {
 		return false
 	}
+	if err := ensureFolderGovTables(db); err != nil {
+		return false
+	}
+	var rows []folderManagerDBRow
+	if err := db.WithContext(ctx).Table("kb_folder_managers").
+		Where("kb_id = ?", kbID).Scan(&rows).Error; err != nil || len(rows) == 0 {
+		return false
+	}
 	identities, _ := resolveActorIdentities(ctx, db, actorID)
-	return isIdentityInList(identities, rule.ManagerIDs)
+	for _, r := range rows {
+		if isIdentityInList(identities, decodeStringSlice(r.ManagerIDsJSON)) ||
+			isIdentityInList(identities, decodeStringSlice(r.EditorIDsJSON)) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanActorDeleteKnowledgeByID 按文档 ID 查询所属知识库与目录，判断当前用户是否被授予该文件夹的删除权。
+func CanActorDeleteKnowledgeByID(ctx context.Context, knowledgeID string) bool {
+	db := GetGlobalFolderApprovalDB()
+	if db == nil || strings.TrimSpace(knowledgeID) == "" || !db.Migrator().HasTable("knowledges") {
+		return false
+	}
+	var row struct {
+		KnowledgeBaseID string `gorm:"column:knowledge_base_id"`
+		FolderPath      string `gorm:"column:folder_path"`
+	}
+	if err := db.WithContext(ctx).Table("knowledges").
+		Select("knowledge_base_id, folder_path").
+		Where("id = ? AND deleted_at IS NULL", knowledgeID).
+		Limit(1).Scan(&row).Error; err != nil || row.KnowledgeBaseID == "" {
+		return false
+	}
+	return CanActorDeleteInFolder(ctx, row.KnowledgeBaseID, row.FolderPath)
+}
+
+// IsActorAnyFolderWriter 判断当前用户是否在任意知识库文件夹中被授予管理员或可编辑权（用于批量删除路由放行，handler 内逐篇校验）。
+func IsActorAnyFolderWriter(ctx context.Context) bool {
+	return actorHasAnyFolderRole(ctx, GetGlobalFolderApprovalDB(), true)
+}
+
+// IsActorAnyFolderManager 判断当前用户是否为任意知识库文件夹的管理员（用于向访客自动开放「文档治理 → 文件夹审核」入口）。
+func IsActorAnyFolderManager(ctx context.Context) bool {
+	return actorHasAnyFolderRole(ctx, GetGlobalFolderApprovalDB(), false)
+}
+
+func actorHasAnyFolderRole(ctx context.Context, db *gorm.DB, includeEditors bool) bool {
+	if db == nil {
+		return false
+	}
+	actorID := currentActorID(ctx)
+	if actorID == "" {
+		return false
+	}
+	if err := ensureFolderGovTables(db); err != nil {
+		return false
+	}
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	q := db.WithContext(ctx).Table("kb_folder_managers")
+	if tenantID > 0 {
+		q = q.Where("tenant_id = ? OR tenant_id = 0", tenantID)
+	}
+	var rows []folderManagerDBRow
+	if err := q.Scan(&rows).Error; err != nil || len(rows) == 0 {
+		return false
+	}
+	identities, _ := resolveActorIdentities(ctx, db, actorID)
+	for _, r := range rows {
+		if isIdentityInList(identities, decodeStringSlice(r.ManagerIDsJSON)) {
+			return true
+		}
+		if includeEditors && isIdentityInList(identities, decodeStringSlice(r.EditorIDsJSON)) {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveKBName(ctx context.Context, db *gorm.DB, kbID string) string {
@@ -468,7 +599,7 @@ func EnforceFolderUploadApproval(
 	if err != nil {
 		return nil, false, err
 	}
-	if rule == nil || !rule.RequireUploadReview || len(rule.ManagerIDs) == 0 {
+	if rule == nil || !rule.RequireUploadReview || (len(rule.ManagerIDs) == 0 && len(rule.EditorIDs) == 0) {
 		return nil, false, nil
 	}
 
@@ -643,7 +774,7 @@ func InterceptFolderDeleteWithDB(
 	if err != nil {
 		return nil, false, err
 	}
-	if rule == nil || !rule.RequireDeleteReview || len(rule.ManagerIDs) == 0 {
+	if rule == nil || !rule.RequireDeleteReview || (len(rule.ManagerIDs) == 0 && len(rule.EditorIDs) == 0) {
 		return nil, false, nil
 	}
 
@@ -797,19 +928,49 @@ func (h *Handler) ListFolderManagers(c *gin.Context) {
 		}
 	}
 
+	actorID := currentActorID(ctx)
+	identities, _ := resolveActorIdentities(ctx, h.repo.db, actorID)
+	myRoles := make(map[string]string)
+
 	out := make([]FolderManagerRule, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, toFolderManagerRule(r, kbNames[r.KBID]))
+		rule := toFolderManagerRule(r, kbNames[r.KBID])
+		out = append(out, rule)
+		if kbID != "" {
+			if isIdentityInList(identities, rule.ManagerIDs) {
+				myRoles[rule.FolderPath] = "manager"
+			} else if isIdentityInList(identities, rule.EditorIDs) {
+				myRoles[rule.FolderPath] = "editor"
+			}
+		}
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": out})
+	c.JSON(http.StatusOK, gin.H{
+		"success":  true,
+		"data":     out,
+		"my_roles": myRoles,
+	})
 }
 
 type upsertFolderManagerBody struct {
 	KBID                string   `json:"kb_id" binding:"required"`
 	FolderPath          string   `json:"folder_path"`
 	ManagerIDs          []string `json:"manager_ids"`
+	EditorIDs           []string `json:"editor_ids"`
 	RequireUploadReview *bool    `json:"require_upload_review"`
 	RequireDeleteReview *bool    `json:"require_delete_review"`
+}
+
+func dedupeTrimIDs(raw []string) []string {
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, id := range raw {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // UpsertFolderManager 处理 PUT /api/v1/ext/doc/folder-managers
@@ -834,19 +995,22 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 	tenantID, _ := types.TenantIDFromContext(ctx)
 	actorID := currentActorID(ctx)
 
-	// 去重并清洗负责人 IDs
-	seen := make(map[string]bool)
-	managerIDs := make([]string, 0, len(body.ManagerIDs))
-	for _, id := range body.ManagerIDs {
-		id = strings.TrimSpace(id)
-		if id != "" && !seen[id] {
-			seen[id] = true
-			managerIDs = append(managerIDs, id)
+	managerIDs := dedupeTrimIDs(body.ManagerIDs)
+	// 从 editorIDs 中剔除已是管理员的人员，避免重叠
+	mgrSet := make(map[string]bool, len(managerIDs))
+	for _, id := range managerIDs {
+		mgrSet[id] = true
+	}
+	rawEditors := dedupeTrimIDs(body.EditorIDs)
+	editorIDs := make([]string, 0, len(rawEditors))
+	for _, id := range rawEditors {
+		if !mgrSet[id] {
+			editorIDs = append(editorIDs, id)
 		}
 	}
 
-	// 若清空负责人列表，等同删除该目录的负责人规则
-	if len(managerIDs) == 0 {
+	// 若管理员与可编辑成员均清空，等同取消该目录规则
+	if len(managerIDs) == 0 && len(editorIDs) == 0 {
 		if err := h.repo.db.WithContext(ctx).Table("kb_folder_managers").
 			Where("kb_id = ? AND folder_path = ?", kbID, folderPath).
 			Delete(nil).Error; err != nil {
@@ -856,7 +1020,7 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 		chataudit.EmitEvent(ctx, types.AuditAction("doc.folder_manager.clear"), "knowledge_base", kbID, map[string]any{
 			"folder_path": folderPath,
 		})
-		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil, "message": "已取消该文件夹负责人审核规则"})
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil, "message": "已取消该文件夹负责人与编辑权限规则"})
 		return
 	}
 
@@ -869,6 +1033,7 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 		requireDelete = *body.RequireDeleteReview
 	}
 	managerNames := resolveManagerNames(ctx, h.repo.db, managerIDs)
+	editorNames := resolveManagerNames(ctx, h.repo.db, editorIDs)
 	now := time.Now().UTC()
 
 	var cnt int64
@@ -882,6 +1047,8 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 				"tenant_id":             tenantID,
 				"manager_ids_json":      encodeStringSlice(managerIDs),
 				"manager_names_json":    encodeStringSlice(managerNames),
+				"editor_ids_json":       encodeStringSlice(editorIDs),
+				"editor_names_json":     encodeStringSlice(editorNames),
 				"require_upload_review": requireUpload,
 				"require_delete_review": requireDelete,
 				"updated_by":            actorID,
@@ -894,6 +1061,8 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 			"tenant_id":             tenantID,
 			"manager_ids_json":      encodeStringSlice(managerIDs),
 			"manager_names_json":    encodeStringSlice(managerNames),
+			"editor_ids_json":       encodeStringSlice(editorIDs),
+			"editor_names_json":     encodeStringSlice(editorNames),
 			"require_upload_review": requireUpload,
 			"require_delete_review": requireDelete,
 			"updated_by":            actorID,
@@ -908,6 +1077,7 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 	chataudit.EmitEvent(ctx, types.AuditAction("doc.folder_manager.upsert"), "knowledge_base", kbID, map[string]any{
 		"folder_path":           folderPath,
 		"managers":              managerNames,
+		"editors":               editorNames,
 		"require_upload_review": requireUpload,
 		"require_delete_review": requireDelete,
 	})
@@ -921,6 +1091,8 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 			TenantID:            tenantID,
 			ManagerIDs:          managerIDs,
 			ManagerNames:        managerNames,
+			EditorIDs:           editorIDs,
+			EditorNames:         editorNames,
 			RequireUploadReview: requireUpload,
 			RequireDeleteReview: requireDelete,
 			UpdatedBy:           actorID,
@@ -1003,14 +1175,27 @@ func (h *Handler) ListApprovals(c *gin.Context) {
 	actorID := currentActorID(ctx)
 	identities, _ := resolveActorIdentities(ctx, h.repo.db, actorID)
 	isAdmin := types.IsSystemAdminFromContext(ctx)
+	tenantRole := types.TenantRoleFromContext(ctx)
+	canSeeAllTenantApprovals := isAdmin || tenantRole == types.TenantRoleAdmin || tenantRole == types.TenantRoleOwner
 
 	items := make([]DocChangeApproval, 0, len(rows))
+	var visiblePending int64
 	for _, r := range rows {
 		reviewerIDs := decodeStringSlice(r.ReviewerIDsJSON)
 		isDesignated := isIdentityInList(identities, reviewerIDs)
+		isRequester := identities[strings.TrimSpace(r.RequestedBy)]
+		if !canSeeAllTenantApprovals && !isDesignated && !isRequester {
+			continue
+		}
 		canReview := r.Status == ApprovalStatusPending && (isDesignated || isAdmin)
 		isAdminProxy := canReview && !isDesignated && isAdmin
+		if r.Status == ApprovalStatusPending {
+			visiblePending++
+		}
 		items = append(items, approvalFromDBRow(r, canReview, isAdminProxy))
+	}
+	if !canSeeAllTenantApprovals {
+		pendingCount = visiblePending
 	}
 
 	c.JSON(http.StatusOK, gin.H{

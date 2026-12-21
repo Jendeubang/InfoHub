@@ -201,7 +201,7 @@ export async function runPermissionPreview(payload: {
   return post<PermissionPreviewResult>('/api/v1/ext/wecom/permission-preview', payload)
 }
 
-// 知识库文件夹负责人与上传/删除审核
+// 知识库文件夹三档权限与上传/删除审核
 export interface FolderManagerRule {
   kb_id: string
   kb_name?: string
@@ -209,6 +209,8 @@ export interface FolderManagerRule {
   tenant_id: number
   manager_ids: string[]
   manager_names: string[]
+  editor_ids?: string[]
+  editor_names?: string[]
   require_upload_review: boolean
   require_delete_review: boolean
   updated_by?: string
@@ -248,6 +250,7 @@ export async function saveFolderManager(payload: {
   kb_id: string
   folder_path: string
   manager_ids: string[]
+  editor_ids?: string[]
   require_upload_review?: boolean
   require_delete_review?: boolean
 }) {
@@ -270,4 +273,36 @@ export async function listDocApprovals(params: { status?: string; action_type?: 
 
 export async function decideDocApproval(id: string, payload: { decision: 'approve' | 'reject'; comment?: string }) {
   return post<DocChangeApproval>(`/api/v1/ext/doc/approvals/${encodeURIComponent(id)}/decide`, payload)
+}
+
+// 中台注册账号 ↔ 企业微信通讯录成员手动绑定
+export interface AccountBindingRow {
+  local_user_id: string
+  username: string
+  email: string
+  tenant_role: string
+  is_active: boolean
+  wecom_userid: string
+  wecom_name: string
+  wecom_departments: string[]
+  wecom_status?: string
+}
+
+export interface WecomBindOption {
+  userid: string
+  name: string
+  status: string
+  departments: string[]
+  bound_local_user_id?: string
+}
+
+export async function listAccountBindings() {
+  return get<{ accounts: AccountBindingRow[]; wecom_options: WecomBindOption[] }>('/api/v1/ext/wecom/account-bindings')
+}
+
+export async function saveAccountBinding(localUserId: string, wecomUserId: string) {
+  return put('/api/v1/ext/wecom/account-bindings', {
+    local_user_id: localUserId,
+    wecom_userid: wecomUserId,
+  })
 }

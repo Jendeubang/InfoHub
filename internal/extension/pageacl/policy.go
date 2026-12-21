@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
+	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -52,11 +53,11 @@ var AllPages = []PageDefinition{
 	{Key: "settings", Label: "设置", Desc: "个人资料、模型、IM 渠道及系统设置", Group: "system"},
 }
 
-// ConfigurableRoles 为可在权限矩阵中自定义的角色列表。
+// ConfigurableRoles 为可在权限矩阵中自定义的角色列表（文案与成员管理完全对齐）。
 var ConfigurableRoles = []RoleDefinition{
-	{Key: "viewer", Label: "普通成员 (Viewer)", Desc: "企业普通员工，默认只看问答、知识库与产物"},
-	{Key: "contributor", Label: "部门协作者 (Contributor)", Desc: "负责上传文档、维护部门知识与文件夹审核"},
-	{Key: "admin", Label: "空间管理员 (Admin)", Desc: "负责空间运营、部门授权、数据洞察与页面权限配置"},
+	{Key: "viewer", Label: "访客 (Viewer)", Desc: "企业普通成员，默认只看问答、知识库与产物"},
+	{Key: "contributor", Label: "编辑 (Contributor)", Desc: "部门协作者，可上传维护文档与参与治理"},
+	{Key: "admin", Label: "管理员 (Admin)", Desc: "空间管理员，负责部门授权、数据洞察与页面权限配置"},
 }
 
 // DefaultRolePages 定义各角色开箱即用的默认可见页面（未手动配置时生效）。
@@ -273,6 +274,10 @@ func (h *Handler) GetEffective(c *gin.Context) {
 		// 空间管理员保底保留文档治理（页面权限配置所在）与设置
 		if role == "admin" || role == "owner" {
 			allowed = ensureContains(allowed, "doc-governance", "settings")
+		}
+		// 若普通访客被指定为任意文件夹管理员，自动开放「文档治理」入口以审核其负责目录的文档
+		if docreview.IsActorAnyFolderManager(ctx) {
+			allowed = ensureContains(allowed, "doc-governance")
 		}
 	}
 

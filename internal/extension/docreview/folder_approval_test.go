@@ -197,3 +197,62 @@ func TestFolderManagerInheritanceAndUploadApprovalFlow(t *testing.T) {
 		t.Fatalf("expected doc-u3 deleted after upload rejection, got %v", deletedDocs)
 	}
 }
+
+func TestFolderThreeTierPermissionsSameDepartment(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupFolderApprovalTestDB(t)
+	SetGlobalFolderApprovalDB(db)
+	defer SetGlobalFolderApprovalDB(nil)
+
+	repo := NewRepository(db)
+	h := NewHandler(repo)
+
+	r := gin.New()
+	r.PUT("/folder-managers", func(c *gin.Context) {
+		c.Request = c.Request.WithContext(testCtxWithUser("user-admin", true))
+		h.UpsertFolderManager(c)
+	})
+
+	// 配置目录 "品质标准": 文件夹管理员=张三(zhangsan)，授权可编辑普通成员=李四(lisi)，同部门其他人=王五(wangwu，纯只读)
+	body, _ := json.Marshal(map[string]any{
+		"kb_id":                 "kb-1",
+		"folder_path":           "品质标准",
+		"manager_ids":           []string{"zhangsan"},
+		"editor_ids":            []string{"lisi"},
+		"require_upload_review": true,
+		"require_delete_review": true,
+	})
+	req := httptest.NewRequest(http.MethodPut, "/folder-managers", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("upsert 3-tier folder rule failed: %d %s", w.Code, w.Body.String())
+	}
+
+	mgrCtx := testCtxWithUser("user-mgr", false)
+	editorCtx := testCtxWithUser("user-emp", false)
+	viewerCtx := testCtxWithUser("user-other", false)
+
+	// 1. 管理员张三：manager 角色、可上传/删、IsActorAnyFolderManager=true
+	if role := ResolveActorFolderRole(mgrCtx, db, "kb-1", "品质标准/来料"); role != "manager" {
+		t.Fatalf("expected manager role for zhangsan, got %q", role)
+	}
+	if !IsActorAnyFolderManager(mgrCtx) {
+		t.Fatalf("expected zhangsan IsActorAnyFolderManager=true")
+	}
+	// 2. 授权可编辑成员李四：editor 角色、在“品质标准/来料”可上传/删，但在未授权目录“财务”不可上传/删，且不是文件夹管理员
+	if role := ResolveActorFolderRole(editorCtx, db, "kb-1", "品质标准/来料"); role != "editor" {
+		t.Fatalf("expected editor role for lisi, got %q", role)
+	}
+	if !CanActorUploadToFolder(editorCtx, "kb-1", "品质标准/来料") || CanActorUploadToFolder(editorCtx, "kb-1", "财务") {
+		t.Fatalf("expected lisi can upload ONLY to 品质标准/来料, not 财务")
+	}
+	if IsActorAnyFolderManager(editorCtx) {
+		t.Fatalf("expected lisi IsActorAnyFolderManager=false")
+	}
+	// 3. 同部门普通只读成员王五：无任何目录写权限
+	if CanActorUploadToFolder(viewerCtx, "kb-1", "品质标准/来料") || CanActorDeleteInFolder(viewerCtx, "kb-1", "品质标准/来料") {
+		t.Fatalf("expected readonly viewer wangwu denied upload/delete")
+	}
+}

@@ -340,7 +340,15 @@ const canEdit = computed(() => {
   if (isViaShare.value) return orgStore.canEditKB(kbId.value, false);
   if (isOwner.value) return true;
   if (authStore.hasRole('admin')) return true;
+  // 若普通访客在当前浏览文件夹被授予「文件夹管理员」或「授权可编辑成员」，开放本目录上传与删除能力
+  if (currentFolderMyRole.value === 'manager' || currentFolderMyRole.value === 'editor') return true;
   return orgStore.canEditKB(kbId.value, false);
+});
+
+// 是否可配置文件夹管理员/编辑员（仅空间管理员、知识库创建者或当前文件夹管理员）
+const canConfigureFolderManagers = computed(() => {
+  if (authStore.isSystemAdmin || authStore.hasRole('admin') || isOwner.value) return true;
+  return currentFolderMyRole.value === 'manager';
 });
 
 // Can manage (delete, settings, etc.): same permission-first rule. For
@@ -370,6 +378,7 @@ const canMutateKnowledge = computed(() => {
   if (isViaShare.value) return true;
   if (isOwner.value) return true;
   if (authStore.hasRole('admin')) return true;
+  if (currentFolderMyRole.value === 'manager' || currentFolderMyRole.value === 'editor') return true;
   return authStore.hasRole('contributor');
 });
 
@@ -1070,13 +1079,15 @@ const handleFolderTreeCollapsedChange = (value: boolean) => {
   writeStoredFlag(FOLDER_TREE_COLLAPSED_KEY, value);
 };
 
-// 文件夹负责人与上传/删除审核管控
+// 文件夹负责人与三档权限管控（文件夹管理员 / 授权可编辑成员 / 普通只读成员）
 const folderManagerRules = ref<FolderManagerRule[]>([]);
+const myFolderRolesMap = ref<Record<string, string>>({});
 const folderManagerUsers = ref<Array<{ userid: string; name: string; status: string }>>([]);
 const folderManagerDialogVisible = ref(false);
 const folderManagerSaving = ref(false);
 const folderManagerTargetPath = ref('');
 const folderManagerSelectedIds = ref<string[]>([]);
+const folderEditorSelectedIds = ref<string[]>([]);
 const folderManagerRequireUpload = ref(true);
 const folderManagerRequireDelete = ref(true);
 
@@ -1088,6 +1099,24 @@ const managedFolderMap = computed<Record<string, string[]>>(() => {
     }
   }
   return map;
+});
+
+// 解析当前用户在当前浏览目录的生效文件夹角色（支持向父目录与根目录继承）
+const currentFolderMyRole = computed<'manager' | 'editor' | ''>(() => {
+  const path = selectedFolderPath.value || '';
+  const exact = myFolderRolesMap.value[path];
+  if (exact === 'manager' || exact === 'editor') return exact;
+  if (path) {
+    const parts = path.split('/');
+    for (let i = parts.length - 1; i >= 1; i--) {
+      const parent = parts.slice(0, i).join('/');
+      const pRole = myFolderRolesMap.value[parent];
+      if (pRole === 'manager' || pRole === 'editor') return pRole;
+    }
+    const rootRole = myFolderRolesMap.value[''];
+    if (rootRole === 'manager' || rootRole === 'editor') return rootRole;
+  }
+  return '';
 });
 
 // 解析当前浏览目录生效的负责人（支持向父目录与根目录继承）
@@ -1114,20 +1143,25 @@ const currentFolderManagerInfo = computed<{ names: string[]; inheritedFrom: stri
 const loadFolderManagersForKb = async (kbIdValue: string) => {
   if (!kbIdValue) {
     folderManagerRules.value = [];
+    myFolderRolesMap.value = {};
     return;
   }
   try {
-    const res = await listFolderManagers(kbIdValue);
+    const res: any = await listFolderManagers(kbIdValue);
     folderManagerRules.value = res?.data || [];
+    myFolderRolesMap.value = res?.my_roles || {};
   } catch {
     folderManagerRules.value = [];
+    myFolderRolesMap.value = {};
   }
 };
 
 const openFolderManagerModal = async (folderPath: string) => {
+  if (!canConfigureFolderManagers.value) return;
   folderManagerTargetPath.value = folderPath || '';
   const existing = folderManagerRules.value.find((r) => (r.folder_path || '') === (folderPath || ''));
   folderManagerSelectedIds.value = existing ? [...(existing.manager_ids || [])] : [];
+  folderEditorSelectedIds.value = existing ? [...(existing.editor_ids || [])] : [];
   folderManagerRequireUpload.value = existing ? existing.require_upload_review : true;
   folderManagerRequireDelete.value = existing ? existing.require_delete_review : true;
   folderManagerDialogVisible.value = true;
@@ -1149,18 +1183,20 @@ const saveFolderManagerModal = async () => {
       kb_id: kbId.value,
       folder_path: folderManagerTargetPath.value,
       manager_ids: folderManagerSelectedIds.value,
+      editor_ids: folderEditorSelectedIds.value,
       require_upload_review: folderManagerRequireUpload.value,
       require_delete_review: folderManagerRequireDelete.value,
     });
+    const hasAny = folderManagerSelectedIds.value.length > 0 || folderEditorSelectedIds.value.length > 0;
     MessagePlugin.success(
-      folderManagerSelectedIds.value.length > 0
-        ? '已保存文件夹负责人规则（非负责人上传/删除需前往「文档治理」审核）'
-        : '已取消该文件夹的负责人审核管控',
+      hasAny
+        ? '已保存文件夹三档权限规则（管理员免审、授权可编辑成员需审核、其余成员仅查看）'
+        : '已取消该文件夹的负责人与编辑权限管控',
     );
     folderManagerDialogVisible.value = false;
     await loadFolderManagersForKb(kbId.value);
   } catch (e: any) {
-    MessagePlugin.error(e?.message || '保存文件夹负责人失败');
+    MessagePlugin.error(e?.message || '保存文件夹权限规则失败');
   } finally {
     folderManagerSaving.value = false;
   }
@@ -2730,23 +2766,32 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                     <t-icon name="info-circle" class="doc-folder-path__sep" />
                   </t-tooltip>
                   <t-tooltip
-                    v-if="canEdit || currentFolderManagerInfo.names.length > 0"
-                    :content="currentFolderManagerInfo.names.length
-                      ? `当前目录受控（${currentFolderManagerInfo.inheritedFrom ? `继承自${currentFolderManagerInfo.inheritedFrom}，` : ''}负责人：${currentFolderManagerInfo.names.join('、')}）；非负责人上传/删除需在文档治理审核${canEdit ? '，点击可修改' : ''}`
-                      : '为当前目录（含子文件夹）设置管理负责人：非负责人上传/删除需经负责人审核通过'"
+                    v-if="canConfigureFolderManagers || currentFolderManagerInfo.names.length > 0 || currentFolderMyRole"
+                    :content="currentFolderMyRole === 'editor'
+                      ? `您被授权可编辑此目录（上传/删除需由负责人${currentFolderManagerInfo.names.length ? `：${currentFolderManagerInfo.names.join('、')}` : ''}审核通过）`
+                      : currentFolderManagerInfo.names.length
+                        ? `当前目录受控（${currentFolderManagerInfo.inheritedFrom ? `继承自${currentFolderManagerInfo.inheritedFrom}，` : ''}管理员：${currentFolderManagerInfo.names.join('、')}）${canConfigureFolderManagers ? '，点击可配置管理员与授权编辑员' : ''}`
+                        : '为当前目录设置文件夹管理员与授权可编辑成员'"
                     placement="top"
                   >
                     <button
                       type="button"
                       class="doc-folder-manager-pill"
-                      :class="{ 'is-managed': currentFolderManagerInfo.names.length > 0, 'is-readonly': !canEdit }"
-                      @click="canEdit && openFolderManagerModal(selectedFolderPath)"
+                      :class="{
+                        'is-managed': currentFolderManagerInfo.names.length > 0 || currentFolderMyRole === 'manager',
+                        'is-editor-grant': currentFolderMyRole === 'editor',
+                        'is-readonly': !canConfigureFolderManagers,
+                      }"
+                      @click="canConfigureFolderManagers && openFolderManagerModal(selectedFolderPath)"
                     >
-                      <t-icon :name="currentFolderManagerInfo.names.length ? 'secured' : 'user-setting'" size="14px" />
-                      <span v-if="currentFolderManagerInfo.names.length">
-                        负责人：{{ currentFolderManagerInfo.names.join('、') }}
+                      <t-icon :name="currentFolderMyRole === 'editor' ? 'edit' : (currentFolderManagerInfo.names.length ? 'secured' : 'user-setting')" size="14px" />
+                      <span v-if="currentFolderMyRole === 'editor'">
+                        可编辑（需审核）{{ currentFolderManagerInfo.names.length ? `· 审：${currentFolderManagerInfo.names.join('、')}` : '' }}
                       </span>
-                      <span v-else>设置负责人</span>
+                      <span v-else-if="currentFolderManagerInfo.names.length">
+                        {{ canConfigureFolderManagers ? '管理员' : '仅查看 · 管理员' }}：{{ currentFolderManagerInfo.names.join('、') }}
+                      </span>
+                      <span v-else>设置负责人与权限</span>
                     </button>
                   </t-tooltip>
                 </nav>
@@ -3025,24 +3070,42 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     :confirm-loading="batchTagging"
     @update:visible="batchTagDialogVisible = $event" @confirm="onBatchTagConfirm" />
 
-  <!-- 设置文件夹负责人弹窗 -->
+  <!-- 设置文件夹管理员与可编辑成员弹窗 -->
   <t-dialog
     v-model:visible="folderManagerDialogVisible"
-    header="设置文件夹负责人（上传/删除审核管控）"
+    header="设置文件夹管理员与可编辑权限"
+    width="560px"
     :confirm-btn="{ content: '保存规则', loading: folderManagerSaving }"
     @confirm="saveFolderManagerModal"
   >
-    <t-form label-width="110px">
+    <t-form label-width="126px">
       <t-form-item label="目标文件夹">
         <span>{{ folderManagerTargetPath ? `/${folderManagerTargetPath}` : '根目录（整个知识库及子文件夹）' }}</span>
       </t-form-item>
-      <t-form-item label="文件夹负责人">
+      <t-form-item label="文件夹管理员">
         <t-select
           v-model="folderManagerSelectedIds"
           multiple
           filterable
           clearable
-          placeholder="选择负责该文件夹审核的人员（清空即取消管控）"
+          placeholder="负责管理并审核本目录文档（免审直接生效）"
+          style="width: 100%"
+        >
+          <t-option
+            v-for="u in folderManagerUsers"
+            :key="u.userid"
+            :value="u.userid"
+            :label="`${u.name} (${u.userid})`"
+          />
+        </t-select>
+      </t-form-item>
+      <t-form-item label="授权可编辑成员">
+        <t-select
+          v-model="folderEditorSelectedIds"
+          multiple
+          filterable
+          clearable
+          placeholder="给指定普通成员开放本目录上传/删除权（提交后需管理员审核）"
           style="width: 100%"
         >
           <t-option
@@ -3055,13 +3118,13 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
       </t-form-item>
       <t-form-item label="审核范围">
         <t-space>
-          <t-checkbox v-model="folderManagerRequireUpload">上传文档需审核录入</t-checkbox>
-          <t-checkbox v-model="folderManagerRequireDelete">删除文档需审核通过</t-checkbox>
+          <t-checkbox v-model="folderManagerRequireUpload">上传文档需管理员审核录入</t-checkbox>
+          <t-checkbox v-model="folderManagerRequireDelete">删除文档需管理员审核通过</t-checkbox>
         </t-space>
       </t-form-item>
     </t-form>
-    <div style="font-size: 12px; color: var(--td-text-color-secondary); margin-top: 8px; line-height: 1.5">
-      说明：设置负责人后，子文件夹自动继承该规则；非负责人对此目录上传或删除文档时，需由负责人前往「文档治理 → 文件夹审核」同意后才会正式录入或删除。
+    <div style="font-size: 12px; color: var(--td-text-color-secondary); margin-top: 8px; line-height: 1.6">
+      三档权限说明：① <strong>文件夹管理员</strong>可直接上传/删除并在「文档治理 → 文件夹审核」中审批；② <strong>授权可编辑成员</strong>即使仅是普通访客，在本目录也可上传/删除，但必须经管理员审核通过才生效；③ 同部门其余成员仅可查看与提问。
     </div>
   </t-dialog>
 
@@ -3134,23 +3197,30 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.15s ease;
+}
 
-  &:hover:not(.is-readonly) {
-    border-color: var(--td-brand-color);
-    color: var(--td-brand-color);
-    background: var(--td-brand-color-light);
-  }
+.doc-folder-manager-pill:hover:not(.is-readonly) {
+  border-color: var(--td-brand-color);
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-light);
+}
 
-  &.is-managed {
-    border-color: var(--td-success-color-focus);
-    background: var(--td-success-color-light);
-    color: var(--td-success-color);
-    font-weight: 500;
-  }
+.doc-folder-manager-pill.is-managed {
+  border-color: var(--td-success-color-focus);
+  background: var(--td-success-color-light);
+  color: var(--td-success-color);
+  font-weight: 500;
+}
 
-  &.is-readonly {
-    cursor: default;
-  }
+.doc-folder-manager-pill.is-editor-grant {
+  border-color: var(--td-brand-color-focus);
+  background: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+  font-weight: 500;
+}
+
+.doc-folder-manager-pill.is-readonly {
+  cursor: default;
 }
 
 </style>

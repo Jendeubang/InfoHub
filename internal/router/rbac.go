@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -453,6 +454,57 @@ func (g *rbacGuards) AuditReader() gin.HandlerFunc {
 // did not create the KB get 403 (when enforcement is on).
 func (g *rbacGuards) OwnedKBOrAdmin() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.kbCreator, g.cfg)
+}
+
+// FolderWriteOrOwnedKB 放行在该知识库中被显式授予文件夹管理员或可编辑成员的普通访客，
+// 由后续 KnowledgeHandler 精确校验目标文件夹路径并强制走审核流；无文件夹特授时完全沿用原有 OwnedKBOrAdmin + KBAccessWrite。
+func (g *rbacGuards) FolderWriteOrOwnedKB(param string) gin.HandlerFunc {
+	owned := g.OwnedKBOrAdmin()
+	writeAccess := g.KBAccessWrite(param)
+	readAccess := g.KBAccessRead(param)
+	return func(c *gin.Context) {
+		if docreview.HasAnyFolderWriteGrantInKB(c.Request.Context(), c.Param(param)) {
+			readAccess(c)
+			return
+		}
+		owned(c)
+		if c.IsAborted() {
+			return
+		}
+		writeAccess(c)
+	}
+}
+
+// FolderDeleteOrOwnedKnowledge 放行对目标文档所在文件夹拥有管理员或可编辑授权的成员，
+// 后续 DeleteKnowledge handler 中管理员直删、编辑员拦截进「文档治理」审核队列。
+func (g *rbacGuards) FolderDeleteOrOwnedKnowledge(param string) gin.HandlerFunc {
+	owned := g.OwnedKnowledgeKBOrAdmin()
+	writeAccess := g.KBAccessWriteFromKnowledgeIDParam(param)
+	readAccess := g.KBAccessReadFromKnowledgeIDParam(param)
+	return func(c *gin.Context) {
+		if docreview.CanActorDeleteKnowledgeByID(c.Request.Context(), c.Param(param)) {
+			readAccess(c)
+			return
+		}
+		owned(c)
+		if c.IsAborted() {
+			return
+		}
+		writeAccess(c)
+	}
+}
+
+// FolderBatchDeleteOrContributor 放行在任意文件夹拥有管理/编辑授权的成员进入 BatchDeleteKnowledge（handler 内逐篇强校验）。
+func (g *rbacGuards) FolderBatchDeleteOrContributor() gin.HandlerFunc {
+	contributor := g.Contributor()
+	viewer := g.Viewer()
+	return func(c *gin.Context) {
+		if docreview.IsActorAnyFolderWriter(c.Request.Context()) {
+			viewer(c)
+			return
+		}
+		contributor(c)
+	}
 }
 
 // OwnedKBOrAdminFromKbIDParam is the same matrix as OwnedKBOrAdmin but
