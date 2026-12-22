@@ -22,6 +22,8 @@ const (
 
 	MessageText  MessageType = "text"
 	MessageVoice MessageType = "voice"
+	MessageFile  MessageType = "file"
+	MessageImage MessageType = "image"
 
 	RecordKindMessage = "message"
 	RecordKindSummary = "summary"

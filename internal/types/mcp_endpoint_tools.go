@@ -24,7 +24,10 @@ const (
 	MCPEndpointToolGrepChunks         = "grep_chunks"
 	MCPEndpointToolListDocuments      = "list_documents"
 	MCPEndpointToolReadDocument       = "read_document"
-	MCPEndpointToolAsk                = "ask"
+	MCPEndpointToolListChatGroups          = "list_chat_groups"
+	MCPEndpointToolGetGroupChatHistory     = "get_group_chat_history"
+	MCPEndpointToolReadGroupChatAttachment = "read_group_chat_attachment"
+	MCPEndpointToolAsk                     = "ask"
 	MCPEndpointToolWikiSearch         = "wiki_search"
 	MCPEndpointToolWikiReadPage       = "wiki_read_page"
 	MCPEndpointToolWikiIndex          = "wiki_index"
@@ -51,6 +54,9 @@ var mcpEndpointToolCatalog = []MCPEndpointToolDefinition{
 	{Name: MCPEndpointToolGrepChunks, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolListDocuments, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolReadDocument, Group: MCPEndpointToolGroupRetrieve},
+	{Name: MCPEndpointToolListChatGroups, Group: MCPEndpointToolGroupRetrieve},
+	{Name: MCPEndpointToolGetGroupChatHistory, Group: MCPEndpointToolGroupRetrieve},
+	{Name: MCPEndpointToolReadGroupChatAttachment, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolAsk, Group: MCPEndpointToolGroupChat},
 	{Name: MCPEndpointToolWikiSearch, Group: MCPEndpointToolGroupWiki},
 	{Name: MCPEndpointToolWikiReadPage, Group: MCPEndpointToolGroupWiki},

@@ -12,6 +12,9 @@ export const WORKBUDDY_RETRIEVE_ONLY_TOOLS = [
   'grep_chunks',
   'list_documents',
   'read_document',
+  'list_chat_groups',
+  'get_group_chat_history',
+  'read_group_chat_attachment',
 ] as const
 
 /** Ready-to-copy JSON for WorkBuddy native Streamable HTTP MCP connection. */

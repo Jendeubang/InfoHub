@@ -1219,9 +1219,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		cleaner.Promote("LocalShellJobs")
 	}))
 
-	must(container.Invoke(func(srv *mcpserver.Server, auditSvc interfaces.AuditLogService) {
+	must(container.Invoke(func(srv *mcpserver.Server, auditSvc interfaces.AuditLogService, chatSvc *chatcapture.Service, docReader interfaces.DocumentReader) {
 		if srv != nil && auditSvc != nil {
 			srv.SetAuditService(auditSvc)
+		}
+		if srv != nil && chatSvc != nil {
+			srv.SetChatCaptureService(chatSvc)
+		}
+		if srv != nil && docReader != nil {
+			srv.SetDocumentReader(docReader)
 		}
 	}))
 

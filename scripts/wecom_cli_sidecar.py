@@ -13,8 +13,10 @@ Endpoints:
 """
 import base64
 import datetime as dt
+import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import shutil
 import subprocess
@@ -162,13 +164,37 @@ def extract_text_from_msg(msg: Dict[str, Any]) -> str:
     msg_type = msg.get("msg_type", "")
     if msg_type == "text":
         return str((msg.get("text") or {}).get("content", "")).strip()
+    if msg_type == "file":
+        fobj = msg.get("file") or {}
+        mid = str(fobj.get("media_id") or "").strip()
+        fname = str(fobj.get("file_name") or "未命名文件").strip()
+        if mid:
+            return f"[文件] {fname} (media_id:{mid})"
+        return f"[文件] {fname}"
+    if msg_type == "image":
+        iobj = msg.get("image") or {}
+        mid = str(iobj.get("media_id") or "").strip()
+        if mid:
+            return f"[图片] (media_id:{mid})"
+        return "[图片]"
     if msg_type == "mixed":
         chunks = []
         for item in (msg.get("mixed") or {}).get("items", []):
-            if item.get("msg_type") == "text":
+            it = item.get("msg_type")
+            if it == "text":
                 t = str((item.get("text") or {}).get("content", "")).strip()
                 if t:
                     chunks.append(t)
+            elif it == "image":
+                mid = str((item.get("image") or {}).get("media_id") or "").strip()
+                if mid:
+                    chunks.append(f"[图片] (media_id:{mid})")
+            elif it == "file":
+                fobj = item.get("file") or {}
+                mid = str(fobj.get("media_id") or "").strip()
+                fname = str(fobj.get("file_name") or "未命名文件").strip()
+                if mid:
+                    chunks.append(f"[文件] {fname} (media_id:{mid})")
         return " ".join(chunks)
     return ""
 
@@ -176,6 +202,11 @@ def extract_text_from_msg(msg: Dict[str, Any]) -> str:
 class CaptureRequest(BaseModel):
     chat_id: str
     hours: int = 24
+
+
+class MediaDownloadRequest(BaseModel):
+    media_id: str
+    file_name: str = ""
 
 
 class MeetingsFetchRequest(BaseModel):
@@ -232,6 +263,7 @@ def capture_chat(req: CaptureRequest):
 
     messages = data.get("messages") or []
     candidates = []
+    per_slot_seq: Dict[str, int] = {}
     with tempfile.TemporaryDirectory(prefix="wecom-cap-") as tmp:
         workdir = Path(tmp)
         for idx, msg in enumerate(messages, start=1):
@@ -257,13 +289,38 @@ def capture_chat(req: CaptureRequest):
                 except Exception:
                     asr_text = ""
 
+            msg_type = str(msg.get("msg_type") or "").strip()
+            send_time_s = str(msg.get("send_time") or "")
+            sender_s = str(msg.get("user_name") or msg.get("sender") or "")
             created_at = _normalize_send_time_rfc3339(msg.get("send_time") or msg.get("msgtime") or msg.get("create_time"))
+            cand_type = "text"
+            stable_mid = str(msg.get("msgid") or "").strip()
+            slot_key = f"{chat_id}|{send_time_s}|{sender_s}|{msg_type}"
+            slot_idx = per_slot_seq.get(slot_key, 0) + 1
+            per_slot_seq[slot_key] = slot_idx
+            if is_voice:
+                cand_type = "voice"
+            elif msg_type == "file":
+                cand_type = "file"
+                fname = str((msg.get("file") or {}).get("file_name") or "").strip()
+                if not stable_mid:
+                    h = hashlib.sha256(f"{slot_key}|{fname}|{slot_idx}".encode("utf-8")).hexdigest()[:24]
+                    stable_mid = f"file-{h}"
+            elif msg_type == "image":
+                cand_type = "image"
+                if not stable_mid:
+                    h = hashlib.sha256(f"{slot_key}|{slot_idx}".encode("utf-8")).hexdigest()[:24]
+                    stable_mid = f"img-{h}"
+            elif msg_type == "mixed":
+                if not stable_mid:
+                    h = hashlib.sha256(f"{slot_key}|{slot_idx}".encode("utf-8")).hexdigest()[:24]
+                    stable_mid = f"mixed-{h}"
             cand = {
-                "msgid": str(msg.get("msgid") or f"{chat_id}-{msg.get('send_time', '')}-{idx}"),
+                "msgid": stable_mid or f"{chat_id}-{send_time_s}-{idx}",
                 "group_id": chat_id,
-                "sender": str(msg.get("user_name") or msg.get("sender") or ""),
-                "send_time": str(msg.get("send_time") or ""),
-                "message_type": "voice" if is_voice else "text",
+                "sender": sender_s,
+                "send_time": send_time_s,
+                "message_type": cand_type,
                 "text": text[:2000],
                 "asr_text": asr_text[:2000],
             }
@@ -271,6 +328,75 @@ def capture_chat(req: CaptureRequest):
                 cand["created_at"] = created_at
             candidates.append(cand)
     return {"ok": True, "window": f"{begin_s} ~ {end_s}", "messages": candidates}
+
+
+@app.post("/media/download", dependencies=[Depends(verify_bearer)])
+def download_media(req: MediaDownloadRequest):
+    """Download a WeCom chat file or image by media_id (bounded size, isolated temp dir)."""
+    media_id = req.media_id.strip()
+    if not media_id:
+        return {"ok": False, "error": "missing_media_id"}
+    max_bytes = max(1, int(os.getenv("WECOM_CHAT_MEDIA_MAX_MB", "25"))) * 1024 * 1024
+    try:
+        with tempfile.TemporaryDirectory(prefix="wecom-media-") as tmp:
+            workdir = Path(tmp)
+            resp_file = workdir / "resp.json"
+            run_wecom_cli([
+                "message", "files", "get",
+                "--media-id", media_id,
+                "--output-dir", str(workdir),
+                "-o", str(resp_file),
+            ], timeout=120)
+            if not resp_file.exists():
+                return {"ok": False, "error": "media_resp_missing"}
+            meta = json.loads(resp_file.read_text(encoding="utf-8"))
+            media_item = meta.get("media_item") or {}
+            fp_raw = str(media_item.get("file_path") or "").replace("\\\\?\\", "").strip()
+            fp = Path(fp_raw) if fp_raw else None
+            if not fp or not fp.is_file():
+                # Fallback 1: pick the single downloaded non-resp file in workdir
+                others = [p for p in workdir.iterdir() if p.is_file() and p.name != "resp.json"]
+                fp = others[0] if others else None
+
+            raw_bytes: Optional[bytes] = None
+            resolved_name = (req.file_name or "").strip() or str(media_item.get("file_name") or "").strip()
+            if fp and fp.is_file():
+                size = fp.stat().st_size
+                if size > max_bytes:
+                    return {"ok": False, "error": "file_too_large", "size": size, "max_bytes": max_bytes}
+                raw_bytes = fp.read_bytes()
+                if not resolved_name:
+                    resolved_name = fp.name
+            else:
+                # Fallback 2: small text/Markdown files are returned inline by `wecom-cli` under media_item.content
+                inline = media_item.get("content")
+                inline_text = ""
+                if isinstance(inline, dict):
+                    inline_text = str(inline.get("content") or inline.get("text") or inline.get("data") or "")
+                elif isinstance(inline, str):
+                    inline_text = inline
+                if inline_text:
+                    raw_bytes = inline_text.encode("utf-8")
+                    if len(raw_bytes) > max_bytes:
+                        return {"ok": False, "error": "file_too_large", "size": len(raw_bytes), "max_bytes": max_bytes}
+
+            if raw_bytes is None:
+                return {"ok": False, "error": "downloaded_file_not_found"}
+            file_name = resolved_name or "attachment.txt"
+            mime_type, _ = mimetypes.guess_type(file_name)
+            if not mime_type and fp:
+                mime_type, _ = mimetypes.guess_type(fp.name)
+            if not mime_type:
+                mime_type = "text/plain; charset=utf-8" if not fp else "application/octet-stream"
+            return {
+                "ok": True,
+                "file_name": file_name,
+                "mime_type": mime_type,
+                "size": len(raw_bytes),
+                "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
+            }
+    except Exception as exc:
+        return {"ok": False, "error": "media_download_failed", "detail": str(exc)}
 
 
 @app.post("/meetings/fetch", dependencies=[Depends(verify_bearer)])

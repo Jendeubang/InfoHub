@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -139,6 +140,11 @@ func (s *Service) RollupGroupArchives(
 		sensitivity, _ = types.FailClosedSensitivityLevel(string(gcfg.SensitivityLevel))
 	}
 
+	if !since.IsZero() {
+		loc := archiveLocation()
+		localSince := since.In(loc)
+		since = time.Date(localSince.Year(), localSince.Month(), localSince.Day(), 0, 0, 0, 0, loc)
+	}
 	rawMsgs, err := s.store.ListGroupMessagesSince(ctx, tenantID, gcfg.ChatID, since)
 	if err != nil {
 		return nil, err
@@ -508,16 +514,27 @@ func (s *Service) buildHigherPeriodMarkdown(
 	return b.String()
 }
 
+var ephemeralMediaIDRE = regexp.MustCompile(`\s*\(media_id:[A-Za-z0-9_\-=+/]+\)`)
+
+func stripEphemeralMediaID(raw string) string {
+	return strings.TrimSpace(ephemeralMediaIDRE.ReplaceAllString(raw, ""))
+}
+
 func buildDeterministicDailyDigest(groupName, chatID, dayKey string, messages []Candidate) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s 关键对话记录（%s）\n\n", dayKey, groupName)
 	loc := archiveLocation()
 	for _, m := range messages {
 		tag := "文字"
-		body := strings.TrimSpace(m.Text)
-		if m.MessageType == MessageVoice {
+		body := stripEphemeralMediaID(m.Text)
+		switch m.MessageType {
+		case MessageVoice:
 			tag = "语音转写"
 			body = strings.TrimSpace(m.ASRText)
+		case MessageFile:
+			tag = "文件"
+		case MessageImage:
+			tag = "图片"
 		}
 		sender := strings.TrimSpace(m.Sender)
 		if sender == "" {
@@ -577,7 +594,7 @@ func hashDailyMessages(groupName, dayKey string, msgs []Candidate) string {
 	h.Write([]byte("daily|v1|" + groupName + "|" + dayKey + "|"))
 	for _, m := range msgs {
 		h.Write([]byte(m.MsgID + "|" + m.Sender + "|" + string(m.MessageType) + "|" +
-			strings.TrimSpace(m.Text) + "|" + strings.TrimSpace(m.ASRText) + "\n"))
+			stripEphemeralMediaID(m.Text) + "|" + strings.TrimSpace(m.ASRText) + "\n"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

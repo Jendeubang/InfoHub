@@ -2,6 +2,8 @@ package types
 
 import (
 	"context"
+	"net"
+	"net/url"
 	"strings"
 	"sync"
 )
@@ -83,10 +85,47 @@ func MaxSensitivityLevel(levels ...SensitivityLevel) SensitivityLevel {
 	return maxLv
 }
 
-// IsLocalModel 唯一本地模型池白名单判定：仅显式标记 Source==ModelSourceLocal 的模型
-// 视为本地模型；remote/aliyun/zhipu/未知/空值均按远端处理（fail-closed）。
+// IsLocalModel 唯一本地模型池白名单判定：
+//  1. 显式标记 Source==ModelSourceLocal（如 Ollama）的模型；
+//  2. 或走 OpenAI 兼容协议（Source==ModelSourceRemote）但 BaseURL 严格指向本机回环/
+//     容器宿主机内网地址（localhost / 127.0.0.1 / ::1 / host.docker.internal）的自托管模型
+//     （如云主机本机部署的 /opt/infohub-embed bge-small-zh-v1.5）。
+//
+// 任何外部域名或非回环 IP 一律按远端云模型处理（fail-closed）。
 func IsLocalModel(m *Model) bool {
-	return m != nil && m.Source == ModelSourceLocal
+	if m == nil {
+		return false
+	}
+	if m.Source == ModelSourceLocal {
+		return true
+	}
+	return isLoopbackModelBaseURL(m.Parameters.BaseURL)
+}
+
+func isLoopbackModelBaseURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || host == "host.docker.internal" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
 }
 
 // HybridRoutingState 保存单次请求的两阶段敏感级别与路由状态（请求级局部对象，绝不跨请求共享）。

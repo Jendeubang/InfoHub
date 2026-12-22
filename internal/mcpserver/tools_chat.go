@@ -1,0 +1,554 @@
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
+	"github.com/Tencent/WeKnora/internal/extension/retrieval"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/mark3labs/mcp-go/mcp"
+)
+
+const (
+	chatQueryDefaultDays        = 7
+	chatQueryMaxDays            = 365
+	chatQueryDefaultMaxMessages = 200
+	chatQueryMaxRawMessages     = 400
+	chatQueryAutoRawMaxDays     = 14
+	chatQueryLiveSyncTimeout    = 12 * time.Second
+)
+
+var shanghaiLoc = loadShanghaiLocation()
+
+func loadShanghaiLocation() *time.Location {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		return time.FixedZone("CST", 8*3600)
+	}
+	return loc
+}
+
+func listChatGroupsTool() mcp.Tool {
+	return mcp.NewTool(types.MCPEndpointToolListChatGroups,
+		mcp.WithDescription("List enterprise WeChat groups enabled for chat capture that this endpoint is "+
+			"authorized to read, together with each group's chat_id, name, target knowledge base, total captured "+
+			"message count, and earliest/latest captured timestamps. Call this first when asked to summarize "+
+			"a WeChat group chat so you know the exact group name and available history span."),
+		mcp.WithString("keyword", mcp.Description("Optional substring to filter group names (case-insensitive)")),
+		readOnlyEndpointAnnotations(),
+	)
+}
+
+func getGroupChatHistoryTool() mcp.Tool {
+	return mcp.NewTool(types.MCPEndpointToolGetGroupChatHistory,
+		mcp.WithDescription("Retrieve enterprise WeChat group chat records for an exact time window "+
+			"(1 day, 3 days, 7 days, 30 days, or custom start_date/end_date) for accurate summarization. "+
+			"Supports live incremental sync from WeCom for recent windows (<=7 days) plus unlimited historical "+
+			"records stored in the database. For short windows (<=14 days and <=200 messages) returns exact "+
+			"chronological raw messages (text + voice ASR); for long windows (e.g. 30 days) automatically returns "+
+			"layered daily summaries plus the latest unarchived messages so nothing is missed."),
+		mcp.WithString("group", mcp.Required(),
+			mcp.Description("Group name (exact or fuzzy, e.g. 'AI技术开发' or 'AI技术开发群') or exact chat_id")),
+		mcp.WithNumber("days",
+			mcp.Description("Relative lookback window in days (e.g. 1, 3, 7, 30; max 365). Default 7 when "+
+				"hours, start_date, and end_date are all omitted.")),
+		mcp.WithNumber("hours",
+			mcp.Description("Optional relative lookback window in hours (e.g. 6, 12, 24, 72). Takes precedence "+
+				"over days when supplied.")),
+		mcp.WithString("start_date",
+			mcp.Description("Optional inclusive start date/time in Asia/Shanghai (YYYY-MM-DD or RFC3339). "+
+				"Overrides days/hours when supplied.")),
+		mcp.WithString("end_date",
+			mcp.Description("Optional inclusive end date/time in Asia/Shanghai (YYYY-MM-DD or RFC3339). "+
+				"Defaults to current time if start_date is supplied without end_date.")),
+		mcp.WithString("mode",
+			mcp.Description("Output granularity: 'auto' (default: raw messages for short windows, layered daily "+
+				"summaries + recent raw messages for long/heavy windows), 'raw' (force chronological messages), "+
+				"or 'summary' (force daily/weekly archive summaries)."),
+			mcp.Enum("auto", "raw", "summary")),
+		mcp.WithBoolean("live_sync",
+			mcp.Description("When true (default) and the queried window touches the last 7 days, pull latest "+
+				"delta messages from WeCom before reading so brand-new messages are included.")),
+		mcp.WithNumber("max_messages",
+			mcp.Description("Maximum raw messages to return in raw/auto mode (default 200, max 400).")),
+		readOnlyEndpointAnnotations(),
+	)
+}
+
+type chatGroupSummary struct {
+	ChatID            string `json:"chat_id"`
+	GroupName         string `json:"group_name"`
+	TargetKBID        string `json:"target_kb_id"`
+	TargetKBName      string `json:"target_kb_name,omitempty"`
+	SensitivityLevel  string `json:"sensitivity_level,omitempty"`
+	MessageCount      int64  `json:"message_count"`
+	EarliestMessageAt string `json:"earliest_message_at,omitempty"`
+	LatestMessageAt   string `json:"latest_message_at,omitempty"`
+}
+
+func (s *Server) allowedKnowledgeBaseMap(ctx context.Context, ep *types.MCPEndpoint) (map[string]*types.KnowledgeBase, error) {
+	kbs, err := s.allowedKnowledgeBases(ctx, ep)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]*types.KnowledgeBase, len(kbs))
+	for _, kb := range kbs {
+		if kb != nil {
+			m[kb.ID] = kb
+		}
+	}
+	return m, nil
+}
+
+func (s *Server) handleListChatGroups(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ep, err := endpointFromContext(ctx)
+	if err != nil {
+		return mcp.NewToolResultError("unauthorized"), nil
+	}
+	if s.chatCaptureSvc == nil || s.chatCaptureSvc.Store() == nil {
+		return mcp.NewToolResultError("chat capture service is not enabled on this server"), nil
+	}
+	allowedKBs, err := s.allowedKnowledgeBaseMap(ctx, ep)
+	if err != nil {
+		return mcp.NewToolResultErrorFromErr("failed to resolve allowed knowledge bases", err), nil
+	}
+	configs, err := s.chatCaptureSvc.Store().ListGroupConfigs(ctx, ep.TenantID, true)
+	if err != nil {
+		return mcp.NewToolResultErrorFromErr("failed to list chat groups", err), nil
+	}
+
+	keyword := normalizeGroupToken(req.GetString("keyword", ""))
+	visible := make([]chatcapture.GroupConfig, 0, len(configs))
+	chatIDs := make([]string, 0, len(configs))
+	for _, cfg := range configs {
+		if _, ok := allowedKBs[cfg.TargetKBID]; !ok {
+			continue
+		}
+		if keyword != "" &&
+			!strings.Contains(normalizeGroupToken(cfg.GroupName), keyword) &&
+			!strings.Contains(strings.ToLower(cfg.ChatID), keyword) {
+			continue
+		}
+		visible = append(visible, cfg)
+		chatIDs = append(chatIDs, cfg.ChatID)
+	}
+
+	stats, err := s.chatCaptureSvc.Store().GetGroupMessageStats(ctx, ep.TenantID, chatIDs)
+	if err != nil {
+		return mcp.NewToolResultErrorFromErr("failed to load group message stats", err), nil
+	}
+
+	out := make([]chatGroupSummary, 0, len(visible))
+	for _, cfg := range visible {
+		item := chatGroupSummary{
+			ChatID:           cfg.ChatID,
+			GroupName:        firstNonEmpty(cfg.GroupName, cfg.ChatID),
+			TargetKBID:       cfg.TargetKBID,
+			SensitivityLevel: string(cfg.SensitivityLevel),
+		}
+		if kb := allowedKBs[cfg.TargetKBID]; kb != nil {
+			item.TargetKBName = kb.Name
+		}
+		if st, ok := stats[cfg.ChatID]; ok {
+			item.MessageCount = st.MessageCount
+			if !st.EarliestAt.IsZero() {
+				item.EarliestMessageAt = st.EarliestAt.In(shanghaiLoc).Format("2006-01-02 15:04:05")
+			}
+			if !st.LatestAt.IsZero() {
+				item.LatestMessageAt = st.LatestAt.In(shanghaiLoc).Format("2006-01-02 15:04:05")
+			}
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].MessageCount != out[j].MessageCount {
+			return out[i].MessageCount > out[j].MessageCount
+		}
+		return out[i].GroupName < out[j].GroupName
+	})
+
+	return jsonResult(map[string]any{
+		"groups": out,
+		"total":  len(out),
+		"hint":   "Use get_group_chat_history(group=..., days=1|3|7|30 or start_date/end_date) to retrieve exact records for summarization.",
+	})
+}
+
+func (s *Server) handleGetGroupChatHistory(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ep, err := endpointFromContext(ctx)
+	if err != nil {
+		return mcp.NewToolResultError("unauthorized"), nil
+	}
+	if s.chatCaptureSvc == nil || s.chatCaptureSvc.Store() == nil {
+		return mcp.NewToolResultError("chat capture service is not enabled on this server"), nil
+	}
+	groupQuery, err := req.RequireString("group")
+	if err != nil || strings.TrimSpace(groupQuery) == "" {
+		return mcp.NewToolResultError("group is required (pass a group name or chat_id; call list_chat_groups to see available groups)"), nil
+	}
+
+	allowedKBs, err := s.allowedKnowledgeBaseMap(ctx, ep)
+	if err != nil {
+		return mcp.NewToolResultErrorFromErr("failed to resolve allowed knowledge bases", err), nil
+	}
+	allConfigs, err := s.chatCaptureSvc.Store().ListGroupConfigs(ctx, ep.TenantID, true)
+	if err != nil {
+		return mcp.NewToolResultErrorFromErr("failed to list chat groups", err), nil
+	}
+
+	matched, permDeniedKB := resolveChatGroup(allConfigs, allowedKBs, groupQuery)
+	if permDeniedKB != "" {
+		retrieval.MarkPermissionDenied(ctx, permDeniedKB)
+		return mcp.NewToolResultError("permission denied: 当前账号无权访问该群聊所属涉密知识库，请联系部门管理员授权"), nil
+	}
+	if matched == nil {
+		names := make([]string, 0, len(allConfigs))
+		for _, cfg := range allConfigs {
+			if _, ok := allowedKBs[cfg.TargetKBID]; ok {
+				names = append(names, firstNonEmpty(cfg.GroupName, cfg.ChatID))
+			}
+		}
+		if len(names) == 0 {
+			return mcp.NewToolResultErrorf("未找到名为 %q 的已接入群聊，且当前账号下暂无可用群聊沉淀配置", strings.TrimSpace(groupQuery)), nil
+		}
+		return mcp.NewToolResultErrorf("未找到名为 %q 的群聊。当前可查群聊：%s", strings.TrimSpace(groupQuery), strings.Join(names, "、")), nil
+	}
+
+	now := time.Now().In(shanghaiLoc)
+	startTime, endTime, rangeLabel, err := resolveChatTimeRange(req, now)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(req.GetString("mode", "auto")))
+	if mode == "" {
+		mode = "auto"
+	}
+	if mode != "auto" && mode != "raw" && mode != "summary" {
+		return mcp.NewToolResultErrorf("invalid mode %q: must be auto, raw, or summary", mode), nil
+	}
+
+	maxMessages := req.GetInt("max_messages", chatQueryDefaultMaxMessages)
+	if maxMessages <= 0 {
+		maxMessages = chatQueryDefaultMaxMessages
+	}
+	if maxMessages > chatQueryMaxRawMessages {
+		maxMessages = chatQueryMaxRawMessages
+	}
+
+	liveSync := true
+	if _, supplied := req.GetArguments()["live_sync"]; supplied {
+		liveSync = req.GetBool("live_sync", true)
+	}
+
+	liveSyncStatus := "skipped"
+	if liveSync && endTime.After(now.Add(-7*24*time.Hour)) {
+		pullHours := int(math.Ceil(now.Sub(startTime).Hours())) + 1
+		if pullHours < 2 {
+			pullHours = 2
+		}
+		if pullHours > 160 {
+			pullHours = 160
+		}
+		if s.shouldRunLiveSync(ep.TenantID, matched.ChatID, pullHours) {
+			syncCtx, cancel := context.WithTimeout(ctx, chatQueryLiveSyncTimeout)
+			created, syncErr := s.chatCaptureSvc.SyncGroupLive(syncCtx, ep.TenantID, matched.ChatID, pullHours)
+			cancel()
+			if syncErr != nil {
+				liveSyncStatus = "fallback_db_only (" + syncErr.Error() + ")"
+			} else {
+				s.markLiveSyncDone(ep.TenantID, matched.ChatID, pullHours)
+				liveSyncStatus = fmt.Sprintf("synced (+%d new)", created)
+			}
+		} else {
+			liveSyncStatus = "recent_cache_hit"
+		}
+	} else if !liveSync {
+		liveSyncStatus = "disabled_by_caller"
+	} else {
+		liveSyncStatus = "skipped_historical_range"
+	}
+
+	store := s.chatCaptureSvc.Store()
+	statsMap, _ := store.GetGroupMessageStats(ctx, ep.TenantID, []string{matched.ChatID})
+	stats := statsMap[matched.ChatID]
+
+	spanDays := endTime.Sub(startTime).Hours() / 24.0
+	rawMsgs, totalInRange, err := store.ListGroupMessagesBetween(ctx, ep.TenantID, matched.ChatID, startTime, endTime, maxMessages)
+	if err != nil {
+		return mcp.NewToolResultErrorFromErr("failed to query group chat messages", err), nil
+	}
+
+	useLayeredSummary := false
+	switch mode {
+	case "summary":
+		useLayeredSummary = true
+	case "raw":
+		useLayeredSummary = false
+	default: // auto
+		if spanDays > chatQueryAutoRawMaxDays || totalInRange > int64(maxMessages) {
+			useLayeredSummary = true
+		}
+	}
+
+	groupName := firstNonEmpty(matched.GroupName, matched.ChatID)
+	var b strings.Builder
+	fmt.Fprintf(&b, "# 群聊记录：%s\n", groupName)
+	fmt.Fprintf(&b, "- **群 ID**：`%s`\n", matched.ChatID)
+	fmt.Fprintf(&b, "- **查询时间段**：%s ~ %s（%s）\n",
+		startTime.In(shanghaiLoc).Format("2006-01-02 15:04"),
+		endTime.In(shanghaiLoc).Format("2006-01-02 15:04"),
+		rangeLabel)
+	fmt.Fprintf(&b, "- **实时增量同步**：%s\n", liveSyncStatus)
+	fmt.Fprintf(&b, "- **区间有效消息数**：%d 条\n", totalInRange)
+	if stats.MessageCount > 0 {
+		fmt.Fprintf(&b, "- **数据库已收录覆盖范围**：%s ~ %s（累计 %d 条）\n",
+			stats.EarliestAt.In(shanghaiLoc).Format("2006-01-02 15:04"),
+			stats.LatestAt.In(shanghaiLoc).Format("2006-01-02 15:04"),
+			stats.MessageCount)
+		if startTime.Before(stats.EarliestAt.Add(-time.Hour)) {
+			fmt.Fprintf(&b, "- **覆盖边界提醒**：系统自 %s 开始收录该群记录，此前日期暂无历史存档；总结时请如实说明实际覆盖日期，切勿臆造。\n",
+				stats.EarliestAt.In(shanghaiLoc).Format("2006-01-02"))
+		}
+	}
+
+	if totalInRange == 0 {
+		b.WriteString("\n该时间段内暂无有效群聊记录（系统已自动过滤「收到/好的/OK」等无实质内容水聊）。\n")
+		return mcp.NewToolResultText(b.String()), nil
+	}
+
+	if useLayeredSummary {
+		startKey := startTime.In(shanghaiLoc).Format("2006-01-02")
+		endKey := endTime.In(shanghaiLoc).Format("2006-01-02")
+		archives, archErr := store.ListPeriodArchivesBetween(ctx, ep.TenantID, matched.ChatID, chatcapture.PeriodDaily, startKey, endKey)
+		if archErr == nil && len(archives) > 0 {
+			fmt.Fprintf(&b, "- **返回模式**：分层汇总（共 %d 篇按日归档摘要 + 最新未归档原文）\n\n", len(archives))
+			latestArchivedDay := ""
+			for _, arch := range archives {
+				if arch.PeriodKey > latestArchivedDay {
+					latestArchivedDay = arch.PeriodKey
+				}
+				fmt.Fprintf(&b, "## [%s] 日报摘要（%d 条消息）\n%s\n\n", arch.PeriodKey, arch.SourceCount, strings.TrimSpace(arch.SummaryMarkdown))
+			}
+			// 补上最新归档日之后（或当天归档更新之后）可能新产生的未归档原文消息。
+			var tailSince time.Time
+			if latestArchivedDay != "" {
+				if parsed, pErr := time.ParseInLocation("2006-01-02", latestArchivedDay, shanghaiLoc); pErr == nil {
+					tailSince = parsed.Add(24 * time.Hour)
+				}
+			}
+			if !tailSince.IsZero() && tailSince.Before(endTime) {
+				tailMsgs, _, tErr := store.ListGroupMessagesBetween(ctx, ep.TenantID, matched.ChatID, tailSince, endTime, 100)
+				if tErr == nil && len(tailMsgs) > 0 {
+					fmt.Fprintf(&b, "## 最新未归档消息（%d 条）\n", len(tailMsgs))
+					writeRawMessages(&b, tailMsgs)
+				}
+			}
+			return mcp.NewToolResultText(b.String()), nil
+		}
+		// 若无按日归档，则优雅降级返回原始消息列表（受 maxMessages 保护）。
+	}
+
+	participants := collectParticipants(rawMsgs)
+	if len(participants) > 0 {
+		fmt.Fprintf(&b, "- **主要参与人**：%s\n", strings.Join(participants, "、"))
+	}
+	fmt.Fprintf(&b, "- **返回模式**：精确逐条原始记录（展示 %d / %d 条）\n\n", len(rawMsgs), totalInRange)
+	if totalInRange > int64(len(rawMsgs)) {
+		fmt.Fprintf(&b, "> 提示：该时间段共有 %d 条消息，当前按时间顺序展示前 %d 条。如需完整长周期回顾，可改用 `mode=\"summary\"` 或缩小时间段分段查询。\n\n",
+			totalInRange, len(rawMsgs))
+	}
+	b.WriteString("## 聊天记录明细（按时间升序）\n")
+	writeRawMessages(&b, rawMsgs)
+	if hasAttachmentMessages(rawMsgs) {
+		b.WriteString("\n> 提示：以上记录包含群聊文件或图片（带有 `media_id:`）。如需读取并总结具体文档或图片内容，请调用 `read_group_chat_attachment(group=..., media_id=...)` 或传入 `file_name`。\n")
+	}
+	return mcp.NewToolResultText(b.String()), nil
+}
+
+func writeRawMessages(b *strings.Builder, msgs []chatcapture.Candidate) {
+	for _, m := range msgs {
+		ts := m.CreatedAt.In(shanghaiLoc).Format("2006-01-02 15:04")
+		sender := strings.TrimSpace(m.Sender)
+		if sender == "" {
+			sender = "未知成员"
+		}
+		content := strings.TrimSpace(m.Text)
+		if m.MessageType == chatcapture.MessageVoice {
+			asr := strings.TrimSpace(m.ASRText)
+			if asr != "" {
+				content = "[语音转写] " + asr
+			} else if content == "" {
+				content = "[语音消息（待转写）]"
+			}
+		}
+		content = strings.ReplaceAll(content, "\r\n", "\n")
+		content = strings.ReplaceAll(content, "\n", " / ")
+		fmt.Fprintf(b, "- [%s] **%s**：%s\n", ts, sender, content)
+	}
+}
+
+func collectParticipants(msgs []chatcapture.Candidate) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0, 8)
+	for _, m := range msgs {
+		s := strings.TrimSpace(m.Sender)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizeGroupToken(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.Trim(s, "「」『』\"'“”《》[]()（）")
+	for _, suffix := range []string{"群聊", "微信群", "企微群", "群"} {
+		if strings.HasSuffix(s, suffix) && len([]rune(s)) > len([]rune(suffix))+1 {
+			s = strings.TrimSuffix(s, suffix)
+			break
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+// resolveChatGroup matches by exact chat_id, exact group_name, or normalized substring.
+// If a matching group exists in the tenant but belongs to a KB outside allowedKBs,
+// permDeniedKB is returned so callers get an explicit permission denial and audit entry.
+func resolveChatGroup(
+	all []chatcapture.GroupConfig,
+	allowedKBs map[string]*types.KnowledgeBase,
+	selector string,
+) (matched *chatcapture.GroupConfig, permDeniedKB string) {
+	raw := strings.TrimSpace(selector)
+	norm := normalizeGroupToken(raw)
+
+	matchPass := func(fn func(cfg chatcapture.GroupConfig) bool) (*chatcapture.GroupConfig, string) {
+		var deniedKB string
+		for i := range all {
+			cfg := all[i]
+			if !fn(cfg) {
+				continue
+			}
+			if _, ok := allowedKBs[cfg.TargetKBID]; ok {
+				cp := cfg
+				return &cp, ""
+			}
+			if deniedKB == "" {
+				deniedKB = cfg.TargetKBID
+			}
+		}
+		return nil, deniedKB
+	}
+
+	// 1. Exact chat_id
+	if m, d := matchPass(func(c chatcapture.GroupConfig) bool { return c.ChatID == raw }); m != nil || d != "" {
+		return m, d
+	}
+	// 2. Exact normalized group name
+	if norm != "" {
+		if m, d := matchPass(func(c chatcapture.GroupConfig) bool { return normalizeGroupToken(c.GroupName) == norm }); m != nil || d != "" {
+			return m, d
+		}
+		// 3. Substring match on normalized group name
+		if m, d := matchPass(func(c chatcapture.GroupConfig) bool {
+			gn := normalizeGroupToken(c.GroupName)
+			return gn != "" && (strings.Contains(gn, norm) || strings.Contains(norm, gn))
+		}); m != nil || d != "" {
+			return m, d
+		}
+	}
+	return nil, ""
+}
+
+func resolveChatTimeRange(req mcp.CallToolRequest, now time.Time) (time.Time, time.Time, string, error) {
+	startStr := strings.TrimSpace(req.GetString("start_date", ""))
+	endStr := strings.TrimSpace(req.GetString("end_date", ""))
+	if startStr != "" || endStr != "" {
+		var start, end time.Time
+		var err error
+		if startStr != "" {
+			start, err = parseDateOrTime(startStr, false)
+			if err != nil {
+				return time.Time{}, time.Time{}, "", fmt.Errorf("invalid start_date %q (expected YYYY-MM-DD or RFC3339)", startStr)
+			}
+		}
+		if endStr != "" {
+			end, err = parseDateOrTime(endStr, true)
+			if err != nil {
+				return time.Time{}, time.Time{}, "", fmt.Errorf("invalid end_date %q (expected YYYY-MM-DD or RFC3339)", endStr)
+			}
+		} else {
+			end = now
+		}
+		if start.IsZero() {
+			start = end.Add(-chatQueryDefaultDays * 24 * time.Hour)
+		}
+		if end.Before(start) {
+			return time.Time{}, time.Time{}, "", fmt.Errorf("end_date (%s) must not be before start_date (%s)", endStr, startStr)
+		}
+		if end.Sub(start) > chatQueryMaxDays*24*time.Hour {
+			return time.Time{}, time.Time{}, "", fmt.Errorf("date range exceeds maximum %d days", chatQueryMaxDays)
+		}
+		return start, end, "自定义时间段", nil
+	}
+
+	if _, hasHours := req.GetArguments()["hours"]; hasHours {
+		hours := req.GetFloat("hours", 0)
+		if hours <= 0 || hours > chatQueryMaxDays*24 {
+			return time.Time{}, time.Time{}, "", fmt.Errorf("hours must be between 1 and %d", chatQueryMaxDays*24)
+		}
+		dur := time.Duration(hours * float64(time.Hour))
+		return now.Add(-dur), now, fmt.Sprintf("近 %.0f 小时", hours), nil
+	}
+
+	days := req.GetFloat("days", chatQueryDefaultDays)
+	if days <= 0 || days > chatQueryMaxDays {
+		return time.Time{}, time.Time{}, "", fmt.Errorf("days must be between 1 and %d", chatQueryMaxDays)
+	}
+	dur := time.Duration(days * 24 * float64(time.Hour))
+	label := fmt.Sprintf("近 %.0f 天", days)
+	if days != math.Trunc(days) {
+		label = fmt.Sprintf("近 %.1f 天", days)
+	}
+	return now.Add(-dur), now, label, nil
+}
+
+func parseDateOrTime(raw string, endOfDay bool) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.In(shanghaiLoc), nil
+	}
+	if t, err := time.ParseInLocation("2006-01-02 15:04:05", raw, shanghaiLoc); err == nil {
+		return t, nil
+	}
+	if t, err := time.ParseInLocation("2006-01-02 15:04", raw, shanghaiLoc); err == nil {
+		return t, nil
+	}
+	if t, err := time.ParseInLocation("2006-01-02", raw, shanghaiLoc); err == nil {
+		if endOfDay {
+			return time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 999999999, shanghaiLoc), nil
+		}
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("unrecognized date format")
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ratelimit"
@@ -58,11 +59,15 @@ type Server struct {
 	storageResolver  interfaces.StorageBackendResolver
 	endpointRepo     interfaces.MCPEndpointRepository
 	auditService     interfaces.AuditLogService
+	chatCaptureSvc   *chatcapture.Service
+	documentReader   interfaces.DocumentReader
 	db               *gorm.DB
 	cfg              *config.Config
 
-	limiter   *ratelimit.Limiter
-	lastTouch sync.Map // endpoint id -> time.Time of the last last_used_at write
+	limiter             *ratelimit.Limiter
+	lastTouch           sync.Map // endpoint id -> time.Time of the last last_used_at write
+	groupLiveSyncRecord sync.Map // tenant|chat -> liveSyncEntry (15s cooldown per group)
+	attachmentMsgCache  sync.Map // tenant|chat|msgid|file -> cachedAttachmentDownload (30m TTL)
 
 	mcp     *server.MCPServer
 	handler http.Handler
@@ -137,11 +142,28 @@ func (s *Server) SetAuditService(svc interfaces.AuditLogService) {
 	s.auditService = svc
 }
 
+// SetChatCaptureService attaches the WeCom group-chat capture service so MCP
+// clients can list authorized groups and read exact time-range chat history.
+func (s *Server) SetChatCaptureService(svc *chatcapture.Service) {
+	s.chatCaptureSvc = svc
+}
+
+// SetDocumentReader attaches the DocumentReader (DocReader gRPC / OCR) so MCP
+// clients can read and summarize files and images shared inside WeCom groups.
+func (s *Server) SetDocumentReader(reader interfaces.DocumentReader) {
+	s.documentReader = reader
+}
+
 const serverInstructions = "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope, " +
 	"then use search_knowledge for semantic questions, grep_chunks for exact keywords, read_document to read " +
-	"a whole document, and ask to get a synthesized answer with citations. Wiki tools browse the generated " +
-	"wiki when a knowledge base has one. Write tools (add/update/delete_document) exist only on endpoints " +
-	"that enabled them."
+	"a whole document, and ask to get a synthesized answer with citations. For enterprise WeChat group chat " +
+	"summaries over any time window (1 day, 3 days, 7 days, 1 month, or custom start_date/end_date), ALWAYS " +
+	"call list_chat_groups and get_group_chat_history instead of semantic search so no messages are missed. " +
+	"When users ask to read or summarize files (Word/PPT/Excel/PDF/HTML/Markdown) or images/screenshots " +
+	"shared in a WeChat group chat, ALWAYS call read_group_chat_attachment (with group and optional file_name " +
+	"or media_id) to extract full document text or OCR text and summarize it accurately. " +
+	"Wiki tools browse the generated wiki when a knowledge base has one. Write tools (add/update/delete_document) " +
+	"exist only on endpoints that enabled them."
 
 // endpointFromContext returns the endpoint authenticated for this call.
 func endpointFromContext(ctx context.Context) (*types.MCPEndpoint, error) {
@@ -286,6 +308,9 @@ func (s *Server) toolCatalog() []server.ServerTool {
 		{Tool: grepChunksTool(), Handler: s.handleGrepChunks},
 		{Tool: listDocumentsTool(), Handler: s.handleListDocuments},
 		{Tool: readDocumentTool(), Handler: s.handleReadDocument},
+		{Tool: listChatGroupsTool(), Handler: s.handleListChatGroups},
+		{Tool: getGroupChatHistoryTool(), Handler: s.handleGetGroupChatHistory},
+		{Tool: readGroupChatAttachmentTool(), Handler: s.handleReadGroupChatAttachment},
 		{Tool: askTool(), Handler: s.handleAsk},
 		{Tool: wikiSearchTool(), Handler: s.handleWikiSearch},
 		{Tool: wikiReadPageTool(), Handler: s.handleWikiReadPage},

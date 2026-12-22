@@ -47,7 +47,7 @@ if ($LASTEXITCODE -ne 0 -or ($pingOut -notmatch 'SSH_OK')) {
 }
 Write-Host "    已免密连接 $HostAddr" -ForegroundColor Green
 
-$tmpDir = Join-Path $RepoRoot 'tmp_deploy'
+$tmpDir = Join-Path $env:TEMP 'infohub-deploy'
 if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
 New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
@@ -62,13 +62,14 @@ try {
             Write-Host '==> [2/5] Docker 编译精简 Linux 后端二进制 (-s -w)...' -ForegroundColor Cyan
             docker run --rm `
                 -v "${RepoRoot}:/src" `
+                -v "${tmpDir}:/out" `
                 -v weknora-go-mod-cache:/go/pkg/mod `
                 -v weknora-go-build-cache:/root/.cache/go-build `
                 -w /src `
                 -e GOPROXY=https://goproxy.cn,direct `
                 -e CGO_ENABLED=1 `
                 golang:1.26-bookworm `
-                go build '-ldflags=-s -w' -o /src/tmp_deploy/WeKnora ./cmd/server
+                go build '-ldflags=-s -w' -o /out/WeKnora ./cmd/server
             if ($LASTEXITCODE -ne 0) { throw '后端编译失败' }
         }
         $binMB = [math]::Round((Get-Item $binPath).Length / 1MB, 1)
@@ -132,33 +133,33 @@ try {
 set -euo pipefail
 APP_DIR="$RemoteDir"
 WORK="/tmp/infohub-sync-unpack"
-rm -rf "\$WORK" && mkdir -p "\$WORK"
-tar -xzf "$remoteTar" -C "\$WORK"
+rm -rf "`$WORK" && mkdir -p "`$WORK"
+tar -xzf "$remoteTar" -C "`$WORK"
 rm -f "$remoteTar"
 
 NEED_RECREATE=""
 
 if [ "$doBackendFlag" = "1" ]; then
-  cp -f "\$WORK/WeKnora" "\$APP_DIR/WeKnora.new"
-  chmod 755 "\$APP_DIR/WeKnora.new"
+  cp -f "`$WORK/WeKnora" "`$APP_DIR/WeKnora.new"
+  chmod 755 "`$APP_DIR/WeKnora.new"
   if docker ps --format '{{.Names}}' | grep -qx 'WeKnora-app'; then
     docker stop WeKnora-app >/dev/null
   fi
-  mv -f "\$APP_DIR/WeKnora.new" "\$APP_DIR/WeKnora"
+  mv -f "`$APP_DIR/WeKnora.new" "`$APP_DIR/WeKnora"
 fi
 
 if [ "$doFrontendFlag" = "1" ]; then
-  mkdir -p "\$APP_DIR/frontend-dist"
-  find "\$APP_DIR/frontend-dist" -mindepth 1 -delete
-  cp -a "\$WORK/dist/." "\$APP_DIR/frontend-dist/"
-  chmod -R a+rX "\$APP_DIR/frontend-dist"
+  mkdir -p "`$APP_DIR/frontend-dist"
+  find "`$APP_DIR/frontend-dist" -mindepth 1 -delete
+  cp -a "`$WORK/dist/." "`$APP_DIR/frontend-dist/"
+  chmod -R a+rX "`$APP_DIR/frontend-dist"
 fi
 
 # 首次迁移：确保 docker-compose.override.yml 同时热挂载后端二进制与前端静态目录
-OVERRIDE="\$APP_DIR/docker-compose.override.yml"
-if [ -d "\$APP_DIR/frontend-dist" ] && [ -f "\$APP_DIR/WeKnora" ]; then
-  if ! grep -q 'frontend-dist:/usr/share/nginx/html' "\$OVERRIDE" 2>/dev/null; then
-    cat > "\$OVERRIDE" <<'YAML'
+OVERRIDE="`$APP_DIR/docker-compose.override.yml"
+if [ -d "`$APP_DIR/frontend-dist" ] && [ -f "`$APP_DIR/WeKnora" ]; then
+  if ! grep -q 'frontend-dist:/usr/share/nginx/html' "`$OVERRIDE" 2>/dev/null; then
+    cat > "`$OVERRIDE" <<'YAML'
 services:
   app:
     volumes:
@@ -169,9 +170,9 @@ services:
 YAML
     NEED_RECREATE="1"
   fi
-elif [ -f "\$APP_DIR/WeKnora" ]; then
-  if [ ! -f "\$OVERRIDE" ]; then
-    cat > "\$OVERRIDE" <<'YAML'
+elif [ -f "`$APP_DIR/WeKnora" ]; then
+  if [ ! -f "`$OVERRIDE" ]; then
+    cat > "`$OVERRIDE" <<'YAML'
 services:
   app:
     volumes:
@@ -182,7 +183,7 @@ YAML
 fi
 
 if [ "$doSqlFlag" = "1" ] && docker ps --format '{{.Names}}' | grep -qx 'WeKnora-postgres'; then
-  docker exec -i WeKnora-postgres sh -c 'psql -U "\${POSTGRES_USER:-postgres}" -d "\${POSTGRES_DB:-weknora}"' <<'SQL'
+  docker exec -i WeKnora-postgres sh -c 'psql -U "`${POSTGRES_USER:-postgres}" -d "`${POSTGRES_DB:-weknora}"' <<'SQL'
 INSERT INTO system_settings (key, value, value_type, category, last_modified_by, updated_at)
 VALUES ('auth.complex_password_enabled', 'false'::jsonb, 'bool', 'auth', 'system', NOW())
 ON CONFLICT (key) DO UPDATE
@@ -211,15 +212,15 @@ WHERE w.local_user_id = u.id
 SQL
 fi
 
-cd "\$APP_DIR"
-if [ "\$NEED_RECREATE" = "1" ]; then
+cd "`$APP_DIR"
+if [ "`$NEED_RECREATE" = "1" ]; then
   docker compose --profile asr --profile wecom-cli up -d --force-recreate app frontend
 else
   if [ "$doBackendFlag" = "1" ]; then docker start WeKnora-app >/dev/null; fi
   if [ "$doFrontendFlag" = "1" ]; then docker restart WeKnora-frontend >/dev/null; fi
 fi
 
-rm -rf "\$WORK"
+rm -rf "`$WORK"
 sleep 5
 echo -n "APP_HEALTH=" && curl -fsS http://127.0.0.1:8080/health && echo ""
 echo -n "HTTPS_8443=" && curl -ks -o /dev/null -w "%{http_code}\n" https://127.0.0.1:8443/
@@ -227,7 +228,8 @@ df -h / | tail -n 1
 echo "CLOUD_DEPLOY_SUCCESS"
 "@ -replace "`r`n", "`n"
 
-    $remoteScript | & ssh @sshOpts $HostAddr "tr -d '\r' | bash -s"
+    $remoteB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remoteScript))
+    & ssh @sshOpts $HostAddr "echo $remoteB64 | base64 -d | bash -s"
     if ($LASTEXITCODE -ne 0) { throw '远端热切换执行失败' }
     Write-Host '==> 发布完成！云端零镜像层膨胀且自检通过。' -ForegroundColor Green
 } finally {

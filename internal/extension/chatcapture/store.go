@@ -156,6 +156,8 @@ func (s *Store) UpsertCandidates(ctx context.Context, tenantID uint64, kbID stri
 			c.MsgID = NormalizeMsgID(c)
 			if c.CreatedAt.IsZero() {
 				c.CreatedAt = now
+			} else {
+				c.CreatedAt = c.CreatedAt.UTC()
 			}
 			c.UpdatedAt = now
 			var existing Candidate
@@ -173,6 +175,10 @@ func (s *Store) UpsertCandidates(ctx context.Context, tenantID uint64, kbID stri
 					}
 					_ = tx.Model(&Candidate{}).Where("id = ?", existing.ID).
 						Updates(updates).Error
+				} else if strings.Contains(c.Text, "(media_id:") && c.Text != existing.Text {
+					// 企微每次拉取群聊会下发新的临时 media_id；原位刷新 text 既保持最新可下载句柄，又不产生重复行。
+					_ = tx.Model(&Candidate{}).Where("id = ?", existing.ID).
+						Updates(map[string]any{"text": c.Text, "updated_at": now}).Error
 				}
 				continue
 			case !errors.Is(err, gorm.ErrRecordNotFound):
@@ -224,7 +230,7 @@ func (s *Store) ListWindowMessages(ctx context.Context, tenantID uint64, groupID
 	var out []Candidate
 	err := s.db.WithContext(ctx).
 		Where("tenant_id = ? AND group_id = ? AND record_kind = ? AND blocked = ? AND created_at >= ?",
-			tenantID, groupID, RecordKindMessage, false, since).
+			tenantID, groupID, RecordKindMessage, false, since.UTC()).
 		Order("created_at ASC").
 		Limit(300).
 		Find(&out).Error
@@ -265,7 +271,7 @@ func (s *Store) ListGroupMessagesSince(ctx context.Context, tenantID uint64, gro
 		Where("tenant_id = ? AND group_id = ? AND record_kind = ? AND blocked = ?",
 			tenantID, groupID, RecordKindMessage, false)
 	if !since.IsZero() {
-		q = q.Where("created_at >= ?", since)
+		q = q.Where("created_at >= ?", since.UTC())
 	}
 	var out []Candidate
 	err := q.Order("created_at ASC, id ASC").Limit(5000).Find(&out).Error
@@ -445,6 +451,139 @@ func (s *Store) ListPeriodArchivesByPrefix(ctx context.Context, tenantID uint64,
 			tenantID, chatID, periodType, keyPrefix+"%").
 		Order("period_key ASC").
 		Find(&out).Error
+	return out, err
+}
+
+// GroupMessageStats 汇总单个群聊在本地持久化表中的原始非受控消息覆盖范围。
+type GroupMessageStats struct {
+	ChatID       string
+	MessageCount int64
+	EarliestAt   time.Time
+	LatestAt     time.Time
+}
+
+// GetGroupMessageStats 批量统计多个群聊的消息条数与最早/最新消息时间。
+// 使用原生 sql.Rows.Scan 扫描 MIN/MAX 时间列，同时兼容 PostgreSQL (time.Time) 与 SQLite (string/[]byte)。
+func (s *Store) GetGroupMessageStats(ctx context.Context, tenantID uint64, chatIDs []string) (map[string]GroupMessageStats, error) {
+	out := make(map[string]GroupMessageStats)
+	if s.db == nil || len(chatIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.WithContext(ctx).Table("chat_capture_candidates").
+		Select("group_id, COUNT(*) AS cnt, MIN(created_at) AS earliest_at, MAX(created_at) AS latest_at").
+		Where("tenant_id = ? AND group_id IN ? AND record_kind = ? AND blocked = ?",
+			tenantID, chatIDs, RecordKindMessage, false).
+		Group("group_id").
+		Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			groupID    string
+			cnt        int64
+			earliestAt any
+			latestAt   any
+		)
+		if err := rows.Scan(&groupID, &cnt, &earliestAt, &latestAt); err != nil {
+			return nil, err
+		}
+		out[groupID] = GroupMessageStats{
+			ChatID:       groupID,
+			MessageCount: cnt,
+			EarliestAt:   parseScannedTime(earliestAt),
+			LatestAt:     parseScannedTime(latestAt),
+		}
+	}
+	return out, rows.Err()
+}
+
+func parseScannedTime(v any) time.Time {
+	switch t := v.(type) {
+	case time.Time:
+		return t
+	case *time.Time:
+		if t != nil {
+			return *t
+		}
+	case []byte:
+		return parseTimeString(string(t))
+	case string:
+		return parseTimeString(t)
+	}
+	return time.Time{}
+}
+
+func parseTimeString(raw string) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	} {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed
+		}
+	}
+	return time.Time{}
+}
+
+// ListGroupMessagesBetween 返回指定群在 [start, end] 精确时间区间内的原始非受控消息及区间总条数。
+func (s *Store) ListGroupMessagesBetween(
+	ctx context.Context, tenantID uint64, groupID string, start, end time.Time, limit int,
+) ([]Candidate, int64, error) {
+	if s.db == nil {
+		return nil, 0, nil
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	base := s.db.WithContext(ctx).Model(&Candidate{}).
+		Where("tenant_id = ? AND group_id = ? AND record_kind = ? AND blocked = ?",
+			tenantID, groupID, RecordKindMessage, false)
+	if !start.IsZero() {
+		base = base.Where("created_at >= ?", start.UTC())
+	}
+	if !end.IsZero() {
+		base = base.Where("created_at <= ?", end.UTC())
+	}
+	var total int64
+	if err := base.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return nil, 0, nil
+	}
+	var out []Candidate
+	err := base.Order("created_at ASC, id ASC").Limit(limit).Find(&out).Error
+	return out, total, err
+}
+
+// ListPeriodArchivesBetween 返回指定群在 [startKey, endKey] 范围内的分层归档（按 period_key 升序）。
+func (s *Store) ListPeriodArchivesBetween(
+	ctx context.Context, tenantID uint64, chatID, periodType, startKey, endKey string,
+) ([]PeriodArchive, error) {
+	if s.db == nil {
+		return nil, nil
+	}
+	q := s.db.WithContext(ctx).Model(&PeriodArchive{}).
+		Where("tenant_id = ? AND chat_id = ? AND period_type = ?", tenantID, chatID, periodType)
+	if strings.TrimSpace(startKey) != "" {
+		q = q.Where("period_key >= ?", strings.TrimSpace(startKey))
+	}
+	if strings.TrimSpace(endKey) != "" {
+		q = q.Where("period_key <= ?", strings.TrimSpace(endKey))
+	}
+	var out []PeriodArchive
+	err := q.Order("period_key ASC").Limit(120).Find(&out).Error
 	return out, err
 }
 

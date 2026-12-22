@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -33,9 +34,15 @@ var (
 	ErrASRPending      = errors.New("chatcapture: voice candidate has no transcript")
 )
 
-// SourceProvider returns structured chat messages (text + ASR-transcribed voice).
+// SourceProvider returns structured chat messages (text + ASR-transcribed voice + file/image refs).
 type SourceProvider interface {
 	Fetch(ctx context.Context, tenantID uint64, groupID string, hours int) ([]Candidate, error)
+}
+
+// MediaDownloader is an optional interface implemented by providers that can
+// download chat file/image attachments by WeCom media_id.
+type MediaDownloader interface {
+	DownloadMedia(ctx context.Context, mediaID, fileName string) (resolvedName, mimeType string, data []byte, err error)
 }
 
 // WindowSummarizer abstracts LLM summarization of a batch of group messages
@@ -62,6 +69,104 @@ func NewService(store *Store, knowledge interfaces.KnowledgeService, source Sour
 // SetSummarizer 注入支持混合部署密级路由的总结器（可选；未注入时退化为确定性结构化摘要）。
 func (s *Service) SetSummarizer(sum WindowSummarizer) {
 	s.summarizer = sum
+}
+
+// Store 返回底层持久化存储，供 MCP 群聊精确时间段查询复用。
+func (s *Service) Store() *Store {
+	if s == nil {
+		return nil
+	}
+	return s.store
+}
+
+// DownloadMedia 通过底层企微 Sidecar 下载群聊文件或图片附件字节。
+func (s *Service) DownloadMedia(ctx context.Context, mediaID, fileName string) (string, string, []byte, error) {
+	if s == nil || s.source == nil {
+		return "", "", nil, fmt.Errorf("chatcapture service not initialized")
+	}
+	dl, ok := s.source.(MediaDownloader)
+	if !ok {
+		return "", "", nil, fmt.Errorf("current chat capture provider does not support media download")
+	}
+	return dl.DownloadMedia(ctx, mediaID, fileName)
+}
+
+// SyncGroupLive 面向实时查询场景，从企微桥接快速增量拉取最近 hours 小时（上限 160h）的群消息
+// 并幂等落库到 chat_capture_candidates，不阻塞等待知识库向量化或周期归档。
+func (s *Service) SyncGroupLive(ctx context.Context, tenantID uint64, groupID string, hours int) (int, error) {
+	if s == nil || s.store == nil || s.source == nil {
+		return 0, fmt.Errorf("chatcapture service not initialized")
+	}
+	if tenantID == 0 || strings.TrimSpace(groupID) == "" {
+		return 0, fmt.Errorf("tenant_id and group_id are required")
+	}
+	groupID = strings.TrimSpace(groupID)
+	gcfg, err := s.store.GetGroupConfig(ctx, tenantID, groupID)
+	if err != nil {
+		return 0, err
+	}
+	if gcfg == nil && !s.config.GroupAllowed(groupID) {
+		return 0, ErrGroupNotAllowed
+	}
+	if gcfg != nil && !gcfg.Enabled {
+		return 0, fmt.Errorf("group %s capture is disabled", groupID)
+	}
+	if hours <= 0 {
+		hours = 24
+	}
+	if hours > 160 {
+		hours = 160
+	}
+	kbID := s.config.KBID
+	sensitivity := types.SensitivitySensitive
+	autoPublish := s.config.AutoPublishAllowed(groupID)
+	if gcfg != nil {
+		if strings.TrimSpace(gcfg.TargetKBID) != "" {
+			kbID = strings.TrimSpace(gcfg.TargetKBID)
+		}
+		if gcfg.SensitivityLevel != "" {
+			sensitivity, _ = types.FailClosedSensitivityLevel(string(gcfg.SensitivityLevel))
+		}
+		autoPublish = gcfg.PublishMode == PublishModeAuto && !s.config.GroupControlled(groupID)
+	}
+	items, err := s.source.Fetch(ctx, tenantID, groupID, hours)
+	if err != nil {
+		return 0, err
+	}
+	clean := make([]Candidate, 0, len(items))
+	for _, item := range items {
+		if item.GroupID == "" {
+			item.GroupID = groupID
+		}
+		item.RecordKind = RecordKindMessage
+		item.TargetKBID = kbID
+		item.SensitivityLevel = sensitivity
+		blob := item.Text + "\n" + item.ASRText
+		if isControlled(blob) || s.config.GroupControlled(groupID) {
+			item.Status = CandidateBlocked
+			item.Blocked = true
+			item.Reason = "controlled content blocked"
+		} else {
+			isPendingVoice := item.MessageType == MessageVoice && strings.TrimSpace(item.ASRText) == ""
+			isAttachment := item.MessageType == MessageFile || item.MessageType == MessageImage || strings.Contains(item.Text, "(media_id:")
+			if !isPendingVoice && !isAttachment && isNoiseMessage(item.Text, item.ASRText) {
+				continue
+			}
+			if autoPublish && !isPendingVoice {
+				item.Status = CandidateApproved
+				item.Reviewer = "system:live_sync"
+				item.Reason = "live_sync:mcp_query"
+			} else {
+				item.Status = CandidatePending
+			}
+		}
+		clean = append(clean, item)
+	}
+	if len(clean) == 0 {
+		return 0, nil
+	}
+	created, _, err := s.store.UpsertCandidates(ctx, tenantID, kbID, clean)
+	return created, err
 }
 
 // StartPollLoop 启动可优雅退出的后台定时采集协程（由 container.go 注册到 ResourceCleaner）。
@@ -232,7 +337,8 @@ func (s *Service) Import(ctx context.Context, tenantID uint64, req ImportRequest
 		} else {
 			// 待转写语音必须保留入库等待后续补录；其余低价值水聊（“收到/好的/OK/1”）在采集入口直接丢弃，防止污染审核队列与知识库。
 			isPendingVoice := item.MessageType == MessageVoice && strings.TrimSpace(item.ASRText) == ""
-			if !isPendingVoice && isNoiseMessage(item.Text, item.ASRText) {
+			isAttachment := item.MessageType == MessageFile || item.MessageType == MessageImage || strings.Contains(item.Text, "(media_id:")
+			if !isPendingVoice && !isAttachment && isNoiseMessage(item.Text, item.ASRText) {
 				continue
 			}
 			item.Status = CandidatePending
@@ -868,6 +974,76 @@ func (p *BridgeProvider) Fetch(ctx context.Context, tenantID uint64, groupID str
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// DownloadMedia fetches a WeCom group file or image attachment through the
+// containerized sidecar's /media/download endpoint.
+func (p *BridgeProvider) DownloadMedia(ctx context.Context, mediaID, fileName string) (string, string, []byte, error) {
+	base := strings.TrimSpace(p.BaseURL)
+	if base == "" {
+		return "", "", nil, fmt.Errorf("chatcapture bridge URL is empty")
+	}
+	mediaID = strings.TrimSpace(mediaID)
+	if mediaID == "" {
+		return "", "", nil, fmt.Errorf("media_id is required")
+	}
+	endpoint, err := url.Parse(strings.TrimRight(base, "/") + "/media/download")
+	if err != nil {
+		return "", "", nil, err
+	}
+	payload, _ := json.Marshal(map[string]any{"media_id": mediaID, "file_name": strings.TrimSpace(fileName)})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(payload))
+	if err != nil {
+		return "", "", nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	token := strings.TrimSpace(os.Getenv("WEKNORA_CHAT_CAPTURE_BRIDGE_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("WEKNORA_WECOM_SIDECAR_TOKEN"))
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 40<<20))
+	if err != nil {
+		return "", "", nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", "", nil, fmt.Errorf("chatcapture media download status %d: %s", resp.StatusCode, string(body[:minInt(len(body), 300)]))
+	}
+	var result struct {
+		OK            bool   `json:"ok"`
+		Error         string `json:"error"`
+		Detail        string `json:"detail"`
+		FileName      string `json:"file_name"`
+		MimeType      string `json:"mime_type"`
+		ContentBase64 string `json:"content_base64"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return "", "", nil, err
+	}
+	if !result.OK {
+		msg := result.Error
+		if result.Detail != "" {
+			msg += ": " + result.Detail
+		}
+		return "", "", nil, fmt.Errorf("chatcapture media download: %s", msg)
+	}
+	data, err := base64.StdEncoding.DecodeString(result.ContentBase64)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("decode media base64: %w", err)
+	}
+	resolved := strings.TrimSpace(result.FileName)
+	if resolved == "" {
+		resolved = strings.TrimSpace(fileName)
+	}
+	return resolved, strings.TrimSpace(result.MimeType), data, nil
 }
 
 // parseBridgeSendTime 兼容企微 Sidecar / Bridge 返回的 Unix 秒/毫秒、本地日期时间字符串与 RFC3339。
