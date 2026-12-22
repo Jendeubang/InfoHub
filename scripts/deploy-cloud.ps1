@@ -227,7 +227,7 @@ df -h / | tail -n 1
 echo "CLOUD_DEPLOY_SUCCESS"
 "@ -replace "`r`n", "`n"
 
-    $remoteScript | & ssh @sshOpts $HostAddr 'bash -s'
+    $remoteScript | & ssh @sshOpts $HostAddr "tr -d '\r' | bash -s"
     if ($LASTEXITCODE -ne 0) { throw '远端热切换执行失败' }
     Write-Host '==> 发布完成！云端零镜像层膨胀且自检通过。' -ForegroundColor Green
 } finally {
