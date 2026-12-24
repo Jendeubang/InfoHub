@@ -81,7 +81,17 @@
             <span>{{ formatDateOnly(row.effective_to) }}</span>
           </template>
           <template #op="{ row }">
-            <t-button size="small" variant="text" theme="primary" @click="openReview(row)">{{ t("docGovernance.chooseAction") }}</t-button>
+            <t-dropdown
+              :options="getRowActionOptions(row)"
+              trigger="click"
+              :min-column-width="128"
+              @click="(item: any) => onRowActionClick(row, item)"
+            >
+              <t-button size="small" variant="text" theme="primary">
+                {{ t("docGovernance.chooseAction") }}
+                <template #suffix><t-icon name="chevron-down" /></template>
+              </t-button>
+            </t-dropdown>
           </template>
         </t-table>
         <t-pagination
@@ -92,40 +102,6 @@
           size="small"
           @page-size-change="page = 1"
         />
-      </t-tab-panel>
-
-      <!-- T-25 审核发布流 -->
-      <t-tab-panel value="review" :label="t('docGovernance.review')">
-        <div v-if="!selected" class="empty-hint">{{ t("docGovernance.selectDoc") }}</div>
-        <div v-else class="review-panel">
-          <div class="review-doc">
-            <t-link theme="primary" @click="openDocPreview(selected)">
-              <strong>{{ selected.doc_no }} {{ selected.doc_version }}</strong>
-            </t-link>
-            <span v-if="selected.title || selected.file_name" class="review-doc-title">{{ selected.title || selected.file_name }}</span>
-            <t-tag :theme="statusTheme(selected.status)" variant="light">{{ statusLabel(selected.status) }}</t-tag>
-            <span v-if="selected.effective_from">{{ t("docGovernance.effective") }}：{{ formatDateOnly(selected.effective_from) }}</span>
-            <t-button size="small" variant="outline" theme="primary" @click="openDocPreview(selected)">查看原文档</t-button>
-          </div>
-          <t-form :data="transitionForm" label-width="110px" style="max-width: 520px">
-            <t-form-item :label="t('docGovernance.action')">
-              <t-select v-model="transitionForm.event" :placeholder="t('docGovernance.chooseAction')">
-                <t-option v-for="e in allowedEvents" :key="e.value" :value="e.value" :label="e.label" />
-              </t-select>
-            </t-form-item>
-            <t-form-item v-if="transitionForm.event === 'approve'" :label="t('docGovernance.effective')">
-              <t-date-picker v-model="transitionForm.effective_from" value-type="YYYY-MM-DD" style="width: 100%" />
-            </t-form-item>
-            <t-form-item v-if="['reject', 'deactivate'].includes(transitionForm.event)" :label="t('docGovernance.reason')" >
-              <t-textarea v-model="transitionForm.reason" :rows="2" :placeholder="t('docGovernance.reasonRequired')" />
-            </t-form-item>
-            <t-form-item>
-              <t-button theme="primary" :loading="submitting" :disabled="!transitionForm.event" @click="doTransition">
-                {{ t("docGovernance.submit") }}
-              </t-button>
-            </t-form-item>
-          </t-form>
-        </div>
       </t-tab-panel>
 
       <!-- T-14 部门授权 -->
@@ -277,6 +253,36 @@
         <PageAclPanel :active="activeTab === 'page-acl'" />
       </t-tab-panel>
     </t-tabs>
+
+      <!-- 审核发布 / 状态流转确认弹窗 -->
+    <t-dialog
+      v-model:visible="reviewModalVisible"
+      :header="reviewModalTitle"
+      width="500px"
+      :confirm-btn="{ content: t('docGovernance.submit'), loading: submitting, disabled: !transitionForm.event }"
+      @confirm="doTransition"
+    >
+      <div v-if="selected" class="review-modal-doc">
+        <t-link theme="primary" @click="openDocPreview(selected)">
+          <strong>{{ selected.doc_no }} {{ selected.doc_version }}</strong>
+        </t-link>
+        <span v-if="selected.title || selected.file_name" class="review-doc-title">{{ selected.title || selected.file_name }}</span>
+        <t-tag :theme="statusTheme(selected.status)" variant="light" size="small">{{ statusLabel(selected.status) }}</t-tag>
+      </div>
+      <t-form :data="transitionForm" label-width="100px" style="margin-top: 14px">
+        <t-form-item :label="t('docGovernance.action')">
+          <t-select v-model="transitionForm.event" :placeholder="t('docGovernance.chooseAction')" style="width: 100%">
+            <t-option v-for="e in allowedEvents" :key="e.value" :value="e.value" :label="e.label" />
+          </t-select>
+        </t-form-item>
+        <t-form-item v-if="transitionForm.event === 'approve'" :label="t('docGovernance.effective')">
+          <t-date-picker v-model="transitionForm.effective_from" value-type="YYYY-MM-DD" style="width: 100%" />
+        </t-form-item>
+        <t-form-item v-if="['reject', 'deactivate'].includes(transitionForm.event)" :label="t('docGovernance.reason')">
+          <t-textarea v-model="transitionForm.reason" :rows="3" :placeholder="t('docGovernance.reasonRequired')" />
+        </t-form-item>
+      </t-form>
+    </t-dialog>
 
       <!-- 原文档预览抽屉 -->
     <t-dialog
@@ -654,10 +660,10 @@ async function saveDocOwner() {
   }
 }
 
+const reviewModalVisible = ref(false)
 const transitionForm = ref({ event: '', effective_from: '', reason: '' })
 
-const allowedEvents = computed(() => {
-  const s = selected.value?.status
+function getAllowedEventsForStatus(s?: string) {
   const all = [
     { value: 'submit_review', label: t('docGovernance.submitReview') },
     { value: 'approve', label: t('docGovernance.approve') },
@@ -670,7 +676,46 @@ const allowedEvents = computed(() => {
   if (s === 'published') return all.filter(e => ['deactivate'].includes(e.value))
   if (s === 'expired' || s === 'superseded') return all.filter(e => e.value === 'archive')
   return []
+}
+
+const allowedEvents = computed(() => getAllowedEventsForStatus(selected.value?.status))
+
+const reviewModalTitle = computed(() => {
+  const hit = allowedEvents.value.find(e => e.value === transitionForm.value.event)
+  return hit ? `${t('docGovernance.review')} · ${hit.label}` : t('docGovernance.review')
 })
+
+function getRowActionOptions(row: LifecycleRow) {
+  const events = getAllowedEventsForStatus(row.status)
+  const opts: Array<{ content: string; value: string; theme?: 'default' | 'success' | 'warning' | 'error'; divider?: boolean }> = []
+  events.forEach((e, idx) => {
+    opts.push({
+      content: e.label,
+      value: `transition:${e.value}`,
+      theme: e.value === 'reject' || e.value === 'deactivate' ? 'error' : 'default',
+      divider: idx === events.length - 1,
+    })
+  })
+  opts.push({ content: '查看原文档', value: 'preview' })
+  opts.push({ content: '指派知识 Owner', value: 'owner' })
+  return opts
+}
+
+function onRowActionClick(row: LifecycleRow, item: { value?: string }) {
+  const val = String(item?.value || '')
+  if (val === 'preview') {
+    void openDocPreview(row)
+    return
+  }
+  if (val === 'owner') {
+    openOwnerModal(row)
+    return
+  }
+  if (val.startsWith('transition:')) {
+    const event = val.slice('transition:'.length)
+    openReview(row, event)
+  }
+}
 
 function statusLabel(s: string) {
   const hit = statuses.value.find(x => x.value === s)
@@ -702,10 +747,10 @@ async function loadLedger() {
   }
 }
 
-function openReview(row: LifecycleRow) {
+function openReview(row: LifecycleRow, preselectEvent = '') {
   selected.value = row
-  transitionForm.value = { event: '', effective_from: '', reason: '' }
-  activeTab.value = 'review'
+  transitionForm.value = { event: preselectEvent, effective_from: '', reason: '' }
+  reviewModalVisible.value = true
 }
 
 function openApprovalPreview(item: { knowledge_id: string; knowledge_base_id: string; title: string; doc_no: string; status: string }) {
@@ -938,9 +983,9 @@ async function doTransition() {
     if (transitionForm.value.reason) payload.reason = transitionForm.value.reason
     await transition(selected.value.knowledge_id, payload)
     MessagePlugin.success(t('docGovernance.updated'))
-    await loadLedger()
+    reviewModalVisible.value = false
     selected.value = null
-    activeTab.value = 'ledger'
+    await loadLedger()
   } catch (e: any) {
     MessagePlugin.error(e?.message || t('docGovernance.failed'))
   } finally {
@@ -1169,8 +1214,7 @@ onMounted(async () => {
 .section-desc { color: var(--td-text-color-secondary); font-size: 12px; }
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
 .empty-hint { padding: 40px; text-align: center; color: var(--td-text-color-placeholder); }
-.review-panel { padding: 16px; }
-.review-doc { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; flex-wrap: wrap; }
+.review-modal-doc { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border-radius: 6px; background: var(--td-bg-color-secondarycontainer); }
 .review-doc-title { color: var(--td-text-color-secondary); font-size: 13px; }
 .dept-tree-wrap { margin-top: 16px; padding: 16px; border: 1px solid var(--td-component-border); border-radius: var(--app-radius-md); }
 .dept-hint { margin-bottom: 12px; color: var(--td-text-color-secondary); font-size: 12px; }

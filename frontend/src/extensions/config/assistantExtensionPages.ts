@@ -21,8 +21,10 @@ export const EXTENSION_ASSISTANT_PAGES: Record<ExtensionAssistantPageId, Extensi
     description: '我已感知你当前在「文档治理」页面，可帮你解答受控文档审批流、部门/白名单授权及版本作废规则。',
     sections: {
       ledger: '文档台账',
-      review: '审核发布',
       auth: '部门授权',
+      'folder-approvals': '文件夹审核',
+      simulator: '权限透视镜',
+      'page-acl': '页面权限配置',
     },
     starters: [
       '受控文档如何从草稿审批发布生效？旧版本会自动作废吗？',
