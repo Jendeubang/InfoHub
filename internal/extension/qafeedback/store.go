@@ -47,6 +47,9 @@ func (s *Store) UpsertFeedback(ctx context.Context, rec *FeedbackRecord) (*Feedb
 	if strings.TrimSpace(rec.Channel) == "" {
 		rec.Channel = ChannelWeb
 	}
+	if strings.TrimSpace(rec.UserName) == "" && strings.TrimSpace(rec.UserID) != "" {
+		rec.UserName = s.resolveUserDisplayName(ctx, strings.TrimSpace(rec.UserID))
+	}
 
 	// 若未携带完整提问/回答正文，尝试从 messages 表回填最近一轮问答。
 	if (strings.TrimSpace(rec.QueryText) == "" || strings.TrimSpace(rec.AnswerText) == "") &&

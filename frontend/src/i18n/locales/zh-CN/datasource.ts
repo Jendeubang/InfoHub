@@ -530,6 +530,8 @@ export default {
         read_group_chat_attachmentDesc: '下载并解析企微群聊中发送的 Word/PPT/Excel/PDF/HTML/Markdown 文档正文或图片 OCR 内容，供直接总结',
         save_group_chat_attachment: '保存群聊图片/文件到知识库',
         save_group_chat_attachmentDesc: '把群里的图片（原图 + OCR 文字）或文档永久保存进有写入权限的知识库，自动去重',
+        submit_qa_feedback: '提交问答点赞与纠偏反馈',
+        submit_qa_feedbackDesc: '记录员工在企微对话中对上一轮问答的点赞好评、纠偏意见或知识盲区，实时汇总到系统监控台账',
         ask: '问答',
         askDesc: '运行端点配置的默认 Agent，返回带引用的完整回答，支持多轮续聊',
         wiki_search: '搜索 Wiki',

@@ -114,3 +114,77 @@ func TestRecordZeroHitGapRespectsPermissionGuard(t *testing.T) {
 		t.Fatalf("expected zero hit treated as gap, got cnt=%d sc=%v", cnt, sc)
 	}
 }
+
+func TestHandleSubmitQAFeedbackUpAndDown(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	for _, ddl := range []string{
+		`CREATE TABLE qa_feedback_records (
+			id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL, session_id TEXT DEFAULT '',
+			message_id TEXT DEFAULT '', request_id TEXT DEFAULT '', user_id TEXT DEFAULT '',
+			user_name TEXT DEFAULT '', channel TEXT DEFAULT 'web', rating TEXT NOT NULL,
+			reason_category TEXT DEFAULT '', comment TEXT DEFAULT '', query_text TEXT DEFAULT '',
+			answer_text TEXT DEFAULT '', knowledge_base_id TEXT DEFAULT '', status TEXT DEFAULT 'open',
+			resolved_knowledge_id TEXT DEFAULT '', resolved_by TEXT DEFAULT '', resolved_at DATETIME,
+			created_at DATETIME, updated_at DATETIME
+		)`,
+		`CREATE TABLE wecom_user (id TEXT PRIMARY KEY, userid TEXT, name TEXT, local_user_id TEXT, deleted_at DATETIME)`,
+	} {
+		if err := db.Exec(ddl).Error; err != nil {
+			t.Fatalf("ddl: %v", err)
+		}
+	}
+	db.Exec(`INSERT INTO wecom_user VALUES ('wu-1', 'YeZhenBang', '叶振邦', 'user-ye-001', NULL)`)
+
+	fbStore := qafeedback.NewStore(db)
+	srv := &Server{}
+	srv.SetFeedbackStore(fbStore)
+
+	ep := &types.MCPEndpoint{
+		ID:          "ep-cloud-1",
+		TenantID:    10000,
+		BoundUserID: "user-ye-001",
+	}
+	ctx := context.WithValue(context.Background(), types.MCPEndpointContextKey, ep)
+	ctx = types.WithBoundLocalUserID(ctx, "user-ye-001")
+
+	// 1. 对话式点赞
+	upReq := mcp.CallToolRequest{}
+	upReq.Params.Name = types.MCPEndpointToolSubmitQAFeedback
+	upReq.Params.Arguments = map[string]any{
+		"rating":  "up",
+		"query":   "光大we谷 wifi密码是多少？",
+		"answer":  "SSID 为 XZF-Office，详见前厅提示。",
+		"comment": "非常准确",
+	}
+	resUp, err := srv.handleSubmitQAFeedback(ctx, upReq)
+	if err != nil || resUp == nil || resUp.IsError {
+		t.Fatalf("submit up failed: res=%+v err=%v", resUp, err)
+	}
+
+	// 2. 对话式纠偏点踩
+	downReq := mcp.CallToolRequest{}
+	downReq.Params.Name = types.MCPEndpointToolSubmitQAFeedback
+	downReq.Params.Arguments = map[string]any{
+		"rating":  "down",
+		"query":   "差旅住宿上限是多少？",
+		"answer":  "400 元",
+		"comment": "一线城市实际应为 600 元",
+	}
+	resDown, err := srv.handleSubmitQAFeedback(ctx, downReq)
+	if err != nil || resDown == nil || resDown.IsError {
+		t.Fatalf("submit down failed: res=%+v err=%v", resDown, err)
+	}
+
+	items, stats, err := fbStore.ListGaps(ctx, 10000, "all", "all", "all", 10)
+	if err != nil || stats.TotalCount != 2 || stats.UpCount != 1 || stats.DownCount != 1 || stats.OpenGapCount != 1 {
+		t.Fatalf("unexpected feedback stats: len=%d stats=%+v err=%v", len(items), stats, err)
+	}
+	for _, it := range items {
+		if it.UserName != "叶振邦" || it.Channel != qafeedback.ChannelWecom {
+			t.Fatalf("expected auto-resolved userName=叶振邦 and channel=wecom, got %+v", it)
+		}
+	}
+}

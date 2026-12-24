@@ -28,6 +28,7 @@ const (
 	MCPEndpointToolGetGroupChatHistory     = "get_group_chat_history"
 	MCPEndpointToolReadGroupChatAttachment = "read_group_chat_attachment"
 	MCPEndpointToolSaveGroupChatAttachment = "save_group_chat_attachment"
+	MCPEndpointToolSubmitQAFeedback        = "submit_qa_feedback"
 	MCPEndpointToolAsk                     = "ask"
 	MCPEndpointToolWikiSearch         = "wiki_search"
 	MCPEndpointToolWikiReadPage       = "wiki_read_page"
@@ -59,6 +60,7 @@ var mcpEndpointToolCatalog = []MCPEndpointToolDefinition{
 	{Name: MCPEndpointToolGetGroupChatHistory, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolReadGroupChatAttachment, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolAsk, Group: MCPEndpointToolGroupChat},
+	{Name: MCPEndpointToolSubmitQAFeedback, Group: MCPEndpointToolGroupChat},
 	{Name: MCPEndpointToolWikiSearch, Group: MCPEndpointToolGroupWiki},
 	{Name: MCPEndpointToolWikiReadPage, Group: MCPEndpointToolGroupWiki},
 	{Name: MCPEndpointToolWikiIndex, Group: MCPEndpointToolGroupWiki},

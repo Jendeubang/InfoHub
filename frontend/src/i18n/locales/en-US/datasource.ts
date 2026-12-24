@@ -752,6 +752,8 @@ export default {
         read_group_chat_attachmentDesc: 'Download and extract full text (Word/PPT/Excel/PDF/HTML/Markdown) or OCR + image content from WeCom group attachments',
         save_group_chat_attachment: 'Save group chat images/files to knowledge base',
         save_group_chat_attachmentDesc: 'Permanently save group images (original + OCR text) or documents into a writable knowledge base with deduplication',
+        submit_qa_feedback: 'Submit Q&A feedback & corrections',
+        submit_qa_feedbackDesc: 'Record user thumbs-up, corrections, or knowledge gaps from WeCom chats into the QA Feedback console',
         ask: 'Ask',
         askDesc: 'Run the agent configured on this endpoint and return a cited answer; supports follow-up turns',
         wiki_search: 'Search wiki',

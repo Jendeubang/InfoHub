@@ -180,6 +180,8 @@ const serverInstructions = "WeKnora knowledge workspace. Start with list_knowled
 	"or media_id) to extract full document text or OCR text and summarize it accurately. " +
 	"When users ask to save/store/keep images, screenshots, photos or files from a WeChat group into the knowledge " +
 	"base (e.g. '把这张图存到知识库'), call save_group_chat_attachment (count/kind/knowledge_base_id/folder). " +
+	"When users give feedback on a previous answer (e.g. '点赞', '回答很好', '纠偏：...', '回答错了', '点踩', '记为盲区'), " +
+	"call submit_qa_feedback with rating ('up' or 'down'), the previous question, answer summary, and user comment. " +
 	"CRITICAL: When a user asks in a group chat without naming a specific group (e.g. '把上面的图片存到知识库' or '总结今天聊了什么'), " +
 	"OMIT the group parameter (or pass group='current') so the server automatically locks onto the currently active group — NEVER guess a different group. " +
 	"Wiki tools browse the generated wiki when a knowledge base has one. Write tools (add/update/delete_document) " +
@@ -334,6 +336,7 @@ func (s *Server) toolCatalog() []server.ServerTool {
 		{Tool: getGroupChatHistoryTool(), Handler: s.handleGetGroupChatHistory},
 		{Tool: readGroupChatAttachmentTool(), Handler: s.handleReadGroupChatAttachment},
 		{Tool: askTool(), Handler: s.handleAsk},
+		{Tool: submitQAFeedbackTool(), Handler: s.handleSubmitQAFeedback},
 		{Tool: wikiSearchTool(), Handler: s.handleWikiSearch},
 		{Tool: wikiReadPageTool(), Handler: s.handleWikiReadPage},
 		{Tool: wikiIndexTool(), Handler: s.handleWikiIndex},
