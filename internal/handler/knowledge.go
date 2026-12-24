@@ -1826,6 +1826,135 @@ func (h *KnowledgeHandler) RenameKnowledgeFolder(c *gin.Context) {
 	})
 }
 
+type DeleteKnowledgeFolderRequest struct {
+	FolderPath string `json:"folder_path"`
+}
+
+// DeleteKnowledgeFolder 删除知识库下指定文件夹及全部子目录文档（删除前严格核对管理员/所有者/文件夹管理员权限）。
+// @Router /knowledge-bases/{id}/knowledge/folders [delete]
+func (h *KnowledgeHandler) DeleteKnowledgeFolder(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	rawPath := strings.TrimSpace(c.Query("folder_path"))
+	if rawPath == "" {
+		var body DeleteKnowledgeFolderRequest
+		if err := c.ShouldBindJSON(&body); err == nil {
+			rawPath = strings.TrimSpace(body.FolderPath)
+		}
+	}
+	normalized := types.NormalizeKnowledgeFolderPath(rawPath)
+	if normalized == "" {
+		c.Error(errors.NewBadRequestError("文件夹路径不能为空（根目录不支持直接删除）"))
+		return
+	}
+
+	// 1. 核对知识库访问与管理权限：
+	//    - 优先验证知识库写权限 + 所有者/租户管理员身份；
+	//    - 若不满足则降级校验知识库读权限 + 部门围栏，并交由 CheckFolderSubtreeDeletePermission 严格校验是否为该目录文件夹管理员。
+	var (
+		kbID              string
+		effectiveTenantID uint64
+		isKBAdminOrOwner  bool
+	)
+	if _, resolvedKBID, tenantID, permission, err := h.validateKnowledgeBaseWriteAccessWithKBID(c, c.Param("id")); err == nil &&
+		(permission == types.OrgRoleAdmin || permission == types.OrgRoleEditor) &&
+		h.requireKBOwnershipOrAdmin(c, resolvedKBID) == nil {
+		kbID = resolvedKBID
+		effectiveTenantID = tenantID
+		isKBAdminOrOwner = true
+	} else {
+		_, viewKBID, viewTenantID, _, viewErr := h.validateKnowledgeBaseAccessWithKBID(c, c.Param("id"))
+		if viewErr != nil {
+			c.Error(viewErr)
+			return
+		}
+		kbID = viewKBID
+		effectiveTenantID = viewTenantID
+		if docGuard := GetDocumentGuard(); docGuard != nil {
+			if kbChecker, ok := docGuard.(interface{ CheckKB(context.Context, string) error }); ok {
+				if kbErr := kbChecker.CheckKB(ctx, kbID); kbErr != nil {
+					c.Error(errors.NewForbiddenError("无权访问该知识库"))
+					return
+				}
+			}
+		}
+	}
+
+	effCtx := types.WithExecutionTenant(ctx, effectiveTenantID)
+
+	// 2. 删除前强制核对文件夹级权限与受控子目录守卫
+	if permErr := docreview.CheckFolderSubtreeDeletePermission(effCtx, kbID, normalized, isKBAdminOrOwner); permErr != nil {
+		c.Error(errors.NewForbiddenError(permErr.Error()))
+		return
+	}
+
+	// 3. 分页收集该目录及所有子目录下的全部文档
+	filter := types.KnowledgeListFilter{
+		FolderPath:  normalized,
+		FolderScope: types.FolderScopeSubtree,
+	}
+	const pageSize = 100
+	ids := make([]string, 0, 32)
+	for page := 1; page <= 200; page++ {
+		res, listErr := h.kgService.ListPagedKnowledgeByKnowledgeBaseID(
+			effCtx, kbID, &types.Pagination{Page: page, PageSize: pageSize}, filter,
+		)
+		if listErr != nil {
+			logger.Errorf(effCtx, "Failed to list folder documents for delete: kb=%s folder=%s err=%v", kbID, normalized, listErr)
+			c.Error(errors.NewInternalServerError("查询文件夹文档失败"))
+			return
+		}
+		batch, _ := res.Data.([]*types.Knowledge)
+		for _, k := range batch {
+			if k == nil || k.ID == "" {
+				continue
+			}
+			if mvErr := access.RejectMovingKnowledge(k); mvErr != nil {
+				_ = c.Error(mvErr)
+				return
+			}
+			ids = append(ids, k.ID)
+		}
+		if len(batch) < pageSize {
+			break
+		}
+	}
+
+	if len(ids) == 0 {
+		docreview.CleanupDeletedFolderArtifacts(effCtx, kbID, normalized, nil)
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "文件夹已清空",
+			"data": gin.H{
+				"deleted_count": 0,
+				"folder_path":   normalized,
+				"task_id":       "",
+			},
+		})
+		return
+	}
+
+	// 4. 复用标准异步批量删除管线（清理文档、切片、向量、落盘图片及图谱）
+	taskID, err := h.enqueueKnowledgeListDelete(effCtx, effectiveTenantID, kbID, ids)
+	if err != nil {
+		logger.Errorf(effCtx, "Failed to enqueue folder delete task: kb=%s folder=%s err=%v", kbID, normalized, err)
+		c.Error(errors.NewInternalServerError("提交删除任务失败"))
+		return
+	}
+	docreview.CleanupDeletedFolderArtifacts(effCtx, kbID, normalized, ids)
+
+	logger.Infof(effCtx, "Enqueued folder delete: kb=%s folder=%s count=%d task=%s", kbID, normalized, len(ids), taskID)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": fmt.Sprintf("已提交删除文件夹「%s」（共 %d 篇文档）", normalized, len(ids)),
+		"data": gin.H{
+			"deleted_count": len(ids),
+			"folder_path":   normalized,
+			"task_id":       taskID,
+		},
+	})
+}
+
 // dedupeKnowledgeIDs trims, drops empty and de-duplicates a batch of IDs while
 // preserving the caller's order.
 func dedupeKnowledgeIDs(raw []string) []string {

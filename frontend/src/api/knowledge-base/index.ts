@@ -613,6 +613,11 @@ export function renameKnowledgeFolder(kbId: string, from: string, to: string) {
   return put(`/api/v1/knowledge-bases/${kbId}/knowledge/folders`, { from, to });
 }
 
+/** Delete a folder and all documents in its subtree (requires admin, KB owner, or folder manager). */
+export function deleteKnowledgeFolder(kbId: string, folderPath: string) {
+  return del(`/api/v1/knowledge-bases/${kbId}/knowledge/folders?folder_path=${encodeURIComponent(folderPath)}`);
+}
+
 export function getKnowledgeDetails(id: string, options?: { agent_id?: string; agent_source_tenant_id?: string }) {
   const query = new URLSearchParams();
   if (options?.agent_id) query.set('agent_id', options.agent_id);

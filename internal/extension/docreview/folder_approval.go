@@ -469,6 +469,77 @@ func CanActorDeleteInFolder(ctx context.Context, kbID, folderPath string) bool {
 	return role == "manager" || role == "editor"
 }
 
+// CheckFolderSubtreeDeletePermission 在批量删除整个文件夹前执行严格权限核对：
+//   - 系统/租户管理员或知识库所有者（isKBAdminOrOwner=true）直接放行；
+//   - 否则必须在目标目录（或其祖先目录）具有「文件夹管理员（manager）」授权（授权可编辑成员 editor 与普通只读成员均拦截）；
+//   - 同时检查目标目录下是否存在单独指定了负责人的受控子目录，非管理员/非该子目录负责人严禁越权删除。
+func CheckFolderSubtreeDeletePermission(ctx context.Context, kbID, folderPath string, isKBAdminOrOwner bool) error {
+	norm := types.NormalizeKnowledgeFolderPath(folderPath)
+	if norm == "" {
+		return fmt.Errorf("根目录不支持直接删除")
+	}
+	if isKBAdminOrOwner {
+		return nil
+	}
+	db := GetGlobalFolderApprovalDB()
+	if db == nil {
+		return fmt.Errorf("无权删除该文件夹（需系统管理员、知识库所有者或该文件夹管理员权限）")
+	}
+	role := ResolveActorFolderRole(ctx, db, kbID, norm)
+	if role == "editor" {
+		return fmt.Errorf("仅系统管理员、知识库所有者或文件夹管理员可直接删除整个文件夹；授权可编辑成员请逐篇提交删除审核")
+	}
+	if role != "manager" {
+		return fmt.Errorf("无权删除该文件夹（需系统管理员、知识库所有者或该文件夹管理员权限）")
+	}
+
+	// 检查子目录中是否存在单独受控且当前用户不是负责人的规则，防止父目录管理员越权误删子受控目录
+	actorID := currentActorID(ctx)
+	identities, _ := resolveActorIdentities(ctx, db, actorID)
+	if err := ensureFolderGovTables(db); err == nil {
+		var childRows []folderManagerDBRow
+		escapedPrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(norm) + "/%"
+		_ = db.WithContext(ctx).Table("kb_folder_managers").
+			Where("kb_id = ? AND folder_path LIKE ? ESCAPE '\\'", kbID, escapedPrefix).
+			Scan(&childRows).Error
+		for _, cr := range childRows {
+			mgrIDs := decodeStringSlice(cr.ManagerIDsJSON)
+			if len(mgrIDs) == 0 {
+				continue
+			}
+			if !isIdentityInList(identities, mgrIDs) {
+				names := resolveManagerNames(ctx, db, mgrIDs)
+				who := strings.Join(names, "、")
+				if who == "" {
+					who = "指定负责人"
+				}
+				return fmt.Errorf("子目录「%s」为受控目录，仅系统管理员或该目录负责人（%s）可删除", cr.FolderPath, who)
+			}
+		}
+	}
+	return nil
+}
+
+// CleanupDeletedFolderArtifacts 清理被删除文件夹关联的负责人规则与群聊附件去重记录，避免残留幽灵规则或阻塞后续重存。
+func CleanupDeletedFolderArtifacts(ctx context.Context, kbID, folderPath string, knowledgeIDs []string) {
+	db := GetGlobalFolderApprovalDB()
+	if db == nil {
+		return
+	}
+	norm := types.NormalizeKnowledgeFolderPath(folderPath)
+	if norm != "" && db.Migrator().HasTable("kb_folder_managers") {
+		escapedPrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(norm) + "/%"
+		_ = db.WithContext(ctx).Table("kb_folder_managers").
+			Where("kb_id = ? AND (folder_path = ? OR folder_path LIKE ? ESCAPE '\\')", kbID, norm, escapedPrefix).
+			Delete(nil).Error
+	}
+	if len(knowledgeIDs) > 0 && db.Migrator().HasTable("chat_capture_saved_attachments") {
+		_ = db.WithContext(ctx).Table("chat_capture_saved_attachments").
+			Where("knowledge_id IN ?", knowledgeIDs).
+			Delete(nil).Error
+	}
+}
+
 // HasAnyFolderWriteGrantInKB 判断当前用户在 kbID 内是否对任意文件夹拥有管理员或可编辑授权（用于路由中间件放行，handler 内再做精确路径校验）。
 func HasAnyFolderWriteGrantInKB(ctx context.Context, kbID string) bool {
 	db := GetGlobalFolderApprovalDB()

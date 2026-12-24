@@ -289,4 +289,39 @@ func TestFolderThreeTierPermissionsSameDepartment(t *testing.T) {
 	if IsActorPendingUploader(viewerCtx, "doc-ed-pending") {
 		t.Fatalf("expected IsActorPendingUploader=false for unrelated viewer wangwu")
 	}
+
+	// 6. 整文件夹删除权限核对：
+	//    - 根目录禁止删除；管理员/所有者直通；文件夹管理员可删自己管辖目录；
+	//    - 授权可编辑成员(editor)与普通只读成员(viewer)均严禁整目录删除；
+	//    - 若子目录单独指定了其他负责人，父目录管理员不可越权删除。
+	if err := CheckFolderSubtreeDeletePermission(mgrCtx, "kb-1", "", true); err == nil {
+		t.Fatalf("expected root folder delete rejected")
+	}
+	if err := CheckFolderSubtreeDeletePermission(viewerCtx, "kb-1", "品质标准", true); err != nil {
+		t.Fatalf("expected KB admin/owner allowed to delete folder, got %v", err)
+	}
+	if err := CheckFolderSubtreeDeletePermission(mgrCtx, "kb-1", "品质标准", false); err != nil {
+		t.Fatalf("expected folder manager allowed to delete managed folder, got %v", err)
+	}
+	if err := CheckFolderSubtreeDeletePermission(editorCtx, "kb-1", "品质标准", false); err == nil {
+		t.Fatalf("expected folder editor denied whole-folder delete")
+	}
+	if err := CheckFolderSubtreeDeletePermission(viewerCtx, "kb-1", "品质标准", false); err == nil {
+		t.Fatalf("expected readonly viewer denied whole-folder delete")
+	}
+	subBody, _ := json.Marshal(map[string]any{
+		"kb_id":       "kb-1",
+		"folder_path": "品质标准/机密子项",
+		"manager_ids": []string{"wangwu"},
+	})
+	subReq := httptest.NewRequest(http.MethodPut, "/folder-managers", bytes.NewReader(subBody))
+	subReq.Header.Set("Content-Type", "application/json")
+	subW := httptest.NewRecorder()
+	r.ServeHTTP(subW, subReq)
+	if subW.Code != http.StatusOK {
+		t.Fatalf("upsert child rule failed: %d", subW.Code)
+	}
+	if err := CheckFolderSubtreeDeletePermission(mgrCtx, "kb-1", "品质标准", false); err == nil {
+		t.Fatalf("expected parent manager blocked when child folder has exclusive manager")
+	}
 }

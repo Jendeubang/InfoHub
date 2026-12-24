@@ -44,7 +44,7 @@
           :class="{
             active: selectedPath === row.path,
             'is-root': row.kind === 'root',
-            'is-editable': canEdit,
+            'is-editable': canEdit || (row.kind === 'folder' && canDeleteFolder?.(row.path)),
             'is-menu-open': menuOpenPath === row.path,
           }"
           :style="{ '--kb-folder-depth': row.depth }"
@@ -105,7 +105,7 @@
                 {{ row.totalCount }}
               </span>
               <t-popup
-                v-if="canEdit"
+                v-if="canEdit || (row.kind === 'folder' && canDeleteFolder?.(row.path))"
                 :visible="menuOpenPath === row.path"
                 trigger="click"
                 placement="bottom-right"
@@ -124,13 +124,21 @@
                 </button>
                 <template #content>
                   <div class="popup-menu kb-folder-row__menu" @click.stop>
-                    <div v-if="row.kind === 'folder'" class="popup-menu-item" @click="onFolderMenuRename(row)">
+                    <div v-if="canEdit && row.kind === 'folder'" class="popup-menu-item" @click="onFolderMenuRename(row)">
                       <t-icon name="edit" class="menu-icon" />
                       <span>{{ t('knowledgeBase.folderTree.rename') }}</span>
                     </div>
-                    <div class="popup-menu-item" @click="onFolderMenuManage(row)">
+                    <div v-if="canEdit" class="popup-menu-item" @click="onFolderMenuManage(row)">
                       <t-icon name="user-setting" class="menu-icon" />
                       <span>设置负责人</span>
+                    </div>
+                    <div
+                      v-if="row.kind === 'folder' && canDeleteFolder?.(row.path)"
+                      class="popup-menu-item kb-folder-row__delete-item"
+                      @click="onFolderMenuDelete(row)"
+                    >
+                      <t-icon name="delete" class="menu-icon" />
+                      <span>删除文件夹</span>
                     </div>
                   </div>
                 </template>
@@ -163,6 +171,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   collapsed?: boolean
   canEdit?: boolean
+  canDeleteFolder?: (path: string) => boolean
   managedFolders?: Record<string, string[]>
 }>(), {
   loading: false,
@@ -175,6 +184,7 @@ const emit = defineEmits<{
   'update:collapsed': [collapsed: boolean]
   rename: [payload: { from: string; to: string }]
   'manage-folder': [path: string]
+  'delete-folder': [row: FolderRow]
 }>()
 
 const { t } = useI18n()
@@ -224,6 +234,11 @@ const onFolderMenuRename = async (row: FolderRow) => {
 const onFolderMenuManage = (row: FolderRow) => {
   menuOpenPath.value = null
   emit('manage-folder', row.path)
+}
+
+const onFolderMenuDelete = (row: FolderRow) => {
+  menuOpenPath.value = null
+  emit('delete-folder', row)
 }
 
 const cancelRename = () => {
@@ -540,6 +555,19 @@ watch(
 
 .kb-folder-row__menu {
   min-width: 140px;
+}
+
+.kb-folder-row__delete-item {
+  color: var(--td-error-color);
+
+  .menu-icon {
+    color: var(--td-error-color);
+  }
+
+  &:hover {
+    color: var(--td-error-color);
+    background: var(--td-error-color-1);
+  }
 }
 
 .kb-folder-row__rename {

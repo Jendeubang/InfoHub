@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useAssistantDataChange } from '@/utils/assistantDataChange';
 import { ref, onMounted, onUnmounted, watch, reactive, computed, nextTick } from "vue";
-import { MessagePlugin } from "tdesign-vue-next";
+import { MessagePlugin, DialogPlugin } from "tdesign-vue-next";
 import DocContent from "@/components/doc-content.vue";
 import useKnowledgeBase from '@/hooks/useKnowledgeBase';
 import { useRoute, useRouter } from 'vue-router';
@@ -38,6 +38,7 @@ import {
   listKnowledgeFolders,
   moveKnowledgeToFolder,
   renameKnowledgeFolder,
+  deleteKnowledgeFolder,
   downKnowledgeDetails,
   type KnowledgeFolderTree,
 } from "@/api/knowledge-base/index";
@@ -1101,13 +1102,12 @@ const managedFolderMap = computed<Record<string, string[]>>(() => {
   return map;
 });
 
-// 解析当前用户在当前浏览目录的生效文件夹角色（支持向父目录与根目录继承）
-const currentFolderMyRole = computed<'manager' | 'editor' | ''>(() => {
-  const path = selectedFolderPath.value || '';
-  const exact = myFolderRolesMap.value[path];
+const resolveFolderRoleForPath = (path: string): 'manager' | 'editor' | '' => {
+  const p = path || '';
+  const exact = myFolderRolesMap.value[p];
   if (exact === 'manager' || exact === 'editor') return exact;
-  if (path) {
-    const parts = path.split('/');
+  if (p) {
+    const parts = p.split('/');
     for (let i = parts.length - 1; i >= 1; i--) {
       const parent = parts.slice(0, i).join('/');
       const pRole = myFolderRolesMap.value[parent];
@@ -1117,6 +1117,64 @@ const currentFolderMyRole = computed<'manager' | 'editor' | ''>(() => {
     if (rootRole === 'manager' || rootRole === 'editor') return rootRole;
   }
   return '';
+};
+
+// 核对当前账号是否具备删除指定文件夹权限（仅系统管理员、租户管理员、知识库所有者或该目录文件夹管理员）
+const canDeleteFolderPath = (path: string): boolean => {
+  if (!path) return false;
+  if (authStore.isSystemAdmin || authStore.hasRole('admin') || isOwner.value) return true;
+  return resolveFolderRoleForPath(path) === 'manager';
+};
+
+const handleFolderDelete = (row: { path: string; name: string; totalCount: number }) => {
+  if (!kbId.value || !row?.path) return;
+  if (!canDeleteFolderPath(row.path)) {
+    MessagePlugin.error('无权删除该文件夹：仅系统管理员、知识库所有者或该文件夹管理员可执行整目录删除');
+    return;
+  }
+  const docCount = row.totalCount ?? 0;
+  const dialog = DialogPlugin.confirm({
+    header: `确认删除文件夹「${row.name}」？`,
+    body: `将永久删除目录「${row.path}」及其全部子目录下的 ${docCount} 篇文档与向量索引，操作不可恢复。删除前后端将再次核对管理员/文件夹负责人权限。`,
+    theme: 'danger',
+    confirmBtn: { content: '确认删除', theme: 'danger' },
+    cancelBtn: '取消',
+    onConfirm: async () => {
+      dialog.update({ confirmBtn: { content: '删除中...', theme: 'danger', loading: true } });
+      try {
+        const res: any = await deleteKnowledgeFolder(kbId.value, row.path);
+        const deletedCount = res?.data?.deleted_count ?? docCount;
+        MessagePlugin.success(res?.message || `已提交删除文件夹「${row.name}」（共 ${deletedCount} 篇文档）`);
+        dialog.destroy();
+        if (selectedFolderPath.value === row.path || selectedFolderPath.value.startsWith(`${row.path}/`)) {
+          const parent = row.path.includes('/') ? row.path.slice(0, row.path.lastIndexOf('/')) : '';
+          selectedFolderPath.value = parent;
+        }
+        resetPage();
+        // 异步删除队列通常在 1-2 秒内完成，立即刷新一次并补一次短延迟刷新确保目录树消失
+        await Promise.all([
+          loadKnowledgeFiles(kbId.value),
+          loadFolderTree(kbId.value),
+          loadFolderManagersForKb(kbId.value),
+        ]);
+        window.setTimeout(() => {
+          if (kbId.value) {
+            void loadKnowledgeFiles(kbId.value);
+            void loadFolderTree(kbId.value);
+          }
+        }, 1800);
+      } catch (error: any) {
+        const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || '删除文件夹失败（可能无权删除该目录或包含受控子目录）';
+        MessagePlugin.error(msg);
+        dialog.update({ confirmBtn: { content: '确认删除', theme: 'danger', loading: false } });
+      }
+    },
+  });
+};
+
+// 解析当前用户在当前浏览目录的生效文件夹角色（支持向父目录与根目录继承）
+const currentFolderMyRole = computed<'manager' | 'editor' | ''>(() => {
+  return resolveFolderRoleForPath(selectedFolderPath.value || '');
 });
 
 // 解析当前浏览目录生效的负责人（支持向父目录与根目录继承）
@@ -2734,10 +2792,10 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
       <template v-if="activeKbTab === 'documents' || (!isWiki && activeKbTab !== 'gallery')">
         <div class="knowledge-main">
           <KbFolderTree v-if="showFolderTree && !folderTreeCollapsed" :tree="folderTree" :selected-path="selectedFolderPath"
-            :loading="folderTreeLoading" :can-edit="canEdit" :root-label="kbInfo?.name"
+            :loading="folderTreeLoading" :can-edit="canEdit" :can-delete-folder="canDeleteFolderPath" :root-label="kbInfo?.name"
             :managed-folders="managedFolderMap"
             @select="handleFolderSelect" @update:collapsed="handleFolderTreeCollapsedChange"
-            @rename="handleFolderRename" @manage-folder="openFolderManagerModal" />
+            @rename="handleFolderRename" @manage-folder="openFolderManagerModal" @delete-folder="handleFolderDelete" />
           <div class="tag-content">
             <div class="doc-card-area">
               <div class="doc-filter-bar">
