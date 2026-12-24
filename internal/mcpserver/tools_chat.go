@@ -412,6 +412,7 @@ func (s *Server) handleGetGroupChatHistory(ctx context.Context, req mcp.CallTool
 
 	if totalInRange == 0 {
 		b.WriteString("\n该时间段内暂无有效群聊记录（系统已自动过滤「收到/好的/OK」等无实质内容水聊）。\n")
+		s.writeGroupArchivedAssetsSection(&b, ctx, store, ep.TenantID, matched, allowedKBs, startTime, endTime)
 		return mcp.NewToolResultText(b.String()), nil
 	}
 
@@ -442,6 +443,7 @@ func (s *Server) handleGetGroupChatHistory(ctx context.Context, req mcp.CallTool
 					writeRawMessages(&b, tailMsgs)
 				}
 			}
+			s.writeGroupArchivedAssetsSection(&b, ctx, store, ep.TenantID, matched, allowedKBs, startTime, endTime)
 			return mcp.NewToolResultText(b.String()), nil
 		}
 		// 若无按日归档，则优雅降级返回原始消息列表（受 maxMessages 保护）。
@@ -461,7 +463,104 @@ func (s *Server) handleGetGroupChatHistory(ctx context.Context, req mcp.CallTool
 	if hasAttachmentMessages(rawMsgs) {
 		b.WriteString("\n> 提示：以上记录包含群聊文件或图片（带有 `media_id:`）。如需读取并总结具体文档或图片内容，请调用 `read_group_chat_attachment(group=..., media_id=...)` 或传入 `file_name`。\n")
 	}
+	s.writeGroupArchivedAssetsSection(&b, ctx, store, ep.TenantID, matched, allowedKBs, startTime, endTime)
 	return mcp.NewToolResultText(b.String()), nil
+}
+
+// writeGroupArchivedAssetsSection 在 get_group_chat_history 结果末尾附带严格按 chat_id 隔离的
+// 当前群已入库文档与图片/文件清单，防止大模型再去调用 list_documents 扫全库导致跨群串内容。
+func (s *Server) writeGroupArchivedAssetsSection(
+	b *strings.Builder,
+	ctx context.Context,
+	store *chatcapture.Store,
+	tenantID uint64,
+	matched *chatcapture.GroupConfig,
+	allowedKBs map[string]*types.KnowledgeBase,
+	startTime, endTime time.Time,
+) {
+	if store == nil || matched == nil {
+		return
+	}
+	allowedIDSet := make(map[string]bool, len(allowedKBs))
+	for id := range allowedKBs {
+		allowedIDSet[id] = true
+	}
+	kbNameOf := func(kbID string) string {
+		if kb := allowedKBs[kbID]; kb != nil && strings.TrimSpace(kb.Name) != "" {
+			return kb.Name
+		}
+		return kbID
+	}
+
+	archives, attachments, err := store.ListGroupSavedAssets(ctx, tenantID, matched.ChatID, startTime, endTime, allowedIDSet)
+	if err != nil {
+		return
+	}
+	groupName := firstNonEmpty(matched.GroupName, matched.ChatID)
+	fmt.Fprintf(b, "\n## 本群已沉淀到知识库的数据清单（仅限「%s」本群）\n", groupName)
+	fmt.Fprintf(b, "- **本群默认绑定知识库**：%s\n", kbNameOf(matched.TargetKBID))
+
+	if len(archives) == 0 {
+		b.WriteString("- **本时间段群聊归档文档**：0 篇\n")
+	} else {
+		fmt.Fprintf(b, "- **本时间段群聊归档文档（共 %d 篇）**：\n", len(archives))
+		periodLabel := func(kind string) string {
+			switch kind {
+			case "archive_daily":
+				return "日报"
+			case "archive_weekly":
+				return "周报"
+			case "archive_monthly":
+				return "月报"
+			default:
+				return "归档"
+			}
+		}
+		for _, a := range archives {
+			fmt.Fprintf(b, "  - [%s] 《%s》（周期 %s，覆盖 %d 条消息，知识库：%s，更新：%s）\n",
+				periodLabel(a.Kind), a.Title, a.PeriodKey, a.SourceCount, kbNameOf(a.TargetKBID),
+				a.CreatedAt.In(shanghaiLoc).Format("2006-01-02 15:04"))
+		}
+	}
+
+	if len(attachments) == 0 {
+		b.WriteString("- **本时间段群聊沉淀图片/文件**：0 项\n")
+	} else {
+		imgCount, fileCount := 0, 0
+		for _, a := range attachments {
+			if a.Kind == "image" {
+				imgCount++
+			} else {
+				fileCount++
+			}
+		}
+		fmt.Fprintf(b, "- **本时间段群聊沉淀图片/文件（共 %d 项：图片 %d 张、文件 %d 份）**：\n",
+			len(attachments), imgCount, fileCount)
+		const maxDetailItems = 15
+		showCount := len(attachments)
+		if showCount > maxDetailItems {
+			showCount = maxDetailItems
+		}
+		for i := 0; i < showCount; i++ {
+			a := attachments[i]
+			kindText := "文件"
+			if a.Kind == "image" {
+				kindText = "图片"
+			}
+			folderPart := ""
+			if a.FolderPath != "" {
+				folderPart = fmt.Sprintf("目录：%s，", a.FolderPath)
+			}
+			fmt.Fprintf(b, "  - [%s] 《%s》（%s知识库：%s，时间：%s）\n",
+				kindText, a.Title, folderPart, kbNameOf(a.TargetKBID),
+				a.CreatedAt.In(shanghaiLoc).Format("2006-01-02 15:04"))
+		}
+		if len(attachments) > maxDetailItems {
+			fmt.Fprintf(b, "  - （其余 %d 项同属「%s」本群，此处略去重复明细）\n", len(attachments)-maxDetailItems, groupName)
+		}
+	}
+	fmt.Fprintf(b, "\n> 严格防串群声明：以上清单已由服务端按当前群聊（`%s`）物理隔离，仅包含「%s」本群沉淀到知识库的全部有效数据。回答本群工作总结与入库沉淀数据时请直接依据以上清单，严禁再调用 `list_documents` 扫描或混入其他群聊的数据。\n",
+		matched.ChatID, groupName)
 }
 
 func writeRawMessages(b *strings.Builder, msgs []chatcapture.Candidate) {

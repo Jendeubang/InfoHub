@@ -495,3 +495,87 @@ func TestReadGroupChatAttachmentDocxImageAndGuards(t *testing.T) {
 		t.Fatalf("expected permission denied on finance group, isErr=%v txt=%s", isErr, txtFin)
 	}
 }
+
+func TestGetGroupChatHistoryStrictlyIsolatesGroupAssets(t *testing.T) {
+	r, store, _ := setupChatMCPTest(t, []string{"kb-dev"}, nil)
+	ctx := context.Background()
+	const tenantID uint64 = 10000
+	now := time.Now().In(shanghaiLoc)
+	todayKey := now.Format("2006-01-02")
+
+	// 写入本群（wr-ai-dev）与其他群（wr-other-group）同在 kb-dev 下的归档文档与图片附件
+	_ = store.UpsertPeriodArchive(ctx, &chatcapture.PeriodArchive{
+		TenantID:        tenantID,
+		ChatID:          "wr-ai-dev",
+		GroupName:       "AI技术开发",
+		PeriodType:      chatcapture.PeriodDaily,
+		PeriodKey:       todayKey,
+		TargetKBID:      "kb-dev",
+		KnowledgeID:     "kn-ai-daily-1",
+		ContentHash:     "hash-ai-today",
+		SummaryMarkdown: "AI技术开发今日归档",
+		SourceCount:     12,
+		UpdatedAt:       now,
+	})
+	_ = store.RecordSavedAttachment(ctx, &chatcapture.SavedAttachment{
+		TenantID:      tenantID,
+		ChatID:        "wr-ai-dev",
+		MsgID:         "att-ai-1",
+		MediaKind:     "image",
+		FileName:      "群聊图片-AI技术开发-架构图.md",
+		ContentSHA256: "sha-ai-1",
+		TargetKBID:    "kb-dev",
+		FolderPath:    "群聊图片/AI技术开发",
+		KnowledgeID:   "kn-ai-img-1",
+		CreatedAt:     now,
+	})
+
+	// 另一群的归档与图片（同属 kb-dev，验证必须被物理隔离不出现）
+	_ = store.UpsertPeriodArchive(ctx, &chatcapture.PeriodArchive{
+		TenantID:        tenantID,
+		ChatID:          "wr-other-group",
+		GroupName:       "小智蜂内部工作群",
+		PeriodType:      chatcapture.PeriodDaily,
+		PeriodKey:       todayKey,
+		TargetKBID:      "kb-dev",
+		KnowledgeID:     "kn-other-daily-1",
+		ContentHash:     "hash-other-today",
+		SummaryMarkdown: "小智蜂内部工作群今日归档",
+		SourceCount:     8,
+		UpdatedAt:       now,
+	})
+	_ = store.RecordSavedAttachment(ctx, &chatcapture.SavedAttachment{
+		TenantID:      tenantID,
+		ChatID:        "wr-other-group",
+		MsgID:         "att-other-1",
+		MediaKind:     "image",
+		FileName:      "群聊图片-小智蜂内部工作群-光大PPT.md",
+		ContentSHA256: "sha-other-1",
+		TargetKBID:    "kb-dev",
+		FolderPath:    "群聊图片/小智蜂内部工作群",
+		KnowledgeID:   "kn-other-img-1",
+		CreatedAt:     now,
+	})
+
+	resp := rpc(t, r, "tools/call", map[string]any{
+		"name": types.MCPEndpointToolGetGroupChatHistory,
+		"arguments": map[string]any{
+			"group":     "AI技术开发",
+			"days":      7,
+			"live_sync": false,
+		},
+	})
+	txt, isErr := extractToolText(t, resp)
+	if isErr {
+		t.Fatalf("unexpected error: %s", txt)
+	}
+	if !strings.Contains(txt, "本群已沉淀到知识库的数据清单（仅限「AI技术开发」本群）") {
+		t.Fatalf("missing group assets section:\n%s", txt)
+	}
+	if !strings.Contains(txt, "群聊图片-AI技术开发-架构图.md") || !strings.Contains(txt, "AI技术开发-"+todayKey) {
+		t.Fatalf("expected current group assets included:\n%s", txt)
+	}
+	if strings.Contains(txt, "小智蜂内部工作群") || strings.Contains(txt, "光大PPT") {
+		t.Fatalf("foreign group assets leaked into current group response:\n%s", txt)
+	}
+}

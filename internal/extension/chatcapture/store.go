@@ -636,6 +636,184 @@ func (s *Store) GetSavedAttachmentByHash(ctx context.Context, tenantID uint64, t
 	return &row, nil
 }
 
+// GroupKnowledgeAsset 表示严格归属单个群聊（按 chat_id 隔离）的已入库文档或图片/文件资产。
+type GroupKnowledgeAsset struct {
+	Kind        string    `json:"kind"` // archive_daily | archive_weekly | archive_monthly | image | file
+	KnowledgeID string    `json:"knowledge_id"`
+	Title       string    `json:"title"`
+	TargetKBID  string    `json:"target_kb_id"`
+	FolderPath  string    `json:"folder_path,omitempty"`
+	PeriodKey   string    `json:"period_key,omitempty"`
+	SourceCount int       `json:"source_count,omitempty"`
+	SavedBy     string    `json:"saved_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// ListGroupSavedAssets 查询严格归属指定群（tenant_id + chat_id）在时间窗口内沉淀到知识库的归档文档与图片/文件，
+// 并关联 knowledges 过滤掉已软删除文档，确保物理隔离绝不混入其他群的数据。
+func (s *Store) ListGroupSavedAssets(
+	ctx context.Context,
+	tenantID uint64,
+	chatID string,
+	startTime, endTime time.Time,
+	allowedKBIDs map[string]bool,
+) (archives []GroupKnowledgeAsset, attachments []GroupKnowledgeAsset, err error) {
+	if s.db == nil || strings.TrimSpace(chatID) == "" {
+		return nil, nil, nil
+	}
+	loc, locErr := time.LoadLocation("Asia/Shanghai")
+	if locErr != nil {
+		loc = time.FixedZone("CST", 8*3600)
+	}
+	startDay := startTime.In(loc).Format("2006-01-02")
+	endDay := endTime.In(loc).Format("2006-01-02")
+	endPad := endTime.Add(24 * time.Hour)
+	hasKnowledges := s.db.Migrator().HasTable("knowledges")
+
+	// 校验仍存在于 knowledges（未软删除）并补全真实文档标题与目录
+	type knMeta struct {
+		ID         string
+		Title      string
+		FileName   string
+		FolderPath string
+		CreatedAt  time.Time
+	}
+	loadKnMeta := func(ids []string) map[string]knMeta {
+		m := make(map[string]knMeta, len(ids))
+		if !hasKnowledges || len(ids) == 0 {
+			return m
+		}
+		var rows []struct {
+			ID         string    `gorm:"column:id"`
+			Title      string    `gorm:"column:title"`
+			FileName   string    `gorm:"column:file_name"`
+			FolderPath string    `gorm:"column:folder_path"`
+			CreatedAt  time.Time `gorm:"column:created_at"`
+		}
+		_ = s.db.WithContext(ctx).Table("knowledges").
+			Select("id, title, file_name, folder_path, created_at").
+			Where("id IN ? AND deleted_at IS NULL", ids).
+			Scan(&rows).Error
+		for _, r := range rows {
+			m[r.ID] = knMeta{
+				ID:         r.ID,
+				Title:      strings.TrimSpace(r.Title),
+				FileName:   strings.TrimSpace(r.FileName),
+				FolderPath: strings.TrimSpace(r.FolderPath),
+				CreatedAt:  r.CreatedAt,
+			}
+		}
+		return m
+	}
+
+	// 1. 仅查询当前群的日/周/月归档文档
+	var archRows []PeriodArchive
+	if qErr := s.db.WithContext(ctx).Model(&PeriodArchive{}).
+		Where("tenant_id = ? AND chat_id = ? AND knowledge_id <> ''", tenantID, chatID).
+		Order("updated_at DESC").
+		Limit(80).
+		Find(&archRows).Error; qErr != nil {
+		return nil, nil, qErr
+	}
+	archKIDs := make([]string, 0, len(archRows))
+	for _, r := range archRows {
+		archKIDs = append(archKIDs, r.KnowledgeID)
+	}
+	archMeta := loadKnMeta(archKIDs)
+	for _, r := range archRows {
+		if len(allowedKBIDs) > 0 && !allowedKBIDs[r.TargetKBID] {
+			continue
+		}
+		meta, exists := archMeta[r.KnowledgeID]
+		if hasKnowledges && !exists {
+			continue
+		}
+		// 时间范围判定：日报精确按 period_key 区间；周/月报按更新时间落在查询窗口内
+		inRange := false
+		if r.PeriodType == PeriodDaily {
+			inRange = r.PeriodKey >= startDay && r.PeriodKey <= endDay
+		} else {
+			inRange = !r.UpdatedAt.Before(startTime.Add(-24*time.Hour)) && !r.UpdatedAt.After(endPad)
+		}
+		if !inRange {
+			continue
+		}
+		title := meta.Title
+		if title == "" {
+			title = meta.FileName
+		}
+		if title == "" {
+			title = fmt.Sprintf("%s-%s", r.GroupName, r.PeriodKey)
+		}
+		kind := "archive_" + r.PeriodType
+		archives = append(archives, GroupKnowledgeAsset{
+			Kind:        kind,
+			KnowledgeID: r.KnowledgeID,
+			Title:       title,
+			TargetKBID:  r.TargetKBID,
+			FolderPath:  meta.FolderPath,
+			PeriodKey:   r.PeriodKey,
+			SourceCount: r.SourceCount,
+			CreatedAt:   r.UpdatedAt,
+		})
+	}
+
+	// 2. 仅查询当前群的已转存图片与文档附件
+	var attRows []SavedAttachment
+	if qErr := s.db.WithContext(ctx).Model(&SavedAttachment{}).
+		Where("tenant_id = ? AND chat_id = ? AND knowledge_id <> '' AND created_at >= ? AND created_at <= ?",
+			tenantID, chatID, startTime.Add(-24*time.Hour), endPad).
+		Order("created_at DESC").
+		Limit(200).
+		Find(&attRows).Error; qErr != nil {
+		return archives, nil, qErr
+	}
+	attKIDs := make([]string, 0, len(attRows))
+	for _, r := range attRows {
+		attKIDs = append(attKIDs, r.KnowledgeID)
+	}
+	attMeta := loadKnMeta(attKIDs)
+	seenAttKID := make(map[string]bool, len(attRows))
+	for _, r := range attRows {
+		if len(allowedKBIDs) > 0 && !allowedKBIDs[r.TargetKBID] {
+			continue
+		}
+		if seenAttKID[r.KnowledgeID] {
+			continue
+		}
+		meta, exists := attMeta[r.KnowledgeID]
+		if hasKnowledges && !exists {
+			continue
+		}
+		seenAttKID[r.KnowledgeID] = true
+		title := meta.Title
+		if title == "" {
+			title = meta.FileName
+		}
+		if title == "" {
+			title = r.FileName
+		}
+		folder := meta.FolderPath
+		if folder == "" {
+			folder = r.FolderPath
+		}
+		kind := strings.ToLower(strings.TrimSpace(r.MediaKind))
+		if kind != "image" {
+			kind = "file"
+		}
+		attachments = append(attachments, GroupKnowledgeAsset{
+			Kind:        kind,
+			KnowledgeID: r.KnowledgeID,
+			Title:       title,
+			TargetKBID:  r.TargetKBID,
+			FolderPath:  folder,
+			SavedBy:     r.SavedBy,
+			CreatedAt:   r.CreatedAt,
+		})
+	}
+	return archives, attachments, nil
+}
+
 // RecordSavedAttachment 幂等写入已转存附件映射记录。
 func (s *Store) RecordSavedAttachment(ctx context.Context, rec *SavedAttachment) error {
 	if s.db == nil || rec == nil {

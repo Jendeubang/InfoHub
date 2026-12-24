@@ -175,6 +175,7 @@ const serverInstructions = "WeKnora knowledge workspace. Start with list_knowled
 	"a whole document, and ask to get a synthesized answer with citations. For enterprise WeChat group chat " +
 	"summaries over any time window (1 day, 3 days, 7 days, 1 month, or custom start_date/end_date), ALWAYS " +
 	"call list_chat_groups and get_group_chat_history instead of semantic search so no messages are missed. " +
+	"get_group_chat_history already appends the strictly group-isolated list of documents and images archived from that group; NEVER call list_documents across other knowledge bases to mix other groups' data into a single-group summary. " +
 	"When users ask to read or summarize files (Word/PPT/Excel/PDF/HTML/Markdown) or images/screenshots " +
 	"shared in a WeChat group chat, ALWAYS call read_group_chat_attachment (with group and optional file_name " +
 	"or media_id) to extract full document text or OCR text and summarize it accurately. " +
