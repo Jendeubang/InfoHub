@@ -695,6 +695,31 @@ def fetch_wedrive(req: WeDriveFetchRequest):
     return {"ok": True, "documents": documents}
 
 
+@app.get("/groups/sessions", dependencies=[Depends(verify_bearer)])
+def list_active_group_sessions():
+    """Return WeCom groups the intelligent bot belongs to, ordered by last_msg_time desc."""
+    try:
+        res = run_wecom_cli(["message", "aibot", "sessions", "list"], timeout=15)
+        raw_sessions = res.get("sessions") or []
+        groups = []
+        for s in raw_sessions:
+            if not isinstance(s, dict):
+                continue
+            if str(s.get("chat_type") or "").strip().lower() != "group":
+                continue
+            cid = str(s.get("chat_id") or "").strip()
+            if not cid:
+                continue
+            groups.append({
+                "chat_id": cid,
+                "group_name": str(s.get("chat_name") or "").strip(),
+                "last_msg_time": str(s.get("last_msg_time") or "").strip(),
+            })
+        return {"ok": True, "groups": groups}
+    except Exception as exc:
+        return {"ok": False, "error": "sessions_list_failed", "detail": str(exc)}
+
+
 @app.post("/notify/send", dependencies=[Depends(verify_bearer)])
 def send_notification(req: NotifySendRequest):
     """Push active Markdown/text notification via WeCom intelligent bot CLI."""

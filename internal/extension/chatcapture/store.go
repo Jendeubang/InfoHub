@@ -51,9 +51,9 @@ type Store struct {
 
 func NewStore(db *gorm.DB) *Store {
 	s := &Store{db: db}
-	// 仅在 SQLite 单测场景自动建表；PostgreSQL 生产由版本化迁移 000158/000161/000164 管控，避免重复唯一索引冲突。
+	// 仅在 SQLite 单测场景自动建表；PostgreSQL 生产由版本化迁移 000158/000161/000164/000168 管控，避免重复唯一索引冲突。
 	if db != nil && db.Dialector.Name() == "sqlite" {
-		_ = db.AutoMigrate(&Candidate{}, &Cursor{}, &GroupConfig{}, &PeriodArchive{})
+		_ = db.AutoMigrate(&Candidate{}, &Cursor{}, &GroupConfig{}, &PeriodArchive{}, &SavedAttachment{})
 	}
 	return s
 }
@@ -598,4 +598,59 @@ func (s *Store) ApplyDocSensitivity(ctx context.Context, tenantID uint64, knowle
 			"sensitivity_level": string(level),
 			"updated_at":        time.Now().UTC(),
 		}).Error
+}
+
+// GetSavedAttachmentByMsg 检查指定群消息附件是否已转存过。
+func (s *Store) GetSavedAttachmentByMsg(ctx context.Context, tenantID uint64, chatID, msgID, fileName string) (*SavedAttachment, error) {
+	if s.db == nil || strings.TrimSpace(msgID) == "" {
+		return nil, nil
+	}
+	var row SavedAttachment
+	err := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND chat_id = ? AND msgid = ? AND file_name = ?", tenantID, chatID, msgID, fileName).
+		First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// GetSavedAttachmentByHash 检查目标知识库中是否已保存过相同 SHA-256 内容的群聊附件。
+func (s *Store) GetSavedAttachmentByHash(ctx context.Context, tenantID uint64, targetKBID, contentSHA256 string) (*SavedAttachment, error) {
+	if s.db == nil || strings.TrimSpace(contentSHA256) == "" || strings.TrimSpace(targetKBID) == "" {
+		return nil, nil
+	}
+	var row SavedAttachment
+	err := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND target_kb_id = ? AND content_sha256 = ? AND knowledge_id <> ''", tenantID, targetKBID, contentSHA256).
+		First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// RecordSavedAttachment 幂等写入已转存附件映射记录。
+func (s *Store) RecordSavedAttachment(ctx context.Context, rec *SavedAttachment) error {
+	if s.db == nil || rec == nil {
+		return nil
+	}
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "tenant_id"},
+			{Name: "chat_id"},
+			{Name: "msgid"},
+			{Name: "file_name"},
+		},
+		DoUpdates: clause.AssignmentColumns([]string{"knowledge_id", "content_sha256", "size_bytes", "target_kb_id", "folder_path", "saved_by"}),
+	}).Create(rec).Error
 }

@@ -1229,6 +1229,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		if srv != nil && docReader != nil {
 			srv.SetDocumentReader(docReader)
 		}
+		// 群聊图片自动转存复用 MCP Server 的 DocReader + 离线 PP-OCR 文字识别。
+		if srv != nil && chatSvc != nil {
+			chatSvc.SetTextExtractor(srv)
+		}
 	}))
 
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")

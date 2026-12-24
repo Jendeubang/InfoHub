@@ -59,6 +59,17 @@ try {
             Copy-Item (Join-Path $RepoRoot 'tmp_build\WeKnora') $binPath
             Write-Host '==> [2/5] 复用已有后端二进制 tmp_build/WeKnora' -ForegroundColor Cyan
         } else {
+            $builderImage = 'weknora-go-builder:1.26'
+            $existingBuilder = (& docker images -q $builderImage | Out-String).Trim()
+            if (-not $existingBuilder) {
+                Write-Host "    首次准备带 libsqlite3-dev 的本地 Go 编译镜像 (${builderImage})..." -ForegroundColor Cyan
+                $builderDf = @"
+FROM golang:1.26-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev && rm -rf /var/lib/apt/lists/*
+"@
+                $builderDf | docker build -t $builderImage -
+                if ($LASTEXITCODE -ne 0) { throw '准备 Go 编译镜像失败' }
+            }
             Write-Host '==> [2/5] Docker 编译精简 Linux 后端二进制 (-s -w)...' -ForegroundColor Cyan
             docker run --rm `
                 -v "${RepoRoot}:/src" `
@@ -68,7 +79,7 @@ try {
                 -w /src `
                 -e GOPROXY=https://goproxy.cn,direct `
                 -e CGO_ENABLED=1 `
-                golang:1.26-bookworm `
+                $builderImage `
                 go build '-ldflags=-s -w' -o /out/WeKnora ./cmd/server
             if ($LASTEXITCODE -ne 0) { throw '后端编译失败' }
         }

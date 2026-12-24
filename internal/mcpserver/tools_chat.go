@@ -52,8 +52,10 @@ func getGroupChatHistoryTool() mcp.Tool {
 			"records stored in the database. For short windows (<=14 days and <=200 messages) returns exact "+
 			"chronological raw messages (text + voice ASR); for long windows (e.g. 30 days) automatically returns "+
 			"layered daily summaries plus the latest unarchived messages so nothing is missed."),
-		mcp.WithString("group", mcp.Required(),
-			mcp.Description("Group name (exact or fuzzy, e.g. 'AI技术开发' or 'AI技术开发群') or exact chat_id")),
+		mcp.WithString("group",
+			mcp.Description("Optional group name (exact or fuzzy, e.g. 'AI技术开发') or exact chat_id. "+
+				"OMIT or pass 'current' when the user asks in a group without naming another group — the server "+
+				"automatically detects the currently active group and newly joined groups.")),
 		mcp.WithNumber("days",
 			mcp.Description("Relative lookback window in days (e.g. 1, 3, 7, 30; max 365). Default 7 when "+
 				"hours, start_date, and end_date are all omitted.")),
@@ -81,14 +83,77 @@ func getGroupChatHistoryTool() mcp.Tool {
 }
 
 type chatGroupSummary struct {
-	ChatID            string `json:"chat_id"`
-	GroupName         string `json:"group_name"`
-	TargetKBID        string `json:"target_kb_id"`
-	TargetKBName      string `json:"target_kb_name,omitempty"`
-	SensitivityLevel  string `json:"sensitivity_level,omitempty"`
-	MessageCount      int64  `json:"message_count"`
-	EarliestMessageAt string `json:"earliest_message_at,omitempty"`
-	LatestMessageAt   string `json:"latest_message_at,omitempty"`
+	ChatID             string `json:"chat_id"`
+	GroupName          string `json:"group_name"`
+	TargetKBID         string `json:"target_kb_id"`
+	TargetKBName       string `json:"target_kb_name,omitempty"`
+	SensitivityLevel   string `json:"sensitivity_level,omitempty"`
+	MessageCount       int64  `json:"message_count"`
+	EarliestMessageAt  string `json:"earliest_message_at,omitempty"`
+	LatestMessageAt    string `json:"latest_message_at,omitempty"`
+	LastActiveAt       string `json:"last_active_at,omitempty"`
+	IsMostRecentActive bool   `json:"is_most_recent_active,omitempty"`
+}
+
+func isCurrentGroupSelector(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "", "current", "auto", "this", "当前群", "本群", "这个群", "此群", "当前群聊":
+		return true
+	}
+	return false
+}
+
+func pickDefaultPublicKBID(allowedKBs map[string]*types.KnowledgeBase) string {
+	if len(allowedKBs) == 0 {
+		return ""
+	}
+	// 优先选择名称包含「公开/公共/public」的知识库（例如「小智蜂公开文件夹」）
+	ids := make([]string, 0, len(allowedKBs))
+	for id := range allowedKBs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		kb := allowedKBs[id]
+		if kb == nil {
+			continue
+		}
+		lower := strings.ToLower(strings.TrimSpace(kb.Name))
+		if strings.Contains(kb.Name, "公开") || strings.Contains(kb.Name, "公共") || strings.Contains(lower, "public") {
+			return kb.ID
+		}
+	}
+	return ids[0]
+}
+
+// resolveOrDiscoverChatGroup 先同步大智最新加入的群（新群自动默认绑定公开知识库），
+// 再根据 groupQuery 解析目标群；当 groupQuery 为空或为 "current/当前群" 时，自动锁定最近活跃群聊。
+func (s *Server) resolveOrDiscoverChatGroup(
+	ctx context.Context,
+	ep *types.MCPEndpoint,
+	allowedKBs map[string]*types.KnowledgeBase,
+	groupQuery string,
+) (matched *chatcapture.GroupConfig, permDeniedKB string, allConfigs []chatcapture.GroupConfig, err error) {
+	discCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	sessions, _, _ := s.chatCaptureSvc.DiscoverAndEnsureGroups(discCtx, ep.TenantID, pickDefaultPublicKBID(allowedKBs))
+	cancel()
+
+	allConfigs, err = s.chatCaptureSvc.Store().ListGroupConfigs(ctx, ep.TenantID, true)
+	if err != nil {
+		return nil, "", nil, err
+	}
+
+	if isCurrentGroupSelector(groupQuery) {
+		if len(sessions) > 0 {
+			m, denied := resolveChatGroup(allConfigs, allowedKBs, sessions[0].ChatID)
+			return m, denied, allConfigs, nil
+		}
+		return nil, "", allConfigs, nil
+	}
+
+	m, denied := resolveChatGroup(allConfigs, allowedKBs, groupQuery)
+	return m, denied, allConfigs, nil
 }
 
 func (s *Server) allowedKnowledgeBaseMap(ctx context.Context, ep *types.MCPEndpoint) (map[string]*types.KnowledgeBase, error) {
@@ -117,6 +182,16 @@ func (s *Server) handleListChatGroups(ctx context.Context, req mcp.CallToolReque
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to resolve allowed knowledge bases", err), nil
 	}
+	discCtx, discCancel := context.WithTimeout(ctx, 10*time.Second)
+	sessions, _, _ := s.chatCaptureSvc.DiscoverAndEnsureGroups(discCtx, ep.TenantID, pickDefaultPublicKBID(allowedKBs))
+	discCancel()
+	activeOrder := make(map[string]int, len(sessions))
+	activeTime := make(map[string]string, len(sessions))
+	for i, sess := range sessions {
+		activeOrder[sess.ChatID] = i
+		activeTime[sess.ChatID] = sess.LastMsgTime
+	}
+
 	configs, err := s.chatCaptureSvc.Store().ListGroupConfigs(ctx, ep.TenantID, true)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to list chat groups", err), nil
@@ -163,9 +238,26 @@ func (s *Server) handleListChatGroups(ctx context.Context, req mcp.CallToolReque
 				item.LatestMessageAt = st.LatestAt.In(shanghaiLoc).Format("2006-01-02 15:04:05")
 			}
 		}
+		if t, ok := activeTime[cfg.ChatID]; ok && t != "" {
+			item.LastActiveAt = t
+		}
+		if ord, ok := activeOrder[cfg.ChatID]; ok && ord == 0 {
+			item.IsMostRecentActive = true
+		}
 		out = append(out, item)
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].IsMostRecentActive != out[j].IsMostRecentActive {
+			return out[i].IsMostRecentActive
+		}
+		oi, oki := activeOrder[out[i].ChatID]
+		oj, okj := activeOrder[out[j].ChatID]
+		if oki != okj {
+			return oki
+		}
+		if oki && okj && oi != oj {
+			return oi < oj
+		}
 		if out[i].MessageCount != out[j].MessageCount {
 			return out[i].MessageCount > out[j].MessageCount
 		}
@@ -175,7 +267,7 @@ func (s *Server) handleListChatGroups(ctx context.Context, req mcp.CallToolReque
 	return jsonResult(map[string]any{
 		"groups": out,
 		"total":  len(out),
-		"hint":   "Use get_group_chat_history(group=..., days=1|3|7|30 or start_date/end_date) to retrieve exact records for summarization.",
+		"hint":   "When the user asks inside a group without naming another group, OMIT group (or pass group='current') to automatically target the most recently active group.",
 	})
 }
 
@@ -187,21 +279,16 @@ func (s *Server) handleGetGroupChatHistory(ctx context.Context, req mcp.CallTool
 	if s.chatCaptureSvc == nil || s.chatCaptureSvc.Store() == nil {
 		return mcp.NewToolResultError("chat capture service is not enabled on this server"), nil
 	}
-	groupQuery, err := req.RequireString("group")
-	if err != nil || strings.TrimSpace(groupQuery) == "" {
-		return mcp.NewToolResultError("group is required (pass a group name or chat_id; call list_chat_groups to see available groups)"), nil
-	}
+	groupQuery := strings.TrimSpace(req.GetString("group", ""))
 
 	allowedKBs, err := s.allowedKnowledgeBaseMap(ctx, ep)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to resolve allowed knowledge bases", err), nil
 	}
-	allConfigs, err := s.chatCaptureSvc.Store().ListGroupConfigs(ctx, ep.TenantID, true)
+	matched, permDeniedKB, allConfigs, err := s.resolveOrDiscoverChatGroup(ctx, ep, allowedKBs, groupQuery)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to list chat groups", err), nil
 	}
-
-	matched, permDeniedKB := resolveChatGroup(allConfigs, allowedKBs, groupQuery)
 	if permDeniedKB != "" {
 		retrieval.MarkPermissionDenied(ctx, permDeniedKB)
 		return mcp.NewToolResultError("permission denied: 当前账号无权访问该群聊所属涉密知识库，请联系部门管理员授权"), nil
@@ -213,10 +300,16 @@ func (s *Server) handleGetGroupChatHistory(ctx context.Context, req mcp.CallTool
 				names = append(names, firstNonEmpty(cfg.GroupName, cfg.ChatID))
 			}
 		}
-		if len(names) == 0 {
-			return mcp.NewToolResultErrorf("未找到名为 %q 的已接入群聊，且当前账号下暂无可用群聊沉淀配置", strings.TrimSpace(groupQuery)), nil
+		if isCurrentGroupSelector(groupQuery) {
+			if len(names) == 0 {
+				return mcp.NewToolResultError("未能自动识别当前群聊，且当前账号下暂无可用群聊沉淀配置"), nil
+			}
+			return mcp.NewToolResultErrorf("未能自动识别当前群聊，请指定群名称。当前可查群聊：%s", strings.Join(names, "、")), nil
 		}
-		return mcp.NewToolResultErrorf("未找到名为 %q 的群聊。当前可查群聊：%s", strings.TrimSpace(groupQuery), strings.Join(names, "、")), nil
+		if len(names) == 0 {
+			return mcp.NewToolResultErrorf("未找到名为 %q 的已接入群聊，且当前账号下暂无可用群聊沉淀配置", groupQuery), nil
+		}
+		return mcp.NewToolResultErrorf("未找到名为 %q 的群聊。当前可查群聊：%s", groupQuery, strings.Join(names, "、")), nil
 	}
 
 	now := time.Now().In(shanghaiLoc)

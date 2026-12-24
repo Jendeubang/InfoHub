@@ -42,15 +42,34 @@ const (
 	DecisionApprove                = "approve"
 	DecisionReject                 = "reject"
 	defaultFailedParseHealCooldown = 15 * time.Minute
+	DefaultMinImageBytes           = 15360 // 默认过滤 < 15KB 的小表情包/装饰图标
 )
 
 type CandidateStatus string
 type MessageType string
 
-func (Candidate) TableName() string     { return "chat_capture_candidates" }
-func (Cursor) TableName() string        { return "chat_capture_cursors" }
-func (GroupConfig) TableName() string   { return "chat_capture_group_config" }
-func (PeriodArchive) TableName() string { return "chat_capture_period_archives" }
+func (Candidate) TableName() string       { return "chat_capture_candidates" }
+func (Cursor) TableName() string          { return "chat_capture_cursors" }
+func (GroupConfig) TableName() string     { return "chat_capture_group_config" }
+func (PeriodArchive) TableName() string   { return "chat_capture_period_archives" }
+func (SavedAttachment) TableName() string { return "chat_capture_saved_attachments" }
+
+// SavedAttachment 记录已转存进知识库的群聊图片或文件，保证定时轮询与手动保存严格幂等去重。
+type SavedAttachment struct {
+	ID            string    `json:"id" gorm:"column:id;primaryKey;size:36"`
+	TenantID      uint64    `json:"tenant_id" gorm:"column:tenant_id;uniqueIndex:idx_cc_saved_att_msg,priority:1;index:idx_cc_saved_att_kb_hash,priority:1"`
+	ChatID        string    `json:"chat_id" gorm:"column:chat_id;size:128;uniqueIndex:idx_cc_saved_att_msg,priority:2"`
+	MsgID         string    `json:"msgid" gorm:"column:msgid;size:128;uniqueIndex:idx_cc_saved_att_msg,priority:3"`
+	MediaKind     string    `json:"media_kind" gorm:"column:media_kind;size:16"`
+	FileName      string    `json:"file_name" gorm:"column:file_name;size:255;uniqueIndex:idx_cc_saved_att_msg,priority:4"`
+	ContentSHA256 string    `json:"content_sha256" gorm:"column:content_sha256;size:64;index:idx_cc_saved_att_kb_hash,priority:3"`
+	SizeBytes     int64     `json:"size_bytes" gorm:"column:size_bytes"`
+	TargetKBID    string    `json:"target_kb_id" gorm:"column:target_kb_id;size:64;index:idx_cc_saved_att_kb_hash,priority:2"`
+	FolderPath    string    `json:"folder_path" gorm:"column:folder_path;size:255"`
+	KnowledgeID   string    `json:"knowledge_id" gorm:"column:knowledge_id;size:64"`
+	SavedBy       string    `json:"saved_by" gorm:"column:saved_by;size:128"`
+	CreatedAt     time.Time `json:"created_at" gorm:"column:created_at"`
+}
 
 // PeriodArchive 记录每个群按自然日/自然周/自然月的唯一归档映射，用于免审核幂等覆盖更新。
 type PeriodArchive struct {
@@ -97,6 +116,9 @@ type GroupConfig struct {
 	CaptureMode          string                 `json:"capture_mode" gorm:"column:capture_mode;size:24"`
 	PublishMode          string                 `json:"publish_mode" gorm:"column:publish_mode;size:24"`
 	SummaryWindowMinutes int                    `json:"summary_window_minutes" gorm:"column:summary_window_minutes"`
+	AutoSaveImages       bool                   `json:"auto_save_images" gorm:"column:auto_save_images;default:false"`
+	AutoSaveFiles        bool                   `json:"auto_save_files" gorm:"column:auto_save_files;default:false"`
+	MinImageBytes        int                    `json:"min_image_bytes" gorm:"column:min_image_bytes;default:15360"`
 	Enabled              bool                   `json:"enabled" gorm:"column:enabled"`
 	UpdatedBy            string                 `json:"updated_by" gorm:"column:updated_by;size:64"`
 	UpdatedAt            time.Time              `json:"updated_at" gorm:"column:updated_at"`
@@ -157,5 +179,8 @@ type UpsertGroupConfigRequest struct {
 	CaptureMode          string `json:"capture_mode"`
 	PublishMode          string `json:"publish_mode"`
 	SummaryWindowMinutes int    `json:"summary_window_minutes"`
+	AutoSaveImages       *bool  `json:"auto_save_images"`
+	AutoSaveFiles        *bool  `json:"auto_save_files"`
+	MinImageBytes        *int   `json:"min_image_bytes"`
 	Enabled              *bool  `json:"enabled"`
 }

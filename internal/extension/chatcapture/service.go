@@ -45,6 +45,18 @@ type MediaDownloader interface {
 	DownloadMedia(ctx context.Context, mediaID, fileName string) (resolvedName, mimeType string, data []byte, err error)
 }
 
+// ActiveGroupSession 描述企微智能机器人当前加入的一个群聊会话（按最后消息时间倒序）。
+type ActiveGroupSession struct {
+	ChatID      string `json:"chat_id"`
+	GroupName   string `json:"group_name"`
+	LastMsgTime string `json:"last_msg_time"`
+}
+
+// GroupSessionDiscoverer 是 SourceProvider 的可选扩展接口，用于实时发现机器人已加入的群聊与当前最活跃群。
+type GroupSessionDiscoverer interface {
+	ListActiveGroupSessions(ctx context.Context) ([]ActiveGroupSession, error)
+}
+
 // WindowSummarizer abstracts LLM summarization of a batch of group messages
 // while honoring Stage 2 hybrid sensitivity routing.
 type WindowSummarizer interface {
@@ -52,11 +64,12 @@ type WindowSummarizer interface {
 }
 
 type Service struct {
-	store      *Store
-	knowledge  interfaces.KnowledgeService
-	source     SourceProvider
-	config     Config
-	summarizer WindowSummarizer
+	store         *Store
+	knowledge     interfaces.KnowledgeService
+	source        SourceProvider
+	config        Config
+	summarizer    WindowSummarizer
+	textExtractor AttachmentTextExtractor
 }
 
 func NewService(store *Store, knowledge interfaces.KnowledgeService, source SourceProvider, cfg Config) *Service {
@@ -89,6 +102,78 @@ func (s *Service) DownloadMedia(ctx context.Context, mediaID, fileName string) (
 		return "", "", nil, fmt.Errorf("current chat capture provider does not support media download")
 	}
 	return dl.DownloadMedia(ctx, mediaID, fileName)
+}
+
+// ListActiveGroupSessions 通过企微 Sidecar 拉取智能机器人所在的全部群聊（按最后活跃时间倒序）。
+func (s *Service) ListActiveGroupSessions(ctx context.Context) ([]ActiveGroupSession, error) {
+	if s == nil || s.source == nil {
+		return nil, nil
+	}
+	disc, ok := s.source.(GroupSessionDiscoverer)
+	if !ok {
+		return nil, nil
+	}
+	return disc.ListActiveGroupSessions(ctx)
+}
+
+// DiscoverAndEnsureGroups 拉取机器人最新加入的群聊列表，自动将尚未登记的新群绑定到 defaultKBID 并启用；
+// 已有群聊（含管理员显式停用或绑定到部门保密知识库的群）保持原配置不被覆盖，仅在群名更新时同步名称。
+func (s *Service) DiscoverAndEnsureGroups(ctx context.Context, tenantID uint64, defaultKBID string) ([]ActiveGroupSession, int, error) {
+	if s == nil || s.store == nil || tenantID == 0 {
+		return nil, 0, nil
+	}
+	sessions, err := s.ListActiveGroupSessions(ctx)
+	if err != nil || len(sessions) == 0 {
+		return sessions, 0, err
+	}
+	existing, err := s.store.ListGroupConfigs(ctx, tenantID, false)
+	if err != nil {
+		return sessions, 0, err
+	}
+	byChat := make(map[string]GroupConfig, len(existing))
+	for _, cfg := range existing {
+		byChat[cfg.ChatID] = cfg
+	}
+	defaultKBID = strings.TrimSpace(defaultKBID)
+	added := 0
+	for _, sess := range sessions {
+		cid := strings.TrimSpace(sess.ChatID)
+		if cid == "" {
+			continue
+		}
+		if prev, exists := byChat[cid]; exists {
+			if sess.GroupName != "" && prev.GroupName != sess.GroupName {
+				prev.GroupName = sess.GroupName
+				_ = s.store.UpsertGroupConfig(ctx, &prev)
+			}
+			continue
+		}
+		if defaultKBID == "" {
+			continue
+		}
+		newCfg := &GroupConfig{
+			ChatID:               cid,
+			TenantID:             tenantID,
+			GroupName:            strings.TrimSpace(sess.GroupName),
+			TargetKBID:           defaultKBID,
+			SensitivityLevel:     types.SensitivityInternal,
+			CaptureMode:          CaptureModeSummary,
+			PublishMode:          PublishModeAuto,
+			SummaryWindowMinutes: 120,
+			AutoSaveImages:       false,
+			AutoSaveFiles:        false,
+			MinImageBytes:        DefaultMinImageBytes,
+			Enabled:              true,
+			UpdatedBy:            "system:auto_discover",
+		}
+		if uErr := s.store.UpsertGroupConfig(ctx, newCfg); uErr != nil {
+			logger.Warnf(ctx, "[ChatCapture] auto discover register group %s failed: %v", cid, uErr)
+			continue
+		}
+		byChat[cid] = *newCfg
+		added++
+	}
+	return sessions, added, nil
 }
 
 // SyncGroupLive 面向实时查询场景，从企微桥接快速增量拉取最近 hours 小时（上限 160h）的群消息
@@ -223,6 +308,14 @@ func (s *Service) pollOnce(ctx context.Context) {
 					CaptureMode: gcfg.CaptureMode,
 				}); err != nil {
 					logger.Warnf(ctx, "[ChatCapture] poll group %s failed: %v", gcfg.ChatID, err)
+				}
+				if gcfg.AutoSaveImages || gcfg.AutoSaveFiles {
+					cfgCopy := gcfg
+					if n, err := s.AutoSaveGroupAttachments(tCtx, &cfgCopy, maxInt(hours, 24)); err != nil {
+						logger.Warnf(ctx, "[ChatCapture] auto save attachments group %s failed: %v", gcfg.ChatID, err)
+					} else if n > 0 {
+						logger.Infof(ctx, "[ChatCapture] auto saved %d attachments for group %s", n, gcfg.ChatID)
+					}
 				}
 			}()
 		}
@@ -1044,6 +1137,55 @@ func (p *BridgeProvider) DownloadMedia(ctx context.Context, mediaID, fileName st
 		resolved = strings.TrimSpace(fileName)
 	}
 	return resolved, strings.TrimSpace(result.MimeType), data, nil
+}
+
+// ListActiveGroupSessions queries /groups/sessions on the WeCom CLI sidecar
+// to retrieve all groups the bot belongs to ordered by most recent message.
+func (p *BridgeProvider) ListActiveGroupSessions(ctx context.Context) ([]ActiveGroupSession, error) {
+	base := strings.TrimSpace(p.BaseURL)
+	if base == "" {
+		return nil, nil
+	}
+	endpoint, err := url.Parse(strings.TrimRight(base, "/") + "/groups/sessions")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	token := strings.TrimSpace(os.Getenv("WEKNORA_CHAT_CAPTURE_BRIDGE_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("WEKNORA_WECOM_SIDECAR_TOKEN"))
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("chatcapture sessions status %d: %s", resp.StatusCode, string(body[:minInt(len(body), 300)]))
+	}
+	var result struct {
+		OK     bool                 `json:"ok"`
+		Error  string               `json:"error"`
+		Groups []ActiveGroupSession `json:"groups"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, err
+	}
+	if !result.OK {
+		return nil, fmt.Errorf("chatcapture sessions: %s", result.Error)
+	}
+	return result.Groups, nil
 }
 
 // parseBridgeSendTime 兼容企微 Sidecar / Bridge 返回的 Unix 秒/毫秒、本地日期时间字符串与 RFC3339。

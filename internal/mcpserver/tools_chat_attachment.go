@@ -99,8 +99,9 @@ func readGroupChatAttachmentTool() mcp.Tool {
 			"inline image) sent in an authorized enterprise WeChat group chat. If media_id and file_name are both "+
 			"omitted, reads the most recent file/image in that group (with live sync so brand-new uploads work "+
 			"immediately)."),
-		mcp.WithString("group", mcp.Required(),
-			mcp.Description("Group name (exact or fuzzy, e.g. 'AI技术开发') or exact chat_id")),
+		mcp.WithString("group",
+			mcp.Description("Optional group name (exact or fuzzy, e.g. 'AI技术开发') or exact chat_id. "+
+				"OMIT or pass 'current' when asked inside a group without naming another group.")),
 		mcp.WithString("media_id",
 			mcp.Description("Optional exact media_id from get_group_chat_history. Must belong to the specified group.")),
 		mcp.WithString("file_name",
@@ -166,27 +167,25 @@ func (s *Server) handleReadGroupChatAttachment(ctx context.Context, req mcp.Call
 	if s.chatCaptureSvc == nil || s.chatCaptureSvc.Store() == nil {
 		return mcp.NewToolResultError("chat capture service is not enabled on this server"), nil
 	}
-	groupQuery, err := req.RequireString("group")
-	if err != nil || strings.TrimSpace(groupQuery) == "" {
-		return mcp.NewToolResultError("group is required"), nil
-	}
+	groupQuery := strings.TrimSpace(req.GetString("group", ""))
 
 	allowedKBs, err := s.allowedKnowledgeBaseMap(ctx, ep)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to resolve allowed knowledge bases", err), nil
 	}
-	allConfigs, err := s.chatCaptureSvc.Store().ListGroupConfigs(ctx, ep.TenantID, true)
+	matched, permDeniedKB, _, err := s.resolveOrDiscoverChatGroup(ctx, ep, allowedKBs, groupQuery)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to list chat groups", err), nil
 	}
-
-	matched, permDeniedKB := resolveChatGroup(allConfigs, allowedKBs, groupQuery)
 	if permDeniedKB != "" {
 		retrieval.MarkPermissionDenied(ctx, permDeniedKB)
 		return mcp.NewToolResultError("permission denied: 当前账号无权访问该群聊所属涉密知识库，请联系部门管理员授权"), nil
 	}
 	if matched == nil {
-		return mcp.NewToolResultErrorf("未找到名为 %q 的可访问群聊，请先调用 list_chat_groups 查看可用群聊", strings.TrimSpace(groupQuery)), nil
+		if isCurrentGroupSelector(groupQuery) {
+			return mcp.NewToolResultError("未能自动识别当前群聊，请指定群名称或先调用 list_chat_groups 查看可用群聊"), nil
+		}
+		return mcp.NewToolResultErrorf("未找到名为 %q 的可访问群聊，请先调用 list_chat_groups 查看可用群聊", groupQuery), nil
 	}
 
 	days := req.GetInt("days", 7)
@@ -398,6 +397,13 @@ func (s *Server) handleReadGroupChatAttachment(ctx context.Context, req mcp.Call
 		}, nil
 	}
 	return mcp.NewToolResultText(b.String()), nil
+}
+
+// ExtractChatAttachmentText 实现 chatcapture.AttachmentTextExtractor，供群图片自动转存复用 OCR。
+func (s *Server) ExtractChatAttachmentText(ctx context.Context, data []byte, fileName string, isImage bool) (string, error) {
+	ext := strings.ToLower(filepath.Ext(fileName))
+	txt, _, err := s.extractAttachmentText(ctx, data, fileName, ext, isImage)
+	return strings.TrimSpace(common.CleanInvalidUTF8(txt)), err
 }
 
 func (s *Server) extractAttachmentText(

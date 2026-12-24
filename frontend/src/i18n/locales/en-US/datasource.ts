@@ -750,6 +750,8 @@ export default {
         get_group_chat_historyDesc: 'Fetch exact chronological messages or layered daily summaries for any time window (1d/3d/7d/30d or custom dates), with live sync',
         read_group_chat_attachment: 'Read group chat file or image',
         read_group_chat_attachmentDesc: 'Download and extract full text (Word/PPT/Excel/PDF/HTML/Markdown) or OCR + image content from WeCom group attachments',
+        save_group_chat_attachment: 'Save group chat images/files to knowledge base',
+        save_group_chat_attachmentDesc: 'Permanently save group images (original + OCR text) or documents into a writable knowledge base with deduplication',
         ask: 'Ask',
         askDesc: 'Run the agent configured on this endpoint and return a cited answer; supports follow-up turns',
         wiki_search: 'Search wiki',

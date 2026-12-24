@@ -146,6 +146,29 @@ func (h *Handler) UpsertGroup(c *gin.Context) {
 	if body.Enabled != nil {
 		enabled = *body.Enabled
 	}
+	autoSaveImages := false
+	autoSaveFiles := false
+	minImageBytes := DefaultMinImageBytes
+	if existing, _ := h.store.GetGroupConfig(ctx, tenantID, strings.TrimSpace(body.ChatID)); existing != nil {
+		autoSaveImages = existing.AutoSaveImages
+		autoSaveFiles = existing.AutoSaveFiles
+		if existing.MinImageBytes > 0 {
+			minImageBytes = existing.MinImageBytes
+		}
+	}
+	if body.AutoSaveImages != nil {
+		autoSaveImages = *body.AutoSaveImages
+	}
+	if body.AutoSaveFiles != nil {
+		autoSaveFiles = *body.AutoSaveFiles
+	}
+	if body.MinImageBytes != nil {
+		if *body.MinImageBytes < 0 {
+			minImageBytes = 0
+		} else {
+			minImageBytes = *body.MinImageBytes
+		}
+	}
 	actor, _ := types.UserIDFromContext(ctx)
 	cfg := &GroupConfig{
 		ChatID:               strings.TrimSpace(body.ChatID),
@@ -156,6 +179,9 @@ func (h *Handler) UpsertGroup(c *gin.Context) {
 		CaptureMode:          mode,
 		PublishMode:          pub,
 		SummaryWindowMinutes: win,
+		AutoSaveImages:       autoSaveImages,
+		AutoSaveFiles:        autoSaveFiles,
+		MinImageBytes:        minImageBytes,
 		Enabled:              enabled,
 		UpdatedBy:            actor,
 	}

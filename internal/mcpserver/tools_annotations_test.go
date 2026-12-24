@@ -48,6 +48,7 @@ func TestMutatingEndpointToolsStayDestructive(t *testing.T) {
 		addDocumentTool(),
 		updateDocumentTool(),
 		deleteDocumentTool(),
+		saveGroupChatAttachmentTool(),
 	} {
 		if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
 			t.Fatalf("%s must stay destructive", tool.Name)

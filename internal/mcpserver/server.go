@@ -162,6 +162,10 @@ const serverInstructions = "WeKnora knowledge workspace. Start with list_knowled
 	"When users ask to read or summarize files (Word/PPT/Excel/PDF/HTML/Markdown) or images/screenshots " +
 	"shared in a WeChat group chat, ALWAYS call read_group_chat_attachment (with group and optional file_name " +
 	"or media_id) to extract full document text or OCR text and summarize it accurately. " +
+	"When users ask to save/store/keep images, screenshots, photos or files from a WeChat group into the knowledge " +
+	"base (e.g. '把这张图存到知识库'), call save_group_chat_attachment (count/kind/knowledge_base_id/folder). " +
+	"CRITICAL: When a user asks in a group chat without naming a specific group (e.g. '把上面的图片存到知识库' or '总结今天聊了什么'), " +
+	"OMIT the group parameter (or pass group='current') so the server automatically locks onto the currently active group — NEVER guess a different group. " +
 	"Wiki tools browse the generated wiki when a knowledge base has one. Write tools (add/update/delete_document) " +
 	"exist only on endpoints that enabled them."
 
@@ -318,6 +322,7 @@ func (s *Server) toolCatalog() []server.ServerTool {
 		{Tool: addDocumentTool(), Handler: s.handleAddDocument},
 		{Tool: updateDocumentTool(), Handler: s.handleUpdateDocument},
 		{Tool: deleteDocumentTool(), Handler: s.handleDeleteDocument},
+		{Tool: saveGroupChatAttachmentTool(), Handler: s.handleSaveGroupChatAttachment},
 	}
 }
 

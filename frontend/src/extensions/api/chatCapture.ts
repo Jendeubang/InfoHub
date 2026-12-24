@@ -45,6 +45,9 @@ export interface GroupCaptureConfig {
   capture_mode: CaptureMode
   publish_mode: PublishMode
   summary_window_minutes: number
+  auto_save_images?: boolean
+  auto_save_files?: boolean
+  min_image_bytes?: number
   enabled: boolean
   updated_by?: string
   updated_at?: string
@@ -58,6 +61,9 @@ export interface UpsertGroupConfigPayload {
   capture_mode?: CaptureMode
   publish_mode?: PublishMode
   summary_window_minutes?: number
+  auto_save_images?: boolean
+  auto_save_files?: boolean
+  min_image_bytes?: number
   enabled?: boolean
 }
 

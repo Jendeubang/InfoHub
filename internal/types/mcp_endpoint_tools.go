@@ -27,6 +27,7 @@ const (
 	MCPEndpointToolListChatGroups          = "list_chat_groups"
 	MCPEndpointToolGetGroupChatHistory     = "get_group_chat_history"
 	MCPEndpointToolReadGroupChatAttachment = "read_group_chat_attachment"
+	MCPEndpointToolSaveGroupChatAttachment = "save_group_chat_attachment"
 	MCPEndpointToolAsk                     = "ask"
 	MCPEndpointToolWikiSearch         = "wiki_search"
 	MCPEndpointToolWikiReadPage       = "wiki_read_page"
@@ -64,6 +65,8 @@ var mcpEndpointToolCatalog = []MCPEndpointToolDefinition{
 	{Name: MCPEndpointToolAddDocument, Group: MCPEndpointToolGroupIngest, Destructive: true},
 	{Name: MCPEndpointToolUpdateDocument, Group: MCPEndpointToolGroupIngest, Destructive: true},
 	{Name: MCPEndpointToolDeleteDocument, Group: MCPEndpointToolGroupIngest, Destructive: true},
+	// 写入型群聊工具：需在端点上显式勾选并具备知识库编辑权限。
+	{Name: MCPEndpointToolSaveGroupChatAttachment, Group: MCPEndpointToolGroupIngest, Destructive: true},
 }
 
 // MCPEndpointToolCatalog returns a copy of the ordered tool catalog.

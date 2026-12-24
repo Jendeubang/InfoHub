@@ -528,6 +528,8 @@ export default {
         get_group_chat_historyDesc: '按 1天/3天/7天/30天或任意起止日期精准拉取群聊原文或分层摘要（支持实时补拉最新消息）',
         read_group_chat_attachment: '读取群聊文档与图片内容',
         read_group_chat_attachmentDesc: '下载并解析企微群聊中发送的 Word/PPT/Excel/PDF/HTML/Markdown 文档正文或图片 OCR 内容，供直接总结',
+        save_group_chat_attachment: '保存群聊图片/文件到知识库',
+        save_group_chat_attachmentDesc: '把群里的图片（原图 + OCR 文字）或文档永久保存进有写入权限的知识库，自动去重',
         ask: '问答',
         askDesc: '运行端点配置的默认 Agent，返回带引用的完整回答，支持多轮续聊',
         wiki_search: '搜索 Wiki',

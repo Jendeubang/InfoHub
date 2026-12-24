@@ -258,6 +258,13 @@
                 {{ row.enabled ? '已启用' : '已停用' }}
               </t-tag>
             </template>
+            <template #auto_save="{ row }">
+              <t-space size="4px">
+                <t-tag v-if="row.auto_save_images" theme="success" variant="light">图片</t-tag>
+                <t-tag v-if="row.auto_save_files" theme="success" variant="light">文件</t-tag>
+                <t-tag v-if="!row.auto_save_images && !row.auto_save_files" theme="default" variant="light">未开启</t-tag>
+              </t-space>
+            </template>
             <template #op="{ row }">
               <t-space size="small">
                 <t-link theme="primary" @click="openGroupModal(row)">编辑</t-link>
@@ -324,6 +331,15 @@
         </t-form-item>
         <t-form-item label="启用自动轮询">
           <t-switch v-model="groupForm.enabled" />
+        </t-form-item>
+        <t-form-item label="自动转存图片" help="群里新发的业务图片/截图自动保存到目标知识库「群聊图片/群名」文件夹（原图 + OCR 文字，可预览可检索）">
+          <t-switch v-model="groupForm.auto_save_images" />
+        </t-form-item>
+        <t-form-item v-if="groupForm.auto_save_images" label="表情包过滤(KB)" help="小于该大小或宽高均小于 160px 的图片视为表情包不保存；0 表示只按尺寸过滤">
+          <t-input-number v-model="groupForm.min_image_kb" :min="0" :max="2048" theme="normal" />
+        </t-form-item>
+        <t-form-item label="自动转存文件" help="群里发送的 Word/PDF/Excel/PPT/Markdown 等文档自动入库到「群聊文件/群名」文件夹，重复内容自动去重">
+          <t-switch v-model="groupForm.auto_save_files" />
         </t-form-item>
       </t-form>
     </t-dialog>
@@ -416,6 +432,9 @@ const groupForm = reactive<{
   publish_mode: PublishMode
   sensitivity_level: SensitivityLevel
   summary_window_minutes: number
+  auto_save_images: boolean
+  auto_save_files: boolean
+  min_image_kb: number
   enabled: boolean
 }>({
   chat_id: '',
@@ -425,6 +444,9 @@ const groupForm = reactive<{
   publish_mode: 'manual_review',
   sensitivity_level: 'SENSITIVE',
   summary_window_minutes: 120,
+  auto_save_images: false,
+  auto_save_files: false,
+  min_image_kb: 15,
   enabled: true,
 })
 
@@ -465,6 +487,7 @@ const groupColumns = computed(() => [
   { colKey: 'sensitivity_level', title: '数据密级', width: 175, cell: 'sensitivity_level' },
   { colKey: 'summary_window_minutes', title: '窗口(分)', width: 85 },
   { colKey: 'enabled', title: '状态', width: 85, cell: 'enabled' },
+  { colKey: 'auto_save', title: '自动转存', width: 120, cell: 'auto_save' },
   { colKey: 'op', title: '操作', width: 260, cell: 'op' },
 ])
 
@@ -713,6 +736,9 @@ function openGroupModal(row?: GroupCaptureConfig) {
     groupForm.publish_mode = row.publish_mode || 'manual_review'
     groupForm.sensitivity_level = row.sensitivity_level || 'SENSITIVE'
     groupForm.summary_window_minutes = row.summary_window_minutes || 120
+    groupForm.auto_save_images = Boolean(row.auto_save_images)
+    groupForm.auto_save_files = Boolean(row.auto_save_files)
+    groupForm.min_image_kb = Math.round((row.min_image_bytes ?? 15360) / 1024)
     groupForm.enabled = Boolean(row.enabled)
   } else {
     editingGroup.value = false
@@ -723,6 +749,9 @@ function openGroupModal(row?: GroupCaptureConfig) {
     groupForm.publish_mode = 'auto_publish'
     groupForm.sensitivity_level = 'SENSITIVE'
     groupForm.summary_window_minutes = 120
+    groupForm.auto_save_images = false
+    groupForm.auto_save_files = false
+    groupForm.min_image_kb = 15
     groupForm.enabled = true
   }
   groupModalVisible.value = true
@@ -743,6 +772,9 @@ async function saveGroup() {
       publish_mode: groupForm.publish_mode,
       sensitivity_level: groupForm.sensitivity_level,
       summary_window_minutes: groupForm.summary_window_minutes,
+      auto_save_images: groupForm.auto_save_images,
+      auto_save_files: groupForm.auto_save_files,
+      min_image_bytes: Math.max(0, Math.round((groupForm.min_image_kb || 0) * 1024)),
       enabled: groupForm.enabled,
     })
     MessagePlugin.success('群沉淀策略已保存')
