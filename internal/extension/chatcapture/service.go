@@ -882,6 +882,9 @@ func (h *HybridLLMSummarizer) callChatModel(
 	if err != nil {
 		return "", err
 	}
+	if name := strings.ToLower(strings.TrimSpace(chatModel.GetModelName())); name == "workbuddy-managed" || strings.HasPrefix(name, "workbuddy-managed:") {
+		return "", modelrouter.ErrLocalModelUnavailable
+	}
 	resp, err := chatModel.Chat(mCtx, []chat.Message{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: userPrompt},

@@ -212,3 +212,35 @@ func TestGetSummaryKeepsTruncatedPlainTextReply(t *testing.T) {
 		})
 	}
 }
+
+type panicOnChatManagedModel struct {
+	name string
+}
+
+func (m *panicOnChatManagedModel) GetModelName() string { return m.name }
+func (m *panicOnChatManagedModel) GetModelID() string   { return "model-workbuddy-managed" }
+
+func (m *panicOnChatManagedModel) Chat(context.Context, []chat.Message, *chat.ChatOptions) (*types.ChatResponse, error) {
+	panic("workbuddy-managed placeholder model must never invoke Chat()")
+}
+
+func (m *panicOnChatManagedModel) ChatStream(context.Context, []chat.Message, *chat.ChatOptions) (<-chan types.StreamResponse, error) {
+	panic("workbuddy-managed placeholder model must never invoke ChatStream()")
+}
+
+func TestGetSummarySkipsWorkbuddyManagedPlaceholder(t *testing.T) {
+	svc := &knowledgeService{
+		config:    &config.Config{Conversation: &config.ConversationConfig{}},
+		chunkRepo: summaryImageInfoChunkRepo{},
+	}
+	body := "# 群聊图片\n光大we谷 WiFi 密码说明文档"
+	result, err := svc.getSummary(
+		context.Background(),
+		&panicOnChatManagedModel{name: "workbuddy-managed"},
+		&types.Knowledge{ID: "knowledge-wb-1"},
+		[]*types.Chunk{{ID: "c1", Content: body, ChunkIndex: 0}},
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Equal(t, body, result.Summary)
+}

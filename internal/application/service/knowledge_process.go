@@ -1407,6 +1407,16 @@ func sortChunksForSummary(chunks []*types.Chunk) []*types.Chunk {
 	return sorted
 }
 
+// isManagedPlaceholderChatModel 识别仅用于满足知识库绑定占位、实际问答由外部客户端（如 WorkBuddy）托管的虚拟模型，
+// 避免后台摘要任务反复拨号不存在的本机 11434 端口并刷报错日志。
+func isManagedPlaceholderChatModel(m chat.Chat) bool {
+	if m == nil {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(m.GetModelName()))
+	return name == "workbuddy-managed" || strings.HasPrefix(name, "workbuddy-managed:")
+}
+
 // getSummary generates a summary for knowledge content using an AI model
 func (s *knowledgeService) getSummary(ctx context.Context,
 	summaryModel chat.Chat, knowledge *types.Knowledge, chunks []*types.Chunk,
@@ -1414,6 +1424,13 @@ func (s *knowledgeService) getSummary(ctx context.Context,
 	// Get knowledge info from the first chunk
 	if len(chunks) == 0 {
 		return nil, fmt.Errorf("no chunks provided for summary generation")
+	}
+	if isManagedPlaceholderChatModel(summaryModel) {
+		logger.Infof(ctx, "Skipping LLM summary call for placeholder model %q (knowledge=%s), using deterministic excerpt",
+			summaryModel.GetModelName(), knowledge.ID)
+		return &documentSummaryResult{
+			Summary: firstTextChunkSummaryFallback(chunks),
+		}, nil
 	}
 
 	// Determine max input chars from config
