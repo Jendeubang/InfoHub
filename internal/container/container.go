@@ -322,11 +322,6 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return observability.NewStoreWithDB(db)
 	}))
 	must(container.Provide(observability.NewHandler))
-	must(container.Invoke(func(h *observability.Handler, kbSvc interfaces.KnowledgeBaseService) {
-		if h != nil && kbSvc != nil {
-			h.SetHybridSearcher(kbSvc)
-		}
-	}))
 	must(container.Invoke(func(store *observability.Store) {
 		for model, price := range observability.ParsePrices(os.Getenv("OBS_MODEL_PRICES")) {
 			store.SetPrice(model, price)
@@ -1230,8 +1225,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		chatSvc *chatcapture.Service,
 		docReader interfaces.DocumentReader,
 		obsStore *observability.Store,
+		obsHandler *observability.Handler,
+		kbSvc interfaces.KnowledgeBaseService,
 		fbStore *qafeedback.Store,
 	) {
+		if obsHandler != nil && kbSvc != nil {
+			obsHandler.SetHybridSearcher(kbSvc)
+		}
 		if srv != nil && auditSvc != nil {
 			srv.SetAuditService(auditSvc)
 		}
