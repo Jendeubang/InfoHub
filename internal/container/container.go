@@ -322,6 +322,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return observability.NewStoreWithDB(db)
 	}))
 	must(container.Provide(observability.NewHandler))
+	must(container.Invoke(func(h *observability.Handler, kbSvc interfaces.KnowledgeBaseService) {
+		if h != nil && kbSvc != nil {
+			h.SetHybridSearcher(kbSvc)
+		}
+	}))
 	must(container.Invoke(func(store *observability.Store) {
 		for model, price := range observability.ParsePrices(os.Getenv("OBS_MODEL_PRICES")) {
 			store.SetPrice(model, price)

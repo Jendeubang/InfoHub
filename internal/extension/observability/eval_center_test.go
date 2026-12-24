@@ -2,11 +2,14 @@ package observability
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 func setupEvalTestDB(t *testing.T) *gorm.DB {
@@ -78,5 +81,98 @@ func TestEvalCenter_RunAndRegressionDiff(t *testing.T) {
 	}
 	if run2.Delta == nil || run2.Delta.BaselineRunID != run1.ID || run2.Delta.RegressionDetected {
 		t.Fatalf("expected non-regressed delta against run1, got %+v", run2.Delta)
+	}
+}
+
+type fakeEvalHybridSearcher struct {
+	calls int
+}
+
+func (f *fakeEvalHybridSearcher) HybridSearch(_ context.Context, _ string, params types.SearchParams) ([]*types.SearchResult, error) {
+	f.calls++
+	q := params.QueryText
+	if strings.Contains(q, "住酒店") {
+		// 口语化/同义词提问，与文档标题“2026差旅报销制度”无直接字面重叠，依赖向量语义召回
+		return []*types.SearchResult{
+			{
+				KnowledgeID:    "doc-exp",
+				KnowledgeTitle: "2022旧差旅标准",
+				Content:        "2022旧差旅标准：住宿上限 300 元已废止",
+				Score:          0.89,
+			},
+			{
+				KnowledgeID:    "doc-1",
+				KnowledgeTitle: "2026差旅报销制度",
+				Content:        "2026差旅报销标准：一线城市住宿上限 600 元，餐饮补贴 120 元/天",
+				Score:          0.83,
+				VectorScore:    0.83,
+			},
+		}, nil
+	}
+	// 无关拒答题：模拟 bge-small-zh-v1.5 返回 0.48 低分余弦噪声
+	return []*types.SearchResult{
+		{
+			KnowledgeID:    "doc-1",
+			KnowledgeTitle: "2026差旅报销制度",
+			Content:        "2026差旅报销标准：一线城市住宿上限 600 元",
+			Score:          0.48,
+			VectorScore:    0.48,
+		},
+	}, nil
+}
+
+func TestEvalCenter_HybridSemanticMode(t *testing.T) {
+	db := setupEvalTestDB(t)
+	if err := db.Exec(`CREATE TABLE knowledge_bases (id TEXT PRIMARY KEY, tenant_id INTEGER, embedding_model_id TEXT, deleted_at DATETIME);`).Error; err != nil {
+		t.Fatalf("create kb table: %v", err)
+	}
+	db.Exec(`INSERT INTO knowledge_bases VALUES ('kb-1', 10000, 'emb-bge-small', NULL)`)
+
+	ctx := context.Background()
+	if err := ensureEvalTables(db); err != nil {
+		t.Fatalf("ensureEvalTables: %v", err)
+	}
+	suite, err := saveEvalSuiteDB(ctx, db, 10000, "admin", saveEvalSuiteBody{
+		Name: "同义词语义验收集",
+		Cases: []EvalCase{
+			{
+				ID:               "Q01",
+				Question:         "出差去北上广深住酒店一晚最多能花多少钱？",
+				ExpectedDoc:      "2026差旅报销制度",
+				ExpectedKeywords: []string{"600", "120"},
+			},
+			{
+				ID:            "Q02",
+				Question:      "火星基地班车几点发车？",
+				ExpectRefusal: true,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("save suite: %v", err)
+	}
+
+	searcher := &fakeEvalHybridSearcher{}
+	run, err := executeEvalSuiteDBWithSearcher(ctx, db, 10000, suite.ID, "混合向量-v1", EvalModeHybrid, "admin", searcher)
+	if err != nil {
+		t.Fatalf("hybrid eval run failed: %v", err)
+	}
+	if searcher.calls != 2 {
+		t.Fatalf("expected 2 HybridSearch calls, got %d", searcher.calls)
+	}
+	if run.Mode != EvalModeHybrid || run.PassedCases != 2 || run.RecallRate != 1 || run.RefusalAccuracy != 1 {
+		t.Fatalf("unexpected hybrid eval run: %+v results=%+v", run, run.Results)
+	}
+	if run.Results[0].BlockedExpired != 1 || run.Results[0].TopScore != 0.83 {
+		t.Fatalf("expected expired doc blocked & topScore=0.83, got %+v", run.Results[0])
+	}
+	if run.Results[1].TopScore != 0.48 || !run.Results[1].RefusalCorrect {
+		t.Fatalf("expected low-score noise (0.48 < 0.58) judged as valid refusal, got %+v", run.Results[1])
+	}
+
+	// 验证落库后再查能读回 mode 字段
+	runs, err := listEvalRunsDB(ctx, db, 10000, suite.ID, 5, true)
+	if err != nil || len(runs) != 1 || runs[0].Mode != EvalModeHybrid {
+		t.Fatalf("expected persisted hybrid mode, got runs=%+v err=%v", runs, err)
 	}
 }

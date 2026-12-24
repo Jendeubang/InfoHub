@@ -1,7 +1,7 @@
 <template>
   <div class="eval-center">
     <t-alert theme="info" class="eval-intro">
-      基于当前真实知识库与生命周期守卫执行离线回归评测（零外部 LLM 费用，秒级出分）：量化检验文档召回率、排序质量 MRR、关键证据命中率与拒答防幻觉能力，支持版本前后回归对比与一键导出《上线验收报告》。
+      支持 <strong>真实混合向量检索（本地向量模型如 bge-small-zh-v1.5 + 关键词）</strong> 与 <strong>离线快速词法评测</strong> 双模式（均零外部 LLM 费用）：不仅检验精确制度匹配，还能直接量化同义词/口语化提问的语义召回率、MRR 排序质量、关键证据命中率与拒答防幻觉能力，并支持回归对比与导出《上线验收报告》。
     </t-alert>
 
     <!-- 顶部题库操作栏 -->
@@ -10,7 +10,7 @@
         v-model="selectedSuiteId"
         :loading="loadingSuites"
         placeholder="选择金标准评测题库"
-        style="width: 280px"
+        style="width: 260px"
         @change="onSuiteChange"
       >
         <t-option
@@ -21,10 +21,15 @@
         />
       </t-select>
 
+      <t-select v-model="evalMode" style="width: 235px">
+        <t-option value="hybrid" label="真实混合向量检索（语义 + 关键词）" />
+        <t-option value="lexical" label="离线快速词法评测（字面匹配）" />
+      </t-select>
+
       <t-input
         v-model="runTagLabel"
         placeholder="本次版本标签（如：v0.1.6-上线验收）"
-        style="width: 230px"
+        style="width: 210px"
       />
 
       <t-button theme="primary" :loading="running" :disabled="!selectedSuiteId" @click="handleRun">
@@ -84,7 +89,12 @@
       <!-- 逐题验收明细 -->
       <div class="block">
         <div class="block-head">
-          <span>逐题评测明细 · {{ activeRun.tag_label }}</span>
+          <span class="head-with-tag">
+            逐题评测明细 · {{ activeRun.tag_label }}
+            <t-tag size="small" variant="light" :theme="activeRun.mode === 'hybrid' ? 'success' : 'default'">
+              {{ evalModeLabel(activeRun.mode) }}
+            </t-tag>
+          </span>
           <span class="muted">评测时间：{{ fmtTime(activeRun.created_at) }}</span>
         </div>
         <t-table
@@ -106,8 +116,11 @@
             </t-tag>
           </template>
           <template #evidence="{ row }">
-            <div v-if="row.matched_docs?.length" class="doc-tags">
-              <t-tag v-for="d in row.matched_docs.slice(0, 3)" :key="d" size="small" variant="outline">{{ d }}</t-tag>
+            <div v-if="row.matched_docs?.length || row.top_score" class="doc-tags">
+              <t-tag v-if="row.top_score" size="small" variant="light" :theme="row.passed ? 'success' : 'warning'">
+                Top1 相关分 {{ Number(row.top_score).toFixed(3) }}
+              </t-tag>
+              <t-tag v-for="d in (row.matched_docs || []).slice(0, 3)" :key="d" size="small" variant="outline">{{ d }}</t-tag>
             </div>
             <div v-if="row.top_snippet" class="snippet">{{ row.top_snippet }}</div>
             <div v-if="row.failure_reason" class="fail-reason">{{ row.failure_reason }}</div>
@@ -136,6 +149,11 @@
         hover
         stripe
       >
+        <template #mode="{ row }">
+          <t-tag size="small" variant="light" :theme="row.mode === 'hybrid' ? 'success' : 'default'">
+            {{ row.mode === 'hybrid' ? '混合向量' : '离线词法' }}
+          </t-tag>
+        </template>
         <template #pass_rate="{ row }">{{ fmtPct(row.pass_rate) }}</template>
         <template #recall_rate="{ row }">{{ fmtPct(row.recall_rate) }}</template>
         <template #citation_hit_rate="{ row }">{{ fmtPct(row.citation_hit_rate) }}</template>
@@ -194,12 +212,14 @@ import {
   runEvalSuite,
   saveEvalSuite,
   type EvalCase,
+  type EvalMode,
   type EvalRun,
   type EvalSuite,
 } from '@/extensions/api/observability'
 
 const suites = ref<EvalSuite[]>([])
 const selectedSuiteId = ref('')
+const evalMode = ref<EvalMode>('hybrid')
 const loadingSuites = ref(false)
 const generating = ref(false)
 const running = ref(false)
@@ -223,16 +243,21 @@ const resultColumns = [
 ]
 
 const runColumns = [
-  { colKey: 'tag_label', title: '版本标签', width: 170 },
-  { colKey: 'suite_name', title: '题库', width: 180, ellipsis: true },
-  { colKey: 'pass_rate', title: '通过率', width: 85 },
-  { colKey: 'recall_rate', title: '召回率', width: 85 },
-  { colKey: 'citation_hit_rate', title: '证据命中', width: 90 },
-  { colKey: 'refusal_accuracy', title: '拒答准确', width: 90 },
-  { colKey: 'delta', title: '回归对比', width: 115 },
-  { colKey: 'created_at', title: '时间', width: 155 },
-  { colKey: 'op', title: '操作', width: 85 },
+  { colKey: 'tag_label', title: '版本标签', width: 155 },
+  { colKey: 'mode', title: '评测模式', width: 95 },
+  { colKey: 'suite_name', title: '题库', width: 170, ellipsis: true },
+  { colKey: 'pass_rate', title: '通过率', width: 80 },
+  { colKey: 'recall_rate', title: '召回率', width: 80 },
+  { colKey: 'citation_hit_rate', title: '证据命中', width: 85 },
+  { colKey: 'refusal_accuracy', title: '拒答准确', width: 85 },
+  { colKey: 'delta', title: '回归对比', width: 110 },
+  { colKey: 'created_at', title: '时间', width: 150 },
+  { colKey: 'op', title: '操作', width: 80 },
 ]
+
+function evalModeLabel(mode?: EvalMode | string) {
+  return mode === 'hybrid' ? '真实混合向量检索（语义 + 关键词）' : '离线快速词法评测'
+}
 
 function fmtPct(v: number) {
   return `${(v * 100).toFixed(1)}%`
@@ -317,11 +342,11 @@ async function handleRun() {
   if (!selectedSuiteId.value) return
   running.value = true
   try {
-    const res = await runEvalSuite(selectedSuiteId.value, runTagLabel.value.trim())
+    const res = await runEvalSuite(selectedSuiteId.value, runTagLabel.value.trim(), evalMode.value)
     activeRun.value = res
     runTagLabel.value = ''
     runs.value = await listEvalRuns(selectedSuiteId.value)
-    MessagePlugin.success(`评测完成：综合通过率 ${fmtPct(res.pass_rate)}，召回率 ${fmtPct(res.recall_rate)}`)
+    MessagePlugin.success(`评测完成（${evalModeLabel(res.mode)}）：综合通过率 ${fmtPct(res.pass_rate)}，召回率 ${fmtPct(res.recall_rate)}`)
   } catch (e: any) {
     MessagePlugin.error(e?.message || '执行评测失败')
   } finally {
@@ -405,6 +430,7 @@ function exportAcceptanceReport() {
     '# 企业知识中台 — AI 准确率与回归上线验收报告',
     '',
     `- **评测题库**：${r.suite_name}`,
+    `- **评测模式**：${evalModeLabel(r.mode)}`,
     `- **版本标签**：${r.tag_label}`,
     `- **评测时间**：${fmtTime(r.created_at)}`,
     `- **核心验收指标**：综合通过率 **${fmtPct(r.pass_rate)}**（${r.passed_cases}/${r.total_cases}）｜文档召回率 Recall@5 **${fmtPct(r.recall_rate)}**｜排序质量 MRR **${r.mrr.toFixed(3)}**｜关键证据命中率 **${fmtPct(r.citation_hit_rate)}**｜无答案拒答准确率 **${fmtPct(r.refusal_accuracy)}**｜平均检索耗时 **${r.avg_latency_ms} ms**`,
@@ -478,6 +504,12 @@ onMounted(loadSuites)
   align-items: center;
   font-size: 14px;
   font-weight: 600;
+}
+
+.head-with-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .muted { font-size: 12px; font-weight: 400; color: #888; }

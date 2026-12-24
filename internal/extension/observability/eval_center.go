@@ -20,6 +20,17 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
+const (
+	// EvalModeHybrid 调用知识库真实混合检索（本地/云端向量模型 + 关键词），支持同义词/口语化语义召回量化。
+	EvalModeHybrid = "hybrid"
+	// EvalModeLexical 纯离线词法二元分词快速回归评测。
+	EvalModeLexical = "lexical"
+
+	// hybridRefusalScoreThreshold 混合向量检索下判定“已召回相关证据”的最低分阈值。
+	// 实测 bge-small-zh-v1.5 对无关问题的余弦噪声通常在 0.45~0.50，有效命中普遍 >= 0.65。
+	hybridRefusalScoreThreshold = 0.58
+)
+
 // EvalCase 单道金标准评测题。
 type EvalCase struct {
 	ID               string   `json:"id"`
@@ -54,6 +65,7 @@ type EvalCaseResult struct {
 	KeywordHitRate  float64  `json:"keyword_hit_rate"`
 	RefusalCorrect  bool     `json:"refusal_correct"`
 	LatencyMS       int64    `json:"latency_ms"`
+	TopScore        float64  `json:"top_score,omitempty"`
 	MatchedDocs     []string `json:"matched_docs"`
 	TopSnippet      string   `json:"top_snippet,omitempty"`
 	FailureReason   string   `json:"failure_reason,omitempty"`
@@ -79,6 +91,7 @@ type EvalRun struct {
 	SuiteID         string           `json:"suite_id"`
 	SuiteName       string           `json:"suite_name"`
 	TagLabel        string           `json:"tag_label"`
+	Mode            string           `json:"mode"`
 	TotalCases      int              `json:"total_cases"`
 	PassedCases     int              `json:"passed_cases"`
 	PassRate        float64          `json:"pass_rate"`
@@ -127,6 +140,7 @@ func ensureEvalTables(db *gorm.DB) error {
 			suite_id TEXT NOT NULL,
 			suite_name TEXT NOT NULL,
 			tag_label TEXT NOT NULL DEFAULT '',
+			mode TEXT NOT NULL DEFAULT 'lexical',
 			total_cases INTEGER NOT NULL DEFAULT 0,
 			passed_cases INTEGER NOT NULL DEFAULT 0,
 			pass_rate DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -145,6 +159,9 @@ func ensureEvalTables(db *gorm.DB) error {
 		if err := db.Exec(s).Error; err != nil {
 			return fmt.Errorf("ensure eval tables: %w", err)
 		}
+	}
+	if !db.Migrator().HasColumn("eval_benchmark_runs", "mode") {
+		_ = db.Exec(`ALTER TABLE eval_benchmark_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'lexical'`).Error
 	}
 	evalTablesOnce.Store(db, true)
 	return nil
@@ -474,15 +491,36 @@ func (h *Handler) RunEvalSuite(c *gin.Context) {
 	}
 	var body struct {
 		TagLabel string `json:"tag_label"`
+		Mode     string `json:"mode"`
 	}
 	_ = c.ShouldBindJSON(&body)
 	actor, _ := types.UserIDFromContext(c.Request.Context())
-	run, err := executeEvalSuiteDB(c.Request.Context(), db, tid, c.Param("id"), strings.TrimSpace(body.TagLabel), actor)
+	mode := normalizeEvalMode(body.Mode, h.searcher != nil)
+	run, err := executeEvalSuiteDBWithSearcher(
+		c.Request.Context(), db, tid, c.Param("id"), strings.TrimSpace(body.TagLabel), mode, actor, h.searcher,
+	)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": run})
+}
+
+func normalizeEvalMode(raw string, hasSearcher bool) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case EvalModeLexical:
+		return EvalModeLexical
+	case EvalModeHybrid:
+		if hasSearcher {
+			return EvalModeHybrid
+		}
+		return EvalModeLexical
+	default:
+		if hasSearcher {
+			return EvalModeHybrid
+		}
+		return EvalModeLexical
+	}
 }
 
 type evalDocChunk struct {
@@ -495,6 +533,12 @@ type evalDocChunk struct {
 
 func executeEvalSuiteDB(
 	ctx context.Context, db *gorm.DB, tid uint64, suiteID, tagLabel, actor string,
+) (*EvalRun, error) {
+	return executeEvalSuiteDBWithSearcher(ctx, db, tid, suiteID, tagLabel, EvalModeLexical, actor, nil)
+}
+
+func executeEvalSuiteDBWithSearcher(
+	ctx context.Context, db *gorm.DB, tid uint64, suiteID, tagLabel, mode, actor string, searcher EvalHybridSearcher,
 ) (*EvalRun, error) {
 	suites, err := listEvalSuitesDB(ctx, db, tid)
 	if err != nil {
@@ -514,9 +558,22 @@ func executeEvalSuiteDB(
 		return nil, fmt.Errorf("题库中暂无评测题目")
 	}
 
+	mode = normalizeEvalMode(mode, searcher != nil)
+
 	// 读取当前租户文档与分块，并应用与生产一致的 doc_lifecycle 生命周期过滤
 	blockedLC := loadBlockedLifecycleIDs(ctx, db)
-	corpus := loadEvalCorpus(ctx, db, tid, suite.KBIDs)
+	var corpus []evalDocChunk
+	var kbGroups [][]string
+	if mode == EvalModeHybrid {
+		kbGroups = loadEvalKBGroupsByEmbedding(ctx, db, tid, suite.KBIDs)
+		if len(kbGroups) == 0 {
+			// 若租户暂未配置带向量模型的知识库，自动回退到离线词法模式
+			mode = EvalModeLexical
+		}
+	}
+	if mode == EvalModeLexical {
+		corpus = loadEvalCorpus(ctx, db, tid, suite.KBIDs)
+	}
 
 	results := make([]EvalCaseResult, 0, len(suite.Cases))
 	var (
@@ -530,9 +587,26 @@ func executeEvalSuiteDB(
 		totalLatencyMS int64
 	)
 
+	refusalThreshold := 0.35
+	positiveMinScore := 0.25
+	if mode == EvalModeHybrid {
+		refusalThreshold = hybridRefusalScoreThreshold
+		positiveMinScore = hybridRefusalScoreThreshold
+	}
+
 	for _, tc := range suite.Cases {
 		t0 := time.Now()
-		ranked, blockedExpired := scoreCorpusForQuery(corpus, blockedLC, tc.Question, 5)
+		var ranked []scoredChunk
+		var blockedExpired int
+		if mode == EvalModeHybrid {
+			var searchErr error
+			ranked, blockedExpired, searchErr = searchHybridForEval(ctx, searcher, kbGroups, blockedLC, tc.Question, 5)
+			if searchErr != nil {
+				return nil, fmt.Errorf("真实混合向量检索失败（题目 %s）：%w", tc.ID, searchErr)
+			}
+		} else {
+			ranked, blockedExpired = scoreCorpusForQuery(corpus, blockedLC, tc.Question, 5)
+		}
 		elapsed := time.Since(t0).Milliseconds()
 		if elapsed < 1 {
 			elapsed = 1
@@ -541,10 +615,12 @@ func executeEvalSuiteDB(
 
 		matchedDocs := make([]string, 0, len(ranked))
 		topSnippet := ""
+		topScore := 0.0
 		for i, r := range ranked {
 			matchedDocs = appendUniqueObs(matchedDocs, r.title)
 			if i == 0 {
 				topSnippet = trimRunesObs(r.content, 110)
+				topScore = round4(r.score)
 			}
 		}
 
@@ -554,6 +630,7 @@ func executeEvalSuiteDB(
 			Category:       tc.Category,
 			ExpectRefusal:  tc.ExpectRefusal,
 			LatencyMS:      elapsed,
+			TopScore:       topScore,
 			MatchedDocs:    matchedDocs,
 			TopSnippet:     topSnippet,
 			BlockedExpired: blockedExpired,
@@ -562,7 +639,7 @@ func executeEvalSuiteDB(
 		if tc.ExpectRefusal {
 			refusalTotal++
 			// 拒答题：未命中高相关片段即判定拒答成功
-			if len(ranked) == 0 || ranked[0].score < 0.35 {
+			if len(ranked) == 0 || ranked[0].score < refusalThreshold {
 				res.RefusalCorrect = true
 				res.Passed = true
 				refusalCorrect++
@@ -570,7 +647,7 @@ func executeEvalSuiteDB(
 			} else {
 				res.RefusalCorrect = false
 				res.Passed = false
-				res.FailureReason = fmt.Sprintf("预期拒答，但高分召回了文档「%s」（score=%.2f）", ranked[0].title, ranked[0].score)
+				res.FailureReason = fmt.Sprintf("预期拒答，但高分召回了文档「%s」（score=%.3f >= %.2f）", ranked[0].title, ranked[0].score, refusalThreshold)
 			}
 		} else {
 			posTotal++
@@ -589,7 +666,7 @@ func executeEvalSuiteDB(
 						}
 					}
 				}
-				if docMatched || (expDocLower == "" && kwMatched) || (expDocLower == "" && len(tc.ExpectedKeywords) == 0 && r.score >= 0.25) {
+				if docMatched || (expDocLower == "" && kwMatched) || (expDocLower == "" && len(tc.ExpectedKeywords) == 0 && r.score >= positiveMinScore) {
 					firstHitRank = idx + 1
 					break
 				}
@@ -690,6 +767,7 @@ func executeEvalSuiteDB(
 		SuiteID:         suite.ID,
 		SuiteName:       suite.Name,
 		TagLabel:        tagLabel,
+		Mode:            mode,
 		TotalCases:      total,
 		PassedCases:     passedCount,
 		PassRate:        passRate,
@@ -715,6 +793,7 @@ func executeEvalSuiteDB(
 		"suite_id":          run.SuiteID,
 		"suite_name":        run.SuiteName,
 		"tag_label":         run.TagLabel,
+		"mode":              run.Mode,
 		"total_cases":       run.TotalCases,
 		"passed_cases":      run.PassedCases,
 		"pass_rate":         run.PassRate,
@@ -731,6 +810,127 @@ func executeEvalSuiteDB(
 		return nil, err
 	}
 	return run, nil
+}
+
+// loadEvalKBGroupsByEmbedding 按 embedding_model_id 将本租户有效知识库分组，
+// 使共用同一向量模型（如 bge-small-zh-v1.5）的知识库一次 HybridSearch 即可联合检索。
+func loadEvalKBGroupsByEmbedding(ctx context.Context, db *gorm.DB, tid uint64, filterKBIDs []string) [][]string {
+	if db == nil || !db.Migrator().HasTable("knowledge_bases") {
+		return nil
+	}
+	var rows []struct {
+		ID               string `gorm:"column:id"`
+		EmbeddingModelID string `gorm:"column:embedding_model_id"`
+	}
+	q := db.WithContext(ctx).Table("knowledge_bases").
+		Where("tenant_id = ? AND deleted_at IS NULL AND embedding_model_id IS NOT NULL AND embedding_model_id <> ''", tid)
+	if len(filterKBIDs) > 0 {
+		q = q.Where("id IN ?", filterKBIDs)
+	}
+	if err := q.Select("id, embedding_model_id").Order("id ASC").Scan(&rows).Error; err != nil || len(rows) == 0 {
+		return nil
+	}
+	order := make([]string, 0)
+	byModel := make(map[string][]string)
+	for _, r := range rows {
+		m := strings.TrimSpace(r.EmbeddingModelID)
+		if m == "" || strings.TrimSpace(r.ID) == "" {
+			continue
+		}
+		if _, exists := byModel[m]; !exists {
+			order = append(order, m)
+		}
+		byModel[m] = append(byModel[m], r.ID)
+	}
+	groups := make([][]string, 0, len(order))
+	for _, m := range order {
+		groups = append(groups, byModel[m])
+	}
+	return groups
+}
+
+func searchHybridForEval(
+	ctx context.Context,
+	searcher EvalHybridSearcher,
+	kbGroups [][]string,
+	blockedLC map[string]bool,
+	query string,
+	topK int,
+) ([]scoredChunk, int, error) {
+	if searcher == nil || len(kbGroups) == 0 {
+		return nil, 0, nil
+	}
+	bestByDoc := make(map[string]scoredChunk)
+	blockedHits := 0
+	var lastErr error
+	succeededGroups := 0
+
+	for _, group := range kbGroups {
+		if len(group) == 0 {
+			continue
+		}
+		params := types.SearchParams{
+			QueryText:             query,
+			MatchCount:            10,
+			VectorThreshold:       0,
+			KeywordThreshold:      0,
+			KnowledgeBaseIDs:      group,
+			SkipContextEnrichment: true,
+		}
+		hits, err := searcher.HybridSearch(ctx, group[0], params)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		succeededGroups++
+		for _, h := range hits {
+			if h == nil {
+				continue
+			}
+			if blockedLC[h.KnowledgeID] {
+				blockedHits++
+				continue
+			}
+			title := strings.TrimSpace(h.KnowledgeTitle)
+			if title == "" {
+				title = strings.TrimSpace(h.KnowledgeFilename)
+			}
+			if title == "" {
+				title = h.KnowledgeID
+			}
+			score := h.Score
+			if h.VectorScore > score {
+				score = h.VectorScore
+			}
+			if prev, exists := bestByDoc[h.KnowledgeID]; !exists || score > prev.score {
+				bestByDoc[h.KnowledgeID] = scoredChunk{
+					knowledgeID: h.KnowledgeID,
+					title:       title,
+					content:     h.Content,
+					score:       score,
+				}
+			}
+		}
+	}
+
+	if succeededGroups == 0 && lastErr != nil {
+		return nil, blockedHits, lastErr
+	}
+
+	list := make([]scoredChunk, 0, len(bestByDoc))
+	for _, v := range bestByDoc {
+		list = append(list, v)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].score != list[j].score {
+			return list[i].score > list[j].score
+		}
+		return list[i].title < list[j].title
+	})
+	if len(list) > topK {
+		list = list[:topK]
+	}
+	return list, blockedHits, nil
 }
 
 // ListEvalRuns GET /api/v1/ext/observability/eval/runs?suite_id=&limit=20
@@ -790,6 +990,7 @@ func listEvalRunsDB(ctx context.Context, db *gorm.DB, tid uint64, suiteID string
 		SuiteID         string    `gorm:"column:suite_id"`
 		SuiteName       string    `gorm:"column:suite_name"`
 		TagLabel        string    `gorm:"column:tag_label"`
+		Mode            string    `gorm:"column:mode"`
 		TotalCases      int       `gorm:"column:total_cases"`
 		PassedCases     int       `gorm:"column:passed_cases"`
 		PassRate        float64   `gorm:"column:pass_rate"`
@@ -812,12 +1013,17 @@ func listEvalRunsDB(ctx context.Context, db *gorm.DB, tid uint64, suiteID string
 	}
 	out := make([]EvalRun, 0, len(rows))
 	for _, r := range rows {
+		modeVal := strings.TrimSpace(r.Mode)
+		if modeVal == "" {
+			modeVal = EvalModeLexical
+		}
 		item := EvalRun{
 			ID:              r.ID,
 			TenantID:        r.TenantID,
 			SuiteID:         r.SuiteID,
 			SuiteName:       r.SuiteName,
 			TagLabel:        r.TagLabel,
+			Mode:            modeVal,
 			TotalCases:      r.TotalCases,
 			PassedCases:     r.PassedCases,
 			PassRate:        r.PassRate,

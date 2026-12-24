@@ -83,6 +83,8 @@ export async function getObservabilityTraceDetail(traceId: string): Promise<Obse
 }
 
 // 第 3 步：准确率评测与回归验收中心
+export type EvalMode = 'hybrid' | 'lexical'
+
 export interface EvalCase {
   id?: string
   question: string
@@ -114,6 +116,7 @@ export interface EvalCaseResult {
   keyword_hit_rate: number
   refusal_correct: boolean
   latency_ms: number
+  top_score?: number
   matched_docs: string[]
   top_snippet?: string
   failure_reason?: string
@@ -137,6 +140,7 @@ export interface EvalRun {
   suite_id: string
   suite_name: string
   tag_label: string
+  mode?: EvalMode
   total_cases: number
   passed_cases: number
   pass_rate: number
@@ -176,10 +180,10 @@ export async function deleteEvalSuite(id: string): Promise<void> {
   await del(`/api/v1/ext/observability/eval/suites/${encodeURIComponent(id)}`)
 }
 
-export async function runEvalSuite(id: string, tagLabel?: string): Promise<EvalRun> {
+export async function runEvalSuite(id: string, tagLabel?: string, mode: EvalMode = 'hybrid'): Promise<EvalRun> {
   const res = await post<Envelope<EvalRun>>(
     `/api/v1/ext/observability/eval/suites/${encodeURIComponent(id)}/run`,
-    { tag_label: tagLabel || '' },
+    { tag_label: tagLabel || '', mode },
   )
   return (res as any)?.data
 }

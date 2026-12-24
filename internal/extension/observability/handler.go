@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
@@ -9,12 +10,25 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
+// EvalHybridSearcher 抽象知识库真实混合向量检索能力（语义向量 + 关键词），避免 observability 依赖 service 包。
+type EvalHybridSearcher interface {
+	HybridSearch(ctx context.Context, id string, params types.SearchParams) ([]*types.SearchResult, error)
+}
+
 // Handler 暴露可观测查询接口（按租户严格隔离；系统管理员可查看全局或指定租户）。
 type Handler struct {
-	store *Store
+	store    *Store
+	searcher EvalHybridSearcher
 }
 
 func NewHandler(store *Store) *Handler { return &Handler{store: store} }
+
+// SetHybridSearcher 注入真实混合向量检索实现，供准确率评测中心运行语义+关键词混合评测。
+func (h *Handler) SetHybridSearcher(s EvalHybridSearcher) {
+	if h != nil {
+		h.searcher = s
+	}
+}
 
 func resolveScopeTenant(c *gin.Context) (uint64, bool) {
 	ctx := c.Request.Context()
