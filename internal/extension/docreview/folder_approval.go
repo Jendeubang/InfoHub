@@ -721,6 +721,10 @@ func EnforceFolderUploadApproval(
 		return nil, false, nil
 	}
 	actorID := currentActorID(ctx)
+	if actorID == "" && (knowledge.Channel == "chat-capture" || knowledge.Channel == "wecom-sync") {
+		// 后台自动群聊归档/企微同步（无人工上传身份）由对应策略控制，不重复落入人工文件夹审核队列
+		return nil, false, nil
+	}
 	identities, requesterName := resolveActorIdentities(ctx, db, actorID)
 	if isIdentityInList(identities, rule.ManagerIDs) {
 		// 本人就是该文件夹负责人，直接生效，无需自审
@@ -1332,6 +1336,117 @@ type decideApprovalBody struct {
 	Comment  string `json:"comment"`
 }
 
+type batchDecideApprovalsBody struct {
+	IDs      []string `json:"ids" binding:"required"`
+	Decision string   `json:"decision" binding:"required"` // "approve" | "reject"
+	Comment  string   `json:"comment"`
+}
+
+// processApprovalDecision 执行单条审核单的状态流转与权限校验（供单条与批量审批共用）。
+func (h *Handler) processApprovalDecision(
+	ctx context.Context,
+	approvalID, decision, comment, actorID string,
+	identities map[string]bool,
+	reviewerName string,
+	isAdmin bool,
+) (*DocChangeApproval, string, int, string) {
+	var row docChangeApprovalDBRow
+	if err := h.repo.db.WithContext(ctx).Table("doc_change_approvals").
+		Where("id = ?", approvalID).Limit(1).Scan(&row).Error; err != nil {
+		return nil, "", http.StatusInternalServerError, err.Error()
+	}
+	if row.ID == "" {
+		return nil, "", http.StatusNotFound, "审核单不存在"
+	}
+	if row.Status != ApprovalStatusPending {
+		return nil, "", http.StatusBadRequest, "该审核单已处理，无需重复操作"
+	}
+
+	reviewerIDs := decodeStringSlice(row.ReviewerIDsJSON)
+	reviewerNames := decodeStringSlice(row.ReviewerNamesJSON)
+	if !isIdentityInList(identities, reviewerIDs) && !isAdmin {
+		return nil, "", http.StatusForbidden, fmt.Sprintf("无权审核：仅限文件夹负责人（%s）或系统管理员审核", strings.Join(reviewerNames, "、"))
+	}
+
+	now := time.Now().UTC()
+	newStatus := ApprovalStatusApproved
+	if decision == "reject" {
+		newStatus = ApprovalStatusRejected
+	}
+
+	var execErr error
+	switch row.ActionType {
+	case ApprovalActionUpload:
+		if decision == "approve" {
+			if h.repo.db.Migrator().HasTable("doc_lifecycle") {
+				execErr = h.repo.db.WithContext(ctx).Table("doc_lifecycle").
+					Where("knowledge_id = ?", row.KnowledgeID).
+					Updates(map[string]any{
+						"status":       StatusPublished,
+						"reviewed_by":  actorID,
+						"reviewed_at":  now,
+						"published_at": now,
+						"updated_at":   now,
+					}).Error
+			}
+			if execErr == nil {
+				hookbus.NotifyDocStatusChanged(ctx, row.TenantID, row.KnowledgeID, StatusPublished)
+			}
+		} else {
+			execErr = h.executeApprovedDelete(ctx, row, now)
+		}
+	case ApprovalActionDelete:
+		if decision == "approve" {
+			execErr = h.executeApprovedDelete(ctx, row, now)
+		}
+	}
+
+	if execErr != nil {
+		logger.Errorf(ctx, "[FolderApproval] execute decision failed: id=%s action=%s decision=%s err=%v",
+			approvalID, row.ActionType, decision, execErr)
+		return nil, "", http.StatusInternalServerError, "执行审核动作失败: " + execErr.Error()
+	}
+
+	if err := h.repo.db.WithContext(ctx).Table("doc_change_approvals").
+		Where("id = ?", approvalID).
+		Updates(map[string]any{
+			"status":         newStatus,
+			"reviewed_by":    actorID,
+			"reviewer_name":  reviewerName,
+			"review_comment": comment,
+			"reviewed_at":    now,
+		}).Error; err != nil {
+		return nil, "", http.StatusInternalServerError, err.Error()
+	}
+
+	chataudit.EmitEvent(ctx, types.AuditAction(fmt.Sprintf("doc.folder_approval.%s.%s", row.ActionType, decision)),
+		"knowledge", row.KnowledgeID, map[string]any{
+			"approval_id":    approvalID,
+			"kb_id":          row.KBID,
+			"folder_path":    row.FolderPath,
+			"reviewer":       reviewerName,
+			"review_comment": comment,
+		})
+
+	row.Status = newStatus
+	row.ReviewedBy = actorID
+	row.ReviewerName = reviewerName
+	row.ReviewComment = comment
+	row.ReviewedAt = &now
+	msg := "审核已处理"
+	if row.ActionType == ApprovalActionUpload && decision == "approve" {
+		msg = "已通过审核，文档已正式录入生效并参与知识检索"
+	} else if row.ActionType == ApprovalActionUpload && decision == "reject" {
+		msg = "已驳回上传申请，未通过文档已清理"
+	} else if row.ActionType == ApprovalActionDelete && decision == "approve" {
+		msg = "已通过删除审核，系统已执行文档删除"
+	} else if row.ActionType == ApprovalActionDelete && decision == "reject" {
+		msg = "已驳回删除申请，原文档已保留"
+	}
+	res := approvalFromDBRow(row, false, false)
+	return &res, msg, http.StatusOK, ""
+}
+
 // DecideApproval 处理 POST /api/v1/ext/doc/approvals/:id/decide
 func (h *Handler) DecideApproval(c *gin.Context) {
 	if h.repo == nil || h.repo.db == nil {
@@ -1356,125 +1471,117 @@ func (h *Handler) DecideApproval(c *gin.Context) {
 		return
 	}
 
-	var row docChangeApprovalDBRow
-	if err := h.repo.db.WithContext(ctx).Table("doc_change_approvals").
-		Where("id = ?", approvalID).Limit(1).Scan(&row).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
-		return
-	}
-	if row.ID == "" {
-		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "审核单不存在"})
-		return
-	}
-	if row.Status != ApprovalStatusPending {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "该审核单已处理，无需重复操作"})
-		return
-	}
-
-	// 严格校验审核人身份：仅限该文件夹指定负责人或系统管理员
 	actorID := currentActorID(ctx)
 	if actorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "请先登录"})
 		return
 	}
 	identities, reviewerName := resolveActorIdentities(ctx, h.repo.db, actorID)
-	reviewerIDs := decodeStringSlice(row.ReviewerIDsJSON)
-	reviewerNames := decodeStringSlice(row.ReviewerNamesJSON)
 	isAdmin := isWorkspaceOwnerOrSysAdmin(ctx)
-	if !isIdentityInList(identities, reviewerIDs) && !isAdmin {
-		c.JSON(http.StatusForbidden, gin.H{
-			"success": false,
-			"error":   fmt.Sprintf("无权审核：仅限文件夹负责人（%s）或系统管理员审核", strings.Join(reviewerNames, "、")),
-		})
+
+	res, msg, status, errMsg := h.processApprovalDecision(
+		ctx, approvalID, decision, strings.TrimSpace(body.Comment), actorID, identities, reviewerName, isAdmin,
+	)
+	if status != http.StatusOK {
+		c.JSON(status, gin.H{"success": false, "error": errMsg})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": msg,
+		"data":    *res,
+	})
+}
+
+// BatchDecideApprovals 处理 POST /api/v1/ext/doc/approvals/batch-decide（批量通过/驳回，逐条校验审批人权限）
+func (h *Handler) BatchDecideApprovals(c *gin.Context) {
+	if h.repo == nil || h.repo.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": "db unavailable"})
+		return
+	}
+	var body batchDecideApprovalsBody
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "ids and decision are required"})
+		return
+	}
+	decision := strings.ToLower(strings.TrimSpace(body.Decision))
+	if decision != "approve" && decision != "reject" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "decision must be approve or reject"})
+		return
+	}
+	seen := make(map[string]bool, len(body.IDs))
+	ids := make([]string, 0, len(body.IDs))
+	for _, raw := range body.IDs {
+		id := strings.TrimSpace(raw)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "请选择至少一条待审核申请"})
+		return
+	}
+	if len(ids) > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "单次批量审核最多支持 100 项"})
 		return
 	}
 
-	now := time.Now().UTC()
-	newStatus := ApprovalStatusApproved
-	if decision == "reject" {
-		newStatus = ApprovalStatusRejected
-	}
-
-	var execErr error
-	switch row.ActionType {
-	case ApprovalActionUpload:
-		if decision == "approve" {
-			// 审核通过：将 doc_lifecycle 置为 published，恢复 AI 检索并触发乐享同步
-			if h.repo.db.Migrator().HasTable("doc_lifecycle") {
-				execErr = h.repo.db.WithContext(ctx).Table("doc_lifecycle").
-					Where("knowledge_id = ?", row.KnowledgeID).
-					Updates(map[string]any{
-						"status":       StatusPublished,
-						"reviewed_by":  actorID,
-						"reviewed_at":  now,
-						"published_at": now,
-						"updated_at":   now,
-					}).Error
-			}
-			if execErr == nil {
-				hookbus.NotifyDocStatusChanged(ctx, row.TenantID, row.KnowledgeID, StatusPublished)
-			}
-		} else {
-			// 驳回上传：将生命周期置为 archived 并删除未通过的文档
-			execErr = h.executeApprovedDelete(ctx, row, now)
-		}
-	case ApprovalActionDelete:
-		if decision == "approve" {
-			// 审核通过删除：正式触发异步彻底删除并归档生命周期
-			execErr = h.executeApprovedDelete(ctx, row, now)
-		}
-		// 驳回删除：不删除文档，仅将工单置为 rejected
-	}
-
-	if execErr != nil {
-		logger.Errorf(ctx, "[FolderApproval] execute decision failed: id=%s action=%s decision=%s err=%v",
-			approvalID, row.ActionType, decision, execErr)
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "执行审核动作失败: " + execErr.Error()})
-		return
-	}
-
-	if err := h.repo.db.WithContext(ctx).Table("doc_change_approvals").
-		Where("id = ?", approvalID).
-		Updates(map[string]any{
-			"status":         newStatus,
-			"reviewed_by":    actorID,
-			"reviewer_name":  reviewerName,
-			"review_comment": strings.TrimSpace(body.Comment),
-			"reviewed_at":    now,
-		}).Error; err != nil {
+	ctx := c.Request.Context()
+	if err := ensureFolderGovTables(h.repo.db); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 
-	chataudit.EmitEvent(ctx, types.AuditAction(fmt.Sprintf("doc.folder_approval.%s.%s", row.ActionType, decision)),
-		"knowledge", row.KnowledgeID, map[string]any{
-			"approval_id":    approvalID,
-			"kb_id":          row.KBID,
-			"folder_path":    row.FolderPath,
-			"reviewer":       reviewerName,
-			"review_comment": strings.TrimSpace(body.Comment),
-		})
+	actorID := currentActorID(ctx)
+	if actorID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "请先登录"})
+		return
+	}
+	identities, reviewerName := resolveActorIdentities(ctx, h.repo.db, actorID)
+	isAdmin := isWorkspaceOwnerOrSysAdmin(ctx)
+	comment := strings.TrimSpace(body.Comment)
 
-	row.Status = newStatus
-	row.ReviewedBy = actorID
-	row.ReviewerName = reviewerName
-	row.ReviewComment = strings.TrimSpace(body.Comment)
-	row.ReviewedAt = &now
-	msg := "审核已处理"
-	if row.ActionType == ApprovalActionUpload && decision == "approve" {
-		msg = "已通过审核，文档已正式录入生效并参与知识检索"
-	} else if row.ActionType == ApprovalActionUpload && decision == "reject" {
-		msg = "已驳回上传申请，未通过文档已清理"
-	} else if row.ActionType == ApprovalActionDelete && decision == "approve" {
-		msg = "已通过删除审核，系统已执行文档删除"
-	} else if row.ActionType == ApprovalActionDelete && decision == "reject" {
-		msg = "已驳回删除申请，原文档已保留"
+	succeeded := 0
+	failures := make([]map[string]string, 0)
+	for _, id := range ids {
+		_, _, status, errMsg := h.processApprovalDecision(ctx, id, decision, comment, actorID, identities, reviewerName, isAdmin)
+		if status == http.StatusOK {
+			succeeded++
+		} else {
+			failures = append(failures, map[string]string{"id": id, "error": errMsg})
+		}
 	}
 
+	if succeeded == 0 && len(failures) > 0 {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"error":   failures[0]["error"],
+			"data": gin.H{
+				"succeeded": 0,
+				"failed":    len(failures),
+				"failures":  failures,
+			},
+		})
+		return
+	}
+
+	verb := "通过"
+	if decision == "reject" {
+		verb = "驳回"
+	}
+	msg := fmt.Sprintf("已批量%s %d 项审核申请", verb, succeeded)
+	if len(failures) > 0 {
+		msg = fmt.Sprintf("已批量%s %d 项，另有 %d 项跳过或无权处理", verb, succeeded, len(failures))
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": msg,
-		"data":    approvalFromDBRow(row, false, false),
+		"data": gin.H{
+			"succeeded": succeeded,
+			"failed":    len(failures),
+			"failures":  failures,
+		},
 	})
 }
 

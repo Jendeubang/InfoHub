@@ -28,17 +28,45 @@
           <t-option value="delete" label="删除文档申请" />
         </t-select>
         <t-button size="small" :loading="loadingApprovals" @click="loadApprovals">刷新队列</t-button>
+        <template v-if="reviewablePendingApprovals.length > 0">
+          <t-button
+            size="small"
+            variant="outline"
+            @click="toggleSelectAllReviewable"
+          >
+            {{ isAllReviewableSelected ? '取消全选' : `全选可审 (${reviewablePendingApprovals.length})` }}
+          </t-button>
+          <t-button
+            size="small"
+            theme="success"
+            :disabled="selectedApprovalIds.length === 0"
+            @click="openBatchDecisionModal('approve')"
+          >
+            批量通过{{ selectedApprovalIds.length > 0 ? ` (${selectedApprovalIds.length})` : '' }}
+          </t-button>
+          <t-button
+            size="small"
+            theme="danger"
+            variant="outline"
+            :disabled="selectedApprovalIds.length === 0"
+            @click="openBatchDecisionModal('reject')"
+          >
+            批量驳回{{ selectedApprovalIds.length > 0 ? ` (${selectedApprovalIds.length})` : '' }}
+          </t-button>
+        </template>
       </div>
 
       <t-table
         row-key="id"
         :data="approvals"
         :columns="approvalColumns"
+        :selected-row-keys="selectedApprovalIds"
         :loading="loadingApprovals"
         hover
         stripe
         size="small"
         empty="当前筛选条件下暂无文件夹审核申请"
+        @select-change="onApprovalSelectChange"
       >
         <template #action_type="{ row }">
           <t-tag :theme="row.action_type === 'delete' ? 'danger' : 'primary'" variant="light" size="small">
@@ -263,6 +291,42 @@
         :placeholder="decisionType === 'reject' ? '建议填写驳回原因（可选）' : '填写审核意见（可选）'"
       />
     </t-dialog>
+
+    <!-- 批量审批确认弹窗 -->
+    <t-dialog
+      v-model:visible="batchDecisionVisible"
+      :header="batchDecisionType === 'approve' ? `确认批量通过（共 ${selectedApprovalItems.length} 项）` : `确认批量驳回（共 ${selectedApprovalItems.length} 项）`"
+      :confirm-btn="{
+        content: batchDecisionType === 'approve' ? '确认批量通过' : '确认批量驳回',
+        theme: batchDecisionType === 'approve' ? 'primary' : 'danger',
+        loading: batchDeciding,
+      }"
+      @confirm="confirmBatchDecision"
+    >
+      <div class="decision-summary">
+        <p>
+          <strong>待处理范围：</strong>
+          共 {{ selectedApprovalItems.length }} 项（上传录入 {{ selectedUploadCount }} 项，删除申请 {{ selectedDeleteCount }} 项）
+        </p>
+        <p>
+          <strong>操作后果：</strong>
+          <template v-if="batchDecisionType === 'approve'">
+            上传录入将立即生效并加入 AI 检索；删除申请将立即彻底删除原文档（不可撤销）。
+          </template>
+          <template v-else>
+            上传录入将被自动清理不入库；删除申请将被取消并继续保留原文档。
+          </template>
+        </p>
+        <p v-if="batchDecisionType === 'approve' && selectedDeleteCount > 0" class="admin-proxy-tip">
+          注意：本次勾选包含 {{ selectedDeleteCount }} 项删除申请，批量通过后这些原文档将被永久删除！
+        </p>
+      </div>
+      <t-textarea
+        v-model="batchDecisionComment"
+        :rows="3"
+        :placeholder="batchDecisionType === 'reject' ? '统一填写批量驳回原因（可选）' : '统一填写批量审核意见（可选）'"
+      />
+    </t-dialog>
   </div>
 </template>
 
@@ -271,6 +335,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listKnowledgeFolders, type KnowledgeFolderNode } from '@/api/knowledge-base'
 import {
+  batchDecideDocApprovals,
   decideDocApproval,
   deleteFolderManager,
   listDocApprovals,
@@ -297,8 +362,53 @@ const actionFilter = ref<'all' | 'upload' | 'delete'>('all')
 const loadingApprovals = ref(false)
 const approvals = ref<DocChangeApproval[]>([])
 const pendingCount = ref(0)
+const selectedApprovalIds = ref<string[]>([])
+
+const reviewablePendingApprovals = computed(() =>
+  approvals.value.filter((item) => item.status === 'pending' && item.can_review),
+)
+
+const selectedApprovalItems = computed(() => {
+  const idSet = new Set(selectedApprovalIds.value)
+  return reviewablePendingApprovals.value.filter((item) => idSet.has(item.id))
+})
+
+const selectedUploadCount = computed(() =>
+  selectedApprovalItems.value.filter((item) => item.action_type !== 'delete').length,
+)
+
+const selectedDeleteCount = computed(() =>
+  selectedApprovalItems.value.filter((item) => item.action_type === 'delete').length,
+)
+
+const isAllReviewableSelected = computed(
+  () =>
+    reviewablePendingApprovals.value.length > 0 &&
+    selectedApprovalItems.value.length === reviewablePendingApprovals.value.length,
+)
+
+function onApprovalSelectChange(keys: Array<string | number>) {
+  const allowed = new Set(reviewablePendingApprovals.value.map((r) => r.id))
+  selectedApprovalIds.value = keys.map((k) => String(k)).filter((id) => allowed.has(id))
+}
+
+function toggleSelectAllReviewable() {
+  if (isAllReviewableSelected.value) {
+    selectedApprovalIds.value = []
+  } else {
+    selectedApprovalIds.value = reviewablePendingApprovals.value.map((r) => r.id)
+  }
+}
 
 const approvalColumns = [
+  {
+    colKey: 'row-select',
+    type: 'multiple' as const,
+    width: 46,
+    checkProps: ({ row }: { row: DocChangeApproval }) => ({
+      disabled: row.status !== 'pending' || !row.can_review,
+    }),
+  },
   { colKey: 'action_type', title: '申请类型', width: 95 },
   { colKey: 'doc_title', title: '文档名称', minWidth: 180, ellipsis: true },
   { colKey: 'location', title: '知识库 / 文件夹', minWidth: 190 },
@@ -374,6 +484,10 @@ async function loadApprovals() {
     })
     approvals.value = res.data?.items || []
     pendingCount.value = Number(res.data?.pending_count || 0)
+    const validPending = new Set(
+      approvals.value.filter((r) => r.status === 'pending' && r.can_review).map((r) => r.id),
+    )
+    selectedApprovalIds.value = selectedApprovalIds.value.filter((id) => validPending.has(id))
     emit('pending-count-change', pendingCount.value)
   } catch (e: any) {
     MessagePlugin.error(e?.message || '加载文件夹审核队列失败')
@@ -483,6 +597,44 @@ async function confirmDecision() {
     MessagePlugin.error(e?.message || '审核操作失败')
   } finally {
     deciding.value = false
+  }
+}
+
+// 批量审批确认弹窗
+const batchDecisionVisible = ref(false)
+const batchDeciding = ref(false)
+const batchDecisionType = ref<'approve' | 'reject'>('approve')
+const batchDecisionComment = ref('')
+
+function openBatchDecisionModal(type: 'approve' | 'reject') {
+  if (selectedApprovalItems.value.length === 0) {
+    MessagePlugin.warning('请先勾选至少一条待审核申请')
+    return
+  }
+  batchDecisionType.value = type
+  batchDecisionComment.value = ''
+  batchDecisionVisible.value = true
+}
+
+async function confirmBatchDecision() {
+  const ids = selectedApprovalItems.value.map((item) => item.id)
+  if (ids.length === 0) return
+  batchDeciding.value = true
+  try {
+    const res: any = await batchDecideDocApprovals({
+      ids,
+      decision: batchDecisionType.value,
+      comment: batchDecisionComment.value.trim(),
+    })
+    MessagePlugin.success(res?.message || `已批量处理 ${ids.length} 项审核申请`)
+    batchDecisionVisible.value = false
+    selectedApprovalIds.value = []
+    await loadApprovals()
+    emit('decided')
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '批量审核操作失败')
+  } finally {
+    batchDeciding.value = false
   }
 }
 

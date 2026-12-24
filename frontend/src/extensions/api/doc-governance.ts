@@ -322,6 +322,17 @@ export async function decideDocApproval(id: string, payload: { decision: 'approv
   return post<DocChangeApproval>(`/api/v1/ext/doc/approvals/${encodeURIComponent(id)}/decide`, payload)
 }
 
+export async function batchDecideDocApprovals(payload: {
+  ids: string[]
+  decision: 'approve' | 'reject'
+  comment?: string
+}) {
+  return post<{ succeeded: number; failed: number; failures?: Array<{ id: string; error: string }> }>(
+    '/api/v1/ext/doc/approvals/batch-decide',
+    payload,
+  )
+}
+
 // 中台注册账号 ↔ 企业微信通讯录成员手动绑定
 export interface AccountBindingRow {
   local_user_id: string

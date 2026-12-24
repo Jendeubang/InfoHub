@@ -324,4 +324,53 @@ func TestFolderThreeTierPermissionsSameDepartment(t *testing.T) {
 	if err := CheckFolderSubtreeDeletePermission(mgrCtx, "kb-1", "品质标准", false); err == nil {
 		t.Fatalf("expected parent manager blocked when child folder has exclusive manager")
 	}
+
+	// 7. 后台自动群聊归档（无登录用户身份且 Channel=chat-capture）不误入人工审核队列
+	autoDoc := &types.Knowledge{
+		ID:              "doc-auto-chat-1",
+		TenantID:        1,
+		KnowledgeBaseID: "kb-1",
+		Title:           "【群聊日报】测试群-2026-12-24.md",
+		FolderPath:      "品质标准",
+		Channel:         "chat-capture",
+	}
+	if _, pending, err := EnforceFolderUploadApproval(context.Background(), db, autoDoc); err != nil || pending {
+		t.Fatalf("expected headless chat-capture auto archive to bypass folder approval, got pending=%v err=%v", pending, err)
+	}
+
+	// 8. 批量通过接口：管理员批量通过 2 条待审记录，无权人员调用被 403 拦截
+	r.POST("/approvals/batch-decide", func(c *gin.Context) {
+		actor := c.GetHeader("X-Test-User")
+		c.Request = c.Request.WithContext(testCtxWithUser(actor, actor == "user-admin"))
+		h.BatchDecideApprovals(c)
+	})
+	docB1 := &types.Knowledge{ID: "doc-b1", TenantID: 1, KnowledgeBaseID: "kb-1", Title: "b1.pdf", FolderPath: "品质标准"}
+	docB2 := &types.Knowledge{ID: "doc-b2", TenantID: 1, KnowledgeBaseID: "kb-1", Title: "b2.pdf", FolderPath: "品质标准"}
+	apB1, _, err := EnforceFolderUploadApproval(editorCtx, db, docB1)
+	if err != nil || apB1 == nil {
+		t.Fatalf("create b1 approval failed: %v", err)
+	}
+	apB2, _, err := EnforceFolderUploadApproval(editorCtx, db, docB2)
+	if err != nil || apB2 == nil {
+		t.Fatalf("create b2 approval failed: %v", err)
+	}
+	batchPayload, _ := json.Marshal(map[string]any{"ids": []string{apB1.ID, apB2.ID}, "decision": "approve", "comment": "批量核验通过"})
+	// 非负责人王五被拒
+	unauthReq := httptest.NewRequest(http.MethodPost, "/approvals/batch-decide", bytes.NewReader(batchPayload))
+	unauthReq.Header.Set("Content-Type", "application/json")
+	unauthReq.Header.Set("X-Test-User", "user-other")
+	unauthW := httptest.NewRecorder()
+	r.ServeHTTP(unauthW, unauthReq)
+	if unauthW.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unauthorized batch approve, got %d %s", unauthW.Code, unauthW.Body.String())
+	}
+	// 文件夹管理员张三批量通过 2 项
+	okReq := httptest.NewRequest(http.MethodPost, "/approvals/batch-decide", bytes.NewReader(batchPayload))
+	okReq.Header.Set("Content-Type", "application/json")
+	okReq.Header.Set("X-Test-User", "user-mgr")
+	okW := httptest.NewRecorder()
+	r.ServeHTTP(okW, okReq)
+	if okW.Code != http.StatusOK || !bytes.Contains(okW.Body.Bytes(), []byte(`"succeeded":2`)) {
+		t.Fatalf("expected batch approve 2 succeeded, got %d %s", okW.Code, okW.Body.String())
+	}
 }

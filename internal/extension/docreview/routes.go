@@ -18,6 +18,7 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	{
 		vgrp.GET("/folder-managers", h.ListFolderManagers)
 		vgrp.GET("/approvals", h.ListApprovals)
+		vgrp.POST("/approvals/batch-decide", h.BatchDecideApprovals)
 		vgrp.POST("/approvals/:id/decide", h.DecideApproval)
 	}
 	grp := r.Group("/ext/doc", g.Contributor())
