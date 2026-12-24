@@ -176,7 +176,9 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 			"none of the selected knowledge bases supports semantic or keyword retrieval"), nil
 	}
 	targets := searchTargetsFor(kbs)
+	restrictToDocs := false
 	if _, supplied := req.GetArguments()["knowledge_ids"]; supplied {
+		restrictToDocs = true
 		ids, err := req.RequireStringSlice("knowledge_ids")
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -187,13 +189,13 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 		}
 	}
 	return s.runSearchKnowledgeWithFilter(ctx, targets, strings.TrimSpace(query),
-		req.GetString("mode", tools.SearchModeHybrid), req.GetInt("limit", 0), nil)
+		req.GetString("mode", tools.SearchModeHybrid), req.GetInt("limit", 0), nil, restrictToDocs)
 }
 
 // runSearchKnowledgeWithFilter executes the shared search_knowledge agent tool for
 // both the search_knowledge and grep_chunks endpoint tools.
 func (s *Server) runSearchKnowledgeWithFilter(
-	ctx context.Context, targets types.SearchTargets, query, mode string, limit int, pattern *regexp.Regexp,
+	ctx context.Context, targets types.SearchTargets, query, mode string, limit int, pattern *regexp.Regexp, restrictToDocs bool,
 ) (*mcp.CallToolResult, error) {
 	tool := tools.NewSearchKnowledgeTool(
 		s.kbService, s.knowledgeService, s.chunkService, targets, nil, s.cfg,
@@ -201,19 +203,38 @@ func (s *Server) runSearchKnowledgeWithFilter(
 	if pattern != nil {
 		tool.WithPatternFilter(pattern)
 	}
+	kbIDs := targets.GetAllKnowledgeBaseIDs()
 	callArgs := map[string]any{
 		"query":              query,
 		"mode":               mode,
-		"knowledge_base_ids": targets.GetAllKnowledgeBaseIDs(),
+		"knowledge_base_ids": kbIDs,
 	}
 	if limit > 0 {
 		callArgs["limit"] = limit
 	}
 	args, _ := json.Marshal(callArgs)
-	res, execErr := tool.Execute(ctx, args)
-	if execErr == nil && res != nil && res.Success && retrieval.PermissionDenied(ctx) {
-		if hits, ok := res.Data["results"].([]map[string]interface{}); ok && len(hits) == 0 {
+	// 为本次实际执行建立独立的权限检测上下文，避免默认全库检索前静默剔除无权部门库时
+	// 残留的 PermissionDenied 标记误伤合法知识库的正常检索与零命中盲区识别。
+	execCtx := retrieval.WithFreshPermissionState(ctx)
+	res, execErr := tool.Execute(execCtx, args)
+	execPermDenied := retrieval.PermissionDenied(execCtx)
+	if execPermDenied {
+		retrieval.MarkPermissionDenied(ctx, "")
+	}
+	hitCount, topScore := extractSearchMetrics(res)
+	if tel := mcpTelemetryFromContext(ctx); tel != nil {
+		tel.setSearchInfo(query, kbIDs, hitCount)
+	}
+	if execErr == nil && res != nil && res.Success && execPermDenied {
+		if hitCount == 0 {
 			return mcp.NewToolResultError("permission denied: 当前员工账号无权访问目标涉密知识库，请联系部门管理员授权"), nil
+		}
+	}
+	// 仅在自然语言知识检索（非正则 grep、非单文档内查找、非权限拦截）返回零命中或弱相关噪声时，自动登记为知识盲区。
+	if pattern == nil && !restrictToDocs && execErr == nil && res != nil && res.Success &&
+		!execPermDenied && len(kbIDs) > 0 && isKnowledgeGapResult(hitCount, topScore) {
+		if ep, epErr := endpointFromContext(ctx); epErr == nil {
+			s.recordZeroHitGap(ctx, ep, query, kbIDs)
 		}
 	}
 	return toolResultFromAgentTool(res, execErr), nil
@@ -247,7 +268,7 @@ func (s *Server) handleGrepChunks(ctx context.Context, req mcp.CallToolRequest) 
 			"word, identifier or phrase (for example \"timeout|deadline\" instead of \"^\\d+$\")"), nil
 	}
 	return s.runSearchKnowledgeWithFilter(
-		ctx, searchTargetsFor(kbs), terms, tools.SearchModeKeyword, req.GetInt("limit", 0), pattern,
+		ctx, searchTargetsFor(kbs), terms, tools.SearchModeKeyword, req.GetInt("limit", 0), pattern, false,
 	)
 }
 

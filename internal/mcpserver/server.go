@@ -21,6 +21,8 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
+	"github.com/Tencent/WeKnora/internal/extension/observability"
+	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ratelimit"
@@ -61,6 +63,8 @@ type Server struct {
 	auditService     interfaces.AuditLogService
 	chatCaptureSvc   *chatcapture.Service
 	documentReader   interfaces.DocumentReader
+	obsStore         *observability.Store
+	feedbackStore    *qafeedback.Store
 	db               *gorm.DB
 	cfg              *config.Config
 
@@ -154,6 +158,18 @@ func (s *Server) SetDocumentReader(reader interfaces.DocumentReader) {
 	s.documentReader = reader
 }
 
+// SetObservabilityStore attaches the observability trace store so WorkBuddy MCP
+// Q&A calls populate the Boss ROI dashboard and trace/cost monitoring.
+func (s *Server) SetObservabilityStore(store *observability.Store) {
+	s.obsStore = store
+}
+
+// SetFeedbackStore attaches the QA feedback store so zero-hit MCP knowledge
+// searches automatically register deduplicated knowledge gaps.
+func (s *Server) SetFeedbackStore(store *qafeedback.Store) {
+	s.feedbackStore = store
+}
+
 const serverInstructions = "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope, " +
 	"then use search_knowledge for semantic questions, grep_chunks for exact keywords, read_document to read " +
 	"a whole document, and ask to get a synthesized answer with citations. For enterprise WeChat group chat " +
@@ -200,6 +216,7 @@ func (s *Server) guardTool(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		started := time.Now()
 		ctx = retrieval.WithPermissionState(ctx)
+		ctx, telState := withMCPTelemetryState(ctx)
 		ep, err := endpointFromContext(ctx)
 		if err != nil {
 			return mcp.NewToolResultError("unauthorized"), nil
@@ -223,6 +240,7 @@ func (s *Server) guardTool(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 			errMsg = "permission denied by department/whitelist guard"
 		}
 		s.recordToolAudit(ctx, ep, req.Params.Name, started, !failed, permDenied, errMsg)
+		s.recordToolTrace(ctx, ep, req, started, result, err, permDenied, telState)
 		if err != nil {
 			return result, err
 		}

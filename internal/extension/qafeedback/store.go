@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -105,6 +106,109 @@ func (s *Store) UpsertFeedback(ctx context.Context, rec *FeedbackRecord) (*Feedb
 		return nil, err
 	}
 	return rec, nil
+}
+
+// RecordZeroHitGap 在知识检索零命中时自动登记一条待处理知识盲区。
+// 同一租户下若已存在相同提问的未处理盲区（status=open），仅刷新 updated_at 避免重复刷屏。
+func (s *Store) RecordZeroHitGap(
+	ctx context.Context,
+	tenantID uint64,
+	userID, userName, kbID, query, channel string,
+) (*FeedbackRecord, error) {
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("qa feedback store unavailable")
+	}
+	if tenantID == 0 {
+		return nil, fmt.Errorf("tenant_id is required")
+	}
+	q := strings.TrimSpace(query)
+	if utf8.RuneCountInString(q) < 2 {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(q) > 500 {
+		q = string([]rune(q)[:500])
+	}
+	uid := strings.TrimSpace(userID)
+	uname := strings.TrimSpace(userName)
+	if uname == "" && uid != "" {
+		uname = s.resolveUserDisplayName(ctx, uid)
+	}
+	ch := strings.TrimSpace(channel)
+	if ch == "" {
+		ch = ChannelWecom
+	}
+
+	now := time.Now().UTC()
+	var existing FeedbackRecord
+	err := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND rating = ? AND status = ? AND LOWER(TRIM(query_text)) = LOWER(?)",
+			tenantID, RatingDown, StatusOpen, q).
+		Order("created_at DESC").
+		First(&existing).Error
+	if err == nil {
+		updates := map[string]any{"updated_at": now}
+		if strings.TrimSpace(existing.UserName) == "" && uname != "" {
+			updates["user_name"] = uname
+			existing.UserName = uname
+		}
+		if strings.TrimSpace(existing.KnowledgeBaseID) == "" && strings.TrimSpace(kbID) != "" {
+			updates["knowledge_base_id"] = strings.TrimSpace(kbID)
+			existing.KnowledgeBaseID = strings.TrimSpace(kbID)
+		}
+		existing.UpdatedAt = now
+		_ = s.db.WithContext(ctx).Model(&FeedbackRecord{}).Where("id = ?", existing.ID).Updates(updates).Error
+		return &existing, nil
+	}
+
+	rec := &FeedbackRecord{
+		ID:              uuid.New().String(),
+		TenantID:        tenantID,
+		UserID:          uid,
+		UserName:        uname,
+		Channel:         ch,
+		Rating:          RatingDown,
+		ReasonCategory:  "missing_knowledge",
+		Comment:         "企微大智检索未命中知识库文档（系统自动识别的知识盲区）",
+		QueryText:       q,
+		AnswerText:      "知识库未检索到匹配片段",
+		KnowledgeBaseID: strings.TrimSpace(kbID),
+		Status:          StatusOpen,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if err := s.db.WithContext(ctx).Create(rec).Error; err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+func (s *Store) resolveUserDisplayName(ctx context.Context, userID string) string {
+	if s == nil || s.db == nil || strings.TrimSpace(userID) == "" {
+		return ""
+	}
+	if s.db.Migrator().HasTable("wecom_user") {
+		var row struct {
+			Name string `gorm:"column:name"`
+		}
+		if err := s.db.WithContext(ctx).Table("wecom_user").
+			Select("name").
+			Where("(local_user_id = ? OR userid = ?) AND deleted_at IS NULL", userID, userID).
+			First(&row).Error; err == nil && strings.TrimSpace(row.Name) != "" {
+			return strings.TrimSpace(row.Name)
+		}
+	}
+	if s.db.Migrator().HasTable("users") {
+		var row struct {
+			Username string `gorm:"column:username"`
+		}
+		if err := s.db.WithContext(ctx).Table("users").
+			Select("username").
+			Where("id = ?", userID).
+			First(&row).Error; err == nil && strings.TrimSpace(row.Username) != "" {
+			return strings.TrimSpace(row.Username)
+		}
+	}
+	return ""
 }
 
 // GetMineByMessageIDs 返回当前用户对一批消息 ID 的评价映射（message_id -> rating）。

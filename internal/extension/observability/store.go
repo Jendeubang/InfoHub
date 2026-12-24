@@ -362,6 +362,65 @@ func (s *Store) RecordUsage(ctx context.Context, model, modelID string, usage ty
 	s.dbUpsert(&snapshot)
 }
 
+// RecordCompletedTrace 直接写入一条已完成的追踪记录（如企微 WorkBuddy MCP 问答调用），
+// 同步更新热缓存与 observability_traces 表，使老板 ROI 看板与链路监控实时可见。
+func (s *Store) RecordCompletedTrace(t *Trace) {
+	if s == nil || t == nil || strings.TrimSpace(t.ID) == "" {
+		return
+	}
+	now := time.Now()
+	cp := cloneTrace(t)
+	if cp.StartedAt.IsZero() {
+		cp.StartedAt = now
+	}
+	if cp.EndedAt.IsZero() {
+		cp.EndedAt = now
+	}
+	if cp.DurationMS <= 0 {
+		cp.DurationMS = cp.EndedAt.Sub(cp.StartedAt).Milliseconds()
+		if cp.DurationMS < 0 {
+			cp.DurationMS = 0
+		}
+	}
+	if strings.TrimSpace(cp.Status) == "" {
+		if cp.ErrorCount > 0 {
+			cp.Status = "failed"
+		} else {
+			cp.Status = "completed"
+		}
+	}
+	if len(cp.Events) > s.maxEvents {
+		cp.Events = cp.Events[len(cp.Events)-s.maxEvents:]
+	}
+	if cp.Events == nil {
+		cp.Events = []Event{}
+	}
+	if cp.Models == nil {
+		cp.Models = []string{}
+	}
+	if cp.KBIDs == nil {
+		cp.KBIDs = []string{}
+	}
+
+	s.mu.Lock()
+	if _, exists := s.traces[cp.ID]; !exists {
+		s.order = append(s.order, cp.ID)
+	}
+	stored := cloneTrace(&cp)
+	s.traces[cp.ID] = &stored
+	if len(s.order) > s.maxTraces {
+		oldest := s.order[0]
+		s.order = s.order[1:]
+		delete(s.traces, oldest)
+		if oldRid, ok := s.reqByTrace[oldest]; ok {
+			delete(s.byRequest, oldRid)
+			delete(s.reqByTrace, oldest)
+		}
+	}
+	s.mu.Unlock()
+	s.dbUpsert(&cp)
+}
+
 // Finish 标记已有 trace 结束；没有事件时不要凭空造一条 trace。
 func (s *Store) Finish(ctx context.Context) {
 	s.mu.Lock()

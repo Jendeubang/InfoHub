@@ -1219,7 +1219,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		cleaner.Promote("LocalShellJobs")
 	}))
 
-	must(container.Invoke(func(srv *mcpserver.Server, auditSvc interfaces.AuditLogService, chatSvc *chatcapture.Service, docReader interfaces.DocumentReader) {
+	must(container.Invoke(func(
+		srv *mcpserver.Server,
+		auditSvc interfaces.AuditLogService,
+		chatSvc *chatcapture.Service,
+		docReader interfaces.DocumentReader,
+		obsStore *observability.Store,
+		fbStore *qafeedback.Store,
+	) {
 		if srv != nil && auditSvc != nil {
 			srv.SetAuditService(auditSvc)
 		}
@@ -1228,6 +1235,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		if srv != nil && docReader != nil {
 			srv.SetDocumentReader(docReader)
+		}
+		if srv != nil && obsStore != nil {
+			srv.SetObservabilityStore(obsStore)
+		}
+		if srv != nil && fbStore != nil {
+			srv.SetFeedbackStore(fbStore)
 		}
 		// 群聊图片自动转存复用 MCP Server 的 DocReader + 离线 PP-OCR 文字识别。
 		if srv != nil && chatSvc != nil {

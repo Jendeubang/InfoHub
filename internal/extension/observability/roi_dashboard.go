@@ -277,20 +277,24 @@ func buildROIOverviewDB(ctx context.Context, db *gorm.DB, tid uint64, days int) 
 			Select("id, query_text, user_name, rating, status, created_at").
 			Scan(&frows).Error
 		for _, f := range frows {
-			kpi.FeedbackTotal++
-			if f.Rating == "down" || f.Rating == "negative" || f.Rating == "dislike" {
+			isNeg := f.Rating == "down" || f.Rating == "negative" || f.Rating == "dislike"
+			if isNeg {
 				negativeCount++
+				kpi.FeedbackTotal++
 			}
-			if f.Status == "resolved" || f.Status == "closed" {
-				kpi.FeedbackResolved++
-			} else if len(recentGaps) < 8 {
-				recentGaps = append(recentGaps, ROIGapItem{
-					ID:        f.ID,
-					QueryText: f.QueryText,
-					UserName:  f.UserName,
-					Status:    f.Status,
-					CreatedAt: f.CreatedAt,
-				})
+			isClosed := f.Status == "resolved" || f.Status == "closed" || f.Status == "resolved_faq" || f.Status == "ignored"
+			if isNeg {
+				if isClosed {
+					kpi.FeedbackResolved++
+				} else if len(recentGaps) < 8 {
+					recentGaps = append(recentGaps, ROIGapItem{
+						ID:        f.ID,
+						QueryText: f.QueryText,
+						UserName:  f.UserName,
+						Status:    f.Status,
+						CreatedAt: f.CreatedAt,
+					})
+				}
 			}
 		}
 	}

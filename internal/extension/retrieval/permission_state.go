@@ -45,6 +45,14 @@ func WithPermissionState(ctx context.Context) context.Context {
 	return context.WithValue(ctx, types.PermissionStateContextKey, &PermissionState{kbIDs: make(map[string]struct{})})
 }
 
+// WithFreshPermissionState 强制绑定全新的权限状态，用于隔离外层枚举裁剪与内层实际检索的拒绝标记。
+func WithFreshPermissionState(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, types.PermissionStateContextKey, &PermissionState{kbIDs: make(map[string]struct{})})
+}
+
 // MarkPermissionDenied 记录一次可见性拒绝。
 func MarkPermissionDenied(ctx context.Context, kbID string) {
 	if ctx == nil {

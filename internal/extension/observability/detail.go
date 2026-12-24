@@ -169,10 +169,26 @@ func (s *Store) resolveUserName(ctx context.Context, userID string) string {
 	return ""
 }
 
+var mcpToolDisplayNames = map[string]string{
+	"workbuddy-mcp:search_knowledge":           "企微大智 · 知识库检索",
+	"workbuddy-mcp:grep_chunks":                "企微大智 · 关键词精准检索",
+	"workbuddy-mcp:read_document":              "企微大智 · 文档精读",
+	"workbuddy-mcp:ask":                        "企微大智 · 知识问答",
+	"workbuddy-mcp:wiki_search":                "企微大智 · Wiki 检索",
+	"workbuddy-mcp:wiki_read_page":             "企微大智 · Wiki 阅读",
+	"workbuddy-mcp:get_group_chat_history":     "企微大智 · 群聊总结",
+	"workbuddy-mcp:read_group_chat_attachment": "企微大智 · 群文档/图片阅读",
+}
+
 // ResolveCatalogNames 批量将知识库 ID 与模型 ID 翻译为直观名称，供系统监控列表与详情复用。
 func (s *Store) ResolveCatalogNames(kbIDs, modelIDs []string) (map[string]string, map[string]string) {
 	kbNames := make(map[string]string)
 	modelNames := make(map[string]string)
+	for _, id := range modelIDs {
+		if label, ok := mcpToolDisplayNames[id]; ok {
+			modelNames[id] = label
+		}
+	}
 	if s.db == nil {
 		return kbNames, modelNames
 	}

@@ -176,3 +176,36 @@ func TestWecomFeedbackCommandHook(t *testing.T) {
 		t.Fatalf("expected wecom channel and hydrated query, got %+v", items[0])
 	}
 }
+
+func TestRecordZeroHitGapDedupeAndUserNameLookup(t *testing.T) {
+	db := newFeedbackTestDB(t)
+	_ = db.Exec(`CREATE TABLE wecom_user (id TEXT PRIMARY KEY, userid TEXT, name TEXT, local_user_id TEXT, deleted_at DATETIME)`).Error
+	_ = db.Exec(`INSERT INTO wecom_user VALUES ('wu-1', 'yezb', '叶振邦', 'local-ye', NULL)`).Error
+	store := NewStore(db)
+	ctx := context.Background()
+
+	// 1. 单字提问跳过不登记
+	recShort, err := store.RecordZeroHitGap(ctx, 10000, "local-ye", "", "kb-prod", "啊", ChannelWecom)
+	if err != nil || recShort != nil {
+		t.Fatalf("expected short query skipped, got rec=%+v err=%v", recShort, err)
+	}
+
+	// 2. 正常零命中提问自动登记并反查企微姓名
+	rec1, err := store.RecordZeroHitGap(ctx, 10000, "local-ye", "", "kb-prod", "公司年假怎么休？", ChannelWecom)
+	if err != nil || rec1 == nil {
+		t.Fatalf("first RecordZeroHitGap failed: %v", err)
+	}
+	if rec1.UserName != "叶振邦" || rec1.ReasonCategory != "missing_knowledge" || rec1.Status != StatusOpen {
+		t.Fatalf("unexpected gap record: %+v", rec1)
+	}
+
+	// 3. 相同问题再次零命中应去重，不重复插表
+	rec2, err := store.RecordZeroHitGap(ctx, 10000, "local-ye", "", "kb-prod", "  公司年假怎么休？ ", ChannelWecom)
+	if err != nil || rec2 == nil || rec2.ID != rec1.ID {
+		t.Fatalf("expected deduped gap id=%s, got %+v err=%v", rec1.ID, rec2, err)
+	}
+	items, stats, err := store.ListGaps(ctx, 10000, RatingDown, StatusOpen, "missing_knowledge", 10)
+	if err != nil || len(items) != 1 || stats.OpenGapCount != 1 {
+		t.Fatalf("expected exactly 1 deduped gap, got len=%d stats=%+v err=%v", len(items), stats, err)
+	}
+}
