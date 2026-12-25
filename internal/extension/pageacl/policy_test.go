@@ -143,3 +143,71 @@ func TestRolePagePoliciesSaveAndEffectiveResolution(t *testing.T) {
 		t.Fatalf("expected viewer intersected to [creatChat], got %v", resp.Data.AllowedPages)
 	}
 }
+
+func TestRequirePageAccessMiddlewareEnforcesMatrixAndSysAdminBypass(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	h := NewHandler(db)
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		role := types.TenantRole(c.GetHeader("X-Role"))
+		if role == "" {
+			role = types.TenantRoleAdmin
+		}
+		ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "u-1", Role: role})
+		if c.GetHeader("X-SysAdmin") == "true" {
+			ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
+		}
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	r.PUT("/policies", h.SavePolicies)
+	r.GET("/obs", RequirePageAccess(h, "observability"), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	// 1. 默认 admin 拥有 observability 权限 -> 200
+	req := httptest.NewRequest(http.MethodGet, "/obs", nil)
+	req.Header.Set("X-Role", "admin")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected default admin 200, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 2. 策略移除 admin 的 observability 权限 -> 后端真鉴权返回 403
+	body, _ := json.Marshal(map[string]any{
+		"policies": map[string][]string{
+			"admin": {"creatChat", "doc-governance", "settings"},
+		},
+	})
+	req = httptest.NewRequest(http.MethodPut, "/policies", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("save policy failed: %d %s", w.Code, w.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/obs", nil)
+	req.Header.Set("X-Role", "admin")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected admin denied with 403 after removing page, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. 系统管理员不受角色页面矩阵误锁 -> 放行 200
+	req = httptest.NewRequest(http.MethodGet, "/obs", nil)
+	req.Header.Set("X-Role", "admin")
+	req.Header.Set("X-SysAdmin", "true")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected system admin bypass 200, got %d %s", w.Code, w.Body.String())
+	}
+}

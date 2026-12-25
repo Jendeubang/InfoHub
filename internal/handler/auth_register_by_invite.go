@@ -231,6 +231,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	}
 
 	tenant, _ := h.tenantService.GetTenantByID(ctx, inv.TenantID)
+	SetRefreshTokenCookie(c, refreshToken)
 	c.JSON(http.StatusCreated, dto.NewAuthLoginResponse(&types.LoginResponse{
 		Success:      true,
 		Message:      "Registration successful",

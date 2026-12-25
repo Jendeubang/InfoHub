@@ -73,13 +73,13 @@ test('concurrent 401s share a single refresh call', async () => {
   release({ success: true, data: { token: 'access-2', refreshToken: 'rt-2' } })
   assert.deepEqual(await Promise.all([first, second]), ['access-2', 'access-2'])
   assert.equal(store.infohub_token, 'access-2')
-  assert.equal(store.infohub_refresh_token, 'rt-2')
+  // 刷新成功后不再将 refresh_token 写入 localStorage（由 HttpOnly Cookie 托管）
+  assert.equal(store.infohub_refresh_token, undefined)
   assert.equal(calls, 1)
 })
 
-test('missing refresh token clears credentials, redirects, and throws an Error', async () => {
+test('missing session tokens clears credentials, redirects, and throws an Error', async () => {
   const { store, location } = installBrowser()
-  store.infohub_token = 'expired'
   store.infohub_user = '{}'
   store.infohub_selected_tenant_id = '9'
 
@@ -95,6 +95,22 @@ test('missing refresh token clears credentials, redirects, and throws an Error',
   assert.equal(store.infohub_token, undefined)
   assert.equal(store.infohub_selected_tenant_id, undefined)
   assert.equal(location.href, '/login')
+})
+
+test('HttpOnly Cookie mode refreshes with empty body when only access token exists in storage', async () => {
+  const { store } = installBrowser()
+  store.infohub_token = 'expired-access'
+  let received = 'sentinel'
+  const token = await refreshAccessTokenShared({
+    refresh: async (rt) => {
+      received = rt
+      return { success: true, data: { token: 'cookie-refreshed-access', refreshToken: 'rotated-cookie-rt' } }
+    },
+  })
+  assert.equal(received, '')
+  assert.equal(token, 'cookie-refreshed-access')
+  assert.equal(store.infohub_token, 'cookie-refreshed-access')
+  assert.equal(store.infohub_refresh_token, undefined)
 })
 
 test('a failed refresh clears the newly irrelevant session and redirects', async () => {
@@ -206,7 +222,7 @@ test('replacement-session callers share their own refresh even after the old one
   assert.deepEqual(await Promise.all([first, second, third]), ['B-new', 'B-new', 'B-new'])
   assert.equal(calls, 1)
   assert.equal(store.infohub_token, 'B-new')
-  assert.equal(store.infohub_refresh_token, 'B-new-refresh')
+  assert.equal(store.infohub_refresh_token, undefined)
 })
 
 test('an old failure cannot clear a newer completed refresh', async () => {
@@ -222,7 +238,7 @@ test('an old failure cannot clear a newer completed refresh', async () => {
   old.reject(new Error('A failed late'))
   assertSessionChanged((await oldSettled)[0])
   assert.equal(store.infohub_token, 'B-new')
-  assert.equal(store.infohub_refresh_token, 'B-new-refresh')
+  assert.equal(store.infohub_refresh_token, undefined)
   assert.equal(location.href, 'http://localhost/chat')
 })
 
@@ -413,7 +429,7 @@ test('a second handshake 401 after a successful refresh does not wipe tokens', a
     (err: unknown) => err instanceof Error && err.message === 'please-relogin',
   )
   assert.equal(store.infohub_token, 'fresh')
-  assert.equal(store.infohub_refresh_token, 'rt-2')
+  assert.equal(store.infohub_refresh_token, undefined)
   assert.equal(location.href, 'http://localhost/chat')
 })
 
@@ -454,7 +470,7 @@ test('legacy weknora_* tokens migrate seamlessly during refresh', async () => {
   })
   assert.equal(token, 'new-access')
   assert.equal(store.infohub_token, 'new-access')
-  assert.equal(store.infohub_refresh_token, 'new-rt')
+  assert.equal(store.infohub_refresh_token, undefined)
   assert.equal(store.weknora_token, undefined)
   assert.equal(store.weknora_refresh_token, undefined)
 })

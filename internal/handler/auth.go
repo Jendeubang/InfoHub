@@ -313,6 +313,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	})
 
 	logger.Infof(ctx, "User logged in successfully, email: %s", email)
+	SetRefreshTokenCookie(c, response.RefreshToken)
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(response))
 }
 
@@ -495,6 +496,7 @@ func (h *AuthHandler) OIDCRedirectCallback(c *gin.Context) {
 		return
 	}
 
+	SetRefreshTokenCookie(c, resp.RefreshToken)
 	c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_result="+urlQueryEscape(payload))
 }
 
@@ -598,6 +600,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	}
 
 	logger.Info(ctx, "User logged out successfully")
+	ClearRefreshTokenCookie(c)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "Logout successful",
@@ -620,25 +623,40 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	logger.Info(ctx, "Start token refresh")
 
 	var req struct {
-		RefreshToken string `json:"refreshToken" binding:"required"`
+		RefreshToken      string `json:"refreshToken"`
+		RefreshTokenSnake string `json:"refresh_token"`
 	}
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		logger.Error(ctx, "Failed to parse refresh token request", err)
-		appErr := errors.NewValidationError("Invalid refresh token request").WithDetails(err.Error())
+	// 允许空 body：优先读取浏览器自动携带的 HttpOnly Cookie，向后兼容 JSON body。
+	if c.Request != nil && c.Request.ContentLength != 0 {
+		_ = c.ShouldBindJSON(&req)
+	}
+
+	incomingRefreshToken := ReadRefreshTokenCookie(c)
+	if incomingRefreshToken == "" {
+		incomingRefreshToken = strings.TrimSpace(req.RefreshToken)
+	}
+	if incomingRefreshToken == "" {
+		incomingRefreshToken = strings.TrimSpace(req.RefreshTokenSnake)
+	}
+	if incomingRefreshToken == "" {
+		logger.Error(ctx, "Missing refresh token in cookie and request body")
+		appErr := errors.NewValidationError("Refresh token is required")
 		c.Error(appErr)
 		return
 	}
 
 	// Call service to refresh token
-	accessToken, newRefreshToken, err := h.userService.RefreshToken(ctx, req.RefreshToken)
+	accessToken, newRefreshToken, err := h.userService.RefreshToken(ctx, incomingRefreshToken)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to refresh token: %v", err)
+		ClearRefreshTokenCookie(c)
 		appErr := errors.NewUnauthorizedError("Token refresh failed").WithDetails(err.Error())
 		c.Error(appErr)
 		return
 	}
 
+	SetRefreshTokenCookie(c, newRefreshToken)
 	logger.Info(ctx, "Token refreshed successfully")
 	c.JSON(http.StatusOK, gin.H{
 		"success":       true,
@@ -994,7 +1012,11 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.userService.SwitchTenant(ctx, user, req.TenantID, req.RefreshToken)
+	incomingRT := strings.TrimSpace(req.RefreshToken)
+	if incomingRT == "" {
+		incomingRT = ReadRefreshTokenCookie(c)
+	}
+	resp, err := h.userService.SwitchTenant(ctx, user, req.TenantID, incomingRT)
 	if err != nil {
 		logger.Errorf(ctx, "SwitchTenant failed user=%s target=%d: %v", user.ID, req.TenantID, err)
 		appErr := errors.NewForbiddenError("workspace switch failed").WithDetails(err.Error())
@@ -1002,6 +1024,7 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 		return
 	}
 
+	SetRefreshTokenCookie(c, resp.RefreshToken)
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(resp))
 }
 
@@ -1073,6 +1096,7 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 	tenant, _ := h.tenantService.GetTenantByID(ctx, user.TenantID)
 
 	logger.Info(ctx, "Auto-setup: completed successfully")
+	SetRefreshTokenCookie(c, refreshToken)
 	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(&types.LoginResponse{
 		Success:      true,
 		Message:      "Auto-setup successful",

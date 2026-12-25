@@ -392,7 +392,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 				Capability: "extension.observability",
 				IsEnabled:  registry.ModuleEnabled(registry.ModObservability),
 				RouteRegistrar: func(g *gin.RouterGroup) {
-					observability.RegisterRoutes(g, params.ObservabilityHandler, rbacGuards)
+					observability.RegisterRoutes(
+						g.Group("", pageacl.RequirePageAccess(params.PageACLHandler, "observability")),
+						params.ObservabilityHandler,
+						rbacGuards,
+					)
 				},
 			},
 			registry.FuncModule{
@@ -400,7 +404,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 				Capability: "extension.hybrid_routing",
 				IsEnabled:  registry.ModuleEnabled(registry.ModHybridRouting),
 				RouteRegistrar: func(g *gin.RouterGroup) {
-					modelrouter.RegisterRoutes(g, params.HybridRouterHandler, rbacGuards)
+					modelrouter.RegisterRoutes(
+						g.Group("", pageacl.RequirePageAccess(params.PageACLHandler, "hybrid-routing")),
+						params.HybridRouterHandler,
+						rbacGuards,
+					)
 				},
 			},
 			registry.FuncModule{
@@ -416,7 +424,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 				Capability: "extension.chat_capture",
 				IsEnabled:  registry.ModuleEnabled(registry.ModChatCapture),
 				RouteRegistrar: func(g *gin.RouterGroup) {
-					chatcapture.RegisterRoutes(g, params.ChatCaptureHandler, rbacGuards)
+					chatcapture.RegisterRoutes(
+						g.Group("", pageacl.RequirePageAccess(params.PageACLHandler, "chat-capture")),
+						params.ChatCaptureHandler,
+						rbacGuards,
+					)
 				},
 			},
 			registry.FuncModule{
@@ -424,7 +436,12 @@ func NewRouter(params RouterParams) *gin.Engine {
 				Capability: "extension.wecom_workspace",
 				IsEnabled:  registry.ModuleEnabled(registry.ModWecomWorkspace) && params.WecomWorkspaceHandler != nil,
 				RouteRegistrar: func(g *gin.RouterGroup) {
-					wecomsync.RegisterRoutes(g, params.WecomWorkspaceHandler, rbacGuards)
+					wecomsync.RegisterRoutes(
+						g,
+						params.WecomWorkspaceHandler,
+						rbacGuards,
+						pageacl.RequirePageAccess(params.PageACLHandler, "wecom-workspace"),
+					)
 				},
 			},
 			registry.FuncModule{
@@ -432,7 +449,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 				Capability: "extension.lexiang_sync",
 				IsEnabled:  registry.ModuleEnabled(registry.ModLexiangSync) && params.LexiangSyncHandler != nil,
 				RouteRegistrar: func(g *gin.RouterGroup) {
-					lexiangsync.RegisterRoutes(g, params.LexiangSyncHandler, rbacGuards)
+					lexiangsync.RegisterRoutes(
+						g.Group("", pageacl.RequirePageAccess(params.PageACLHandler, "lexiang-sync")),
+						params.LexiangSyncHandler,
+						rbacGuards,
+					)
 				},
 			},
 			registry.FuncModule{
@@ -468,7 +489,13 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
-		auditguard.RegisterRoutes(v1, rbacGuards, params.AuditGuardStore, params.UserService, params.AuditLogService)
+		auditguard.RegisterRoutes(
+			v1.Group("", pageacl.RequirePageAccess(params.PageACLHandler, "audit-console")),
+			rbacGuards,
+			params.AuditGuardStore,
+			params.UserService,
+			params.AuditLogService,
+		)
 		wecomnotify.RegisterOpsRoutes(v1, params.OpsAlertHandler, rbacGuards)
 		qafeedback.RegisterRoutes(v1, params.QAFeedbackHandler, rbacGuards)
 		pageacl.RegisterRoutes(v1, params.PageACLHandler, rbacGuards)

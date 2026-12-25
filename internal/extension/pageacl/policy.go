@@ -263,11 +263,10 @@ func ensureContains(pages []string, required ...string) []string {
 	return out
 }
 
-// GetEffective 处理 GET /api/v1/ext/page-acl/effective
-func (h *Handler) GetEffective(c *gin.Context) {
-	ctx := c.Request.Context()
+// ResolveAllowedPages 解析当前调用者在指定租户下的生效页面列表与角色。
+func (h *Handler) ResolveAllowedPages(ctx context.Context) (role string, isSystemAdmin, isSystemAuditor bool, allowed []string, err error) {
 	tenantID, _ := types.TenantIDFromContext(ctx)
-	role := strings.ToLower(strings.TrimSpace(string(types.TenantRoleFromContext(ctx))))
+	role = strings.ToLower(strings.TrimSpace(string(types.TenantRoleFromContext(ctx))))
 	if role == "" || role == string(types.TenantRoleViewer) {
 		if caller := types.CallerFromContext(ctx); caller.Role.IsValid() {
 			role = strings.ToLower(strings.TrimSpace(string(caller.Role)))
@@ -276,45 +275,101 @@ func (h *Handler) GetEffective(c *gin.Context) {
 	if role == "" {
 		role = string(types.TenantRoleViewer)
 	}
-	isSystemAdmin := types.IsSystemAdminFromContext(ctx)
-	isSystemAuditor := types.IsSystemAuditorFromContext(ctx)
+	isSystemAdmin = types.IsSystemAdminFromContext(ctx)
+	isSystemAuditor = types.IsSystemAuditorFromContext(ctx)
 
 	policies, globalModules, err := h.loadTenantPolicies(ctx, tenantID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
-		return
+		return role, isSystemAdmin, isSystemAuditor, nil, err
 	}
 	globalSet := make(map[string]bool, len(globalModules))
 	for _, p := range globalModules {
 		globalSet[p] = true
 	}
 
-	var allowed []string
 	if isSystemAdmin {
 		// 系统管理员/所有者同样受「全公司统一模块开关」控制，精简侧边栏；始终保底保留文档治理与设置防误锁
 		allowed = ensureContains(intersectPages(allPageKeys(), globalSet), LockedGlobalPages...)
+		return role, isSystemAdmin, isSystemAuditor, allowed, nil
+	}
+
+	if p, ok := policies[role]; ok {
+		allowed = p
 	} else {
-		if p, ok := policies[role]; ok {
-			allowed = p
-		} else {
-			allowed = policies["viewer"]
+		allowed = policies["viewer"]
+	}
+	if isSystemAuditor {
+		allowed = ensureContains(allowed, "audit-console", "hybrid-routing")
+	}
+	// 空间管理员保底保留文档治理（页面权限配置所在）与设置
+	if role == "admin" || role == "owner" {
+		allowed = ensureContains(allowed, "doc-governance", "settings")
+	}
+	// 若普通访客被指定为任意文件夹管理员，自动开放「文档治理」入口以审核其负责目录的文档
+	if docreview.IsActorAnyFolderManager(ctx) {
+		allowed = ensureContains(allowed, "doc-governance")
+	}
+	// 统一与全公司模块开关取交集：全局关闭的模块对全员隐藏
+	allowed = intersectPages(allowed, globalSet)
+	if role == "admin" || role == "owner" {
+		allowed = ensureContains(allowed, LockedGlobalPages...)
+	}
+	return role, isSystemAdmin, isSystemAuditor, allowed, nil
+}
+
+// RequirePageAccess 返回后端页级真鉴权 Gin 中间件：
+// 非系统管理员调用受控扩展接口时，后端实时校验角色页面权限矩阵与全公司模块开关，
+// 防止仅隐藏前端菜单导致绕过 UI 直接调 API 越权。
+func (h *Handler) RequirePageAccess(pageKey string) gin.HandlerFunc {
+	pageKey = strings.TrimSpace(pageKey)
+	return func(c *gin.Context) {
+		if h == nil || pageKey == "" {
+			c.Next()
+			return
 		}
-		if isSystemAuditor {
-			allowed = ensureContains(allowed, "audit-console", "hybrid-routing")
+		ctx := c.Request.Context()
+		if types.IsSystemAdminFromContext(ctx) {
+			c.Next()
+			return
 		}
-		// 空间管理员保底保留文档治理（页面权限配置所在）与设置
-		if role == "admin" || role == "owner" {
-			allowed = ensureContains(allowed, "doc-governance", "settings")
+		_, _, _, allowed, err := h.ResolveAllowedPages(ctx)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"error":   "failed to evaluate page access policy",
+			})
+			return
 		}
-		// 若普通访客被指定为任意文件夹管理员，自动开放「文档治理」入口以审核其负责目录的文档
-		if docreview.IsActorAnyFolderManager(ctx) {
-			allowed = ensureContains(allowed, "doc-governance")
+		for _, p := range allowed {
+			if p == pageKey {
+				c.Next()
+				return
+			}
 		}
-		// 统一与全公司模块开关取交集：全局关闭的模块对全员隐藏
-		allowed = intersectPages(allowed, globalSet)
-		if role == "admin" || role == "owner" {
-			allowed = ensureContains(allowed, LockedGlobalPages...)
-		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"code":    "PAGE_ACCESS_DENIED",
+			"error":   "您当前角色未开放此功能模块权限",
+			"page":    pageKey,
+		})
+	}
+}
+
+// RequirePageAccess 便捷封装：当未注入 pageacl.Handler 时自动退化为透传。
+func RequirePageAccess(h *Handler, pageKey string) gin.HandlerFunc {
+	if h == nil {
+		return func(c *gin.Context) { c.Next() }
+	}
+	return h.RequirePageAccess(pageKey)
+}
+
+// GetEffective 处理 GET /api/v1/ext/page-acl/effective
+func (h *Handler) GetEffective(c *gin.Context) {
+	ctx := c.Request.Context()
+	role, isSystemAdmin, isSystemAuditor, allowed, err := h.ResolveAllowedPages(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+		return
 	}
 
 	defaultHome := "/platform/knowledge-bases"

@@ -414,11 +414,12 @@ export async function getCurrentTenant(): Promise<{ success: boolean; data?: Ten
 }
 
 /**
- * 刷新Token
+ * 刷新Token（优先依赖后端 HttpOnly Cookie，向后兼容传入 refreshToken）
  */
-export async function refreshToken(refreshToken: string): Promise<{ success: boolean; data?: { token: string; refreshToken: string }; message?: string }> {
+export async function refreshToken(refreshToken?: string): Promise<{ success: boolean; data?: { token: string; refreshToken: string }; message?: string }> {
   try {
-    const response: any = await post('/api/v1/auth/refresh', { refreshToken })
+    const payload = refreshToken ? { refreshToken } : {}
+    const response: any = await post('/api/v1/auth/refresh', payload)
     if (response && response.success) {
       if (response.access_token || response.refresh_token) {
         return {

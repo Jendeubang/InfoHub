@@ -10,6 +10,7 @@ import { getApiBaseUrl } from './api-base'
 import {
   ALL_AUTH_STORAGE_KEYS,
   getStorageItem,
+  removeStorageItem,
   setStorageItem,
 } from './storageKeys'
 
@@ -153,17 +154,23 @@ export async function refreshAccessTokenShared(
     let committing = false
     try {
       assertCurrentSession(session)
-      if (!session.refreshToken) throw new Error(messages.pleaseRelogin)
-      const response = await refresh(session.refreshToken)
+      // Refresh Token 已迁移至后端 HttpOnly Cookie；仅当本地既无 accessToken 又无旧 refreshToken 时才视为未登录。
+      if (!session.refreshToken && !session.accessToken) throw new Error(messages.pleaseRelogin)
+      const response = await refresh(session.refreshToken || '')
       assertCurrentSession(session)
       if (!response.success || !response.data?.token) {
         throw new Error(response.message || messages.tokenRefreshFailed)
       }
 
-      const { token, refreshToken: newRefreshToken } = response.data
+      const { token } = response.data
       committing = true
       setStorageItem('token', token)
-      if (newRefreshToken) setStorageItem('refreshToken', newRefreshToken)
+      // 刷新成功后清理历史 localStorage 中的明文 refresh_token，后续刷新由 HttpOnly Cookie 完成。
+      try {
+        removeStorageItem('refreshToken')
+      } catch {
+        /* ignore */
+      }
       return token
     } catch (error) {
       if (error instanceof AuthSessionChangedError) throw error

@@ -227,7 +227,12 @@ export const useAuthStore = defineStore('auth', () => {
 
   const setRefreshToken = (refreshTokenValue: string) => {
     refreshToken.value = refreshTokenValue
-    setStorageItem('refreshToken', refreshTokenValue)
+    // 安全加固：Refresh Token 已由后端写入 HttpOnly Cookie，不再落盘 localStorage 防止 XSS 窃取。
+    try {
+      removeStorageItem('refreshToken')
+    } catch {
+      /* ignore */
+    }
   }
 
   const setKnowledgeBases = (kbList: KnowledgeBaseInfo[]) => {

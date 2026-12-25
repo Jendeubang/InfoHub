@@ -58,6 +58,7 @@ function withHttpStatus<T>(data: T, status: number): T {
 const instance = axios.create({
   baseURL: BASE_URL, // 使用配置的API基础URL
   timeout: 30000, // 请求超时时间
+  withCredentials: true, // 同源认证端点自动携带 HttpOnly 刷新令牌 Cookie
   headers: {
     "Content-Type": "application/json",
     "X-Request-ID": `${generateRandomString(12)}`,

@@ -7,7 +7,7 @@ type guards interface {
 }
 
 // RegisterRoutes 挂载 /api/v1/ext/wecom-workspace（管理端需租户管理员/系统管理员权限；Webhook 走腾讯会议官方签名校验）。
-func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
+func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards, extraAdminMiddlewares ...gin.HandlerFunc) {
 	if h == nil {
 		return
 	}
@@ -15,7 +15,10 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	r.GET("/ext/wecom-workspace/wemeet/webhook", h.WemeetWebhookVerify)
 	r.POST("/ext/wecom-workspace/wemeet/webhook", h.WemeetWebhookEvent)
 
-	grp := r.Group("/ext/wecom-workspace", g.Admin())
+	middlewares := make([]gin.HandlerFunc, 0, 1+len(extraAdminMiddlewares))
+	middlewares = append(middlewares, g.Admin())
+	middlewares = append(middlewares, extraAdminMiddlewares...)
+	grp := r.Group("/ext/wecom-workspace", middlewares...)
 	{
 		grp.GET("/configs", h.ListConfigs)
 		grp.PUT("/configs", h.UpsertConfig)

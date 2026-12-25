@@ -267,6 +267,10 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(raw)
+	// 企微 OAuth/扫码登录同步写入 HttpOnly 刷新令牌 Cookie（Path=/api/v1/auth）
+	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("infohub_refresh_token", refresh, 7*24*60*60, "/api/v1/auth", "", secure, true)
 	c.Redirect(http.StatusFound, targetFE+"#oidc_result="+url.QueryEscape(encoded))
 }
 
