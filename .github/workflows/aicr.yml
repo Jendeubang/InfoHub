@@ -1,0 +1,133 @@
+name: Multi-Agent AICR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "对比基准分支或提交（默认 origin/master）"
+        required: false
+        default: "origin/master"
+
+concurrency:
+  group: infohub-aicr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  aicr-review:
+    name: Multi-Agent AICR Review
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate unified diff
+        id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          INPUT_BASE: ${{ inputs.base_ref }}
+        run: |
+          if [[ "${EVENT_NAME}" == "pull_request" && -n "${BASE_REF}" ]]; then
+            git fetch --no-tags origin "${BASE_REF}"
+            DIFF_BASE="origin/${BASE_REF}"
+          else
+            DIFF_BASE="${INPUT_BASE:-origin/master}"
+          fi
+          git diff --unified=3 "${DIFF_BASE}...HEAD" > /tmp/pr.diff
+          echo "lines=$(wc -l < /tmp/pr.diff)" >> "$GITHUB_OUTPUT"
+          echo "[INFO] Diff generated against ${DIFF_BASE} ($(wc -l < /tmp/pr.diff) lines)"
+
+      - name: Run Multi-Agent AICR Engine
+        id: aicr
+        continue-on-error: true
+        env:
+          AICR_API_KEY: ${{ secrets.AICR_API_KEY }}
+          AICR_BASE_URL: ${{ secrets.AICR_BASE_URL }}
+          AICR_MODEL: ${{ secrets.AICR_MODEL }}
+        run: |
+          python3 scripts/aicr/run_aicr.py \
+            --diff-file /tmp/pr.diff \
+            --output-md /tmp/aicr-report.md \
+            --output-json /tmp/aicr-report.json \
+            --fail-on-p0
+
+      - name: Publish report to Step Summary
+        run: |
+          if [[ -f /tmp/aicr-report.md ]]; then
+            cat /tmp/aicr-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Post PR comment and apply score/risk labels
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            if (!fs.existsSync('/tmp/aicr-report.md') || !fs.existsSync('/tmp/aicr-report.json')) {
+              core.warning('AICR report files not found, skipping PR comment.');
+              return;
+            }
+            const reportMd = fs.readFileSync('/tmp/aicr-report.md', 'utf8');
+            const report = JSON.parse(fs.readFileSync('/tmp/aicr-report.json', 'utf8'));
+            const marker = '<!-- infohub-aicr-report -->';
+            const issue_number = context.issue.number;
+            const { owner, repo } = context.repo;
+
+            // 1. 幂等创建或更新 PR 评论
+            const comments = await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 100 });
+            const existing = comments.data.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: reportMd });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body: reportMd });
+            }
+
+            // 2. 自动维护评分与风险 Label（清理旧 aicr:* 标签再打新标签）
+            const labelColors = {
+              'aicr:pass': '2da44e',
+              'aicr:needs-attention': 'd29922',
+              'aicr:blocked': 'cf222e',
+              'aicr:score-A': '1a7f37',
+              'aicr:score-B': '0969da',
+              'aicr:score-C': 'bf8700',
+              'aicr:score-D': 'cf222e',
+            };
+            const desired = Array.isArray(report.labels) ? report.labels : [];
+            for (const name of desired) {
+              try {
+                await github.rest.issues.createLabel({
+                  owner, repo, name,
+                  color: labelColors[name] || '57606a',
+                  description: 'InfoHub Multi-Agent AICR 自动标注',
+                });
+              } catch (err) {
+                if (err.status !== 422) core.warning(`createLabel(${name}) skipped: ${err.message}`);
+              }
+            }
+            const current = await github.rest.issues.listLabelsOnIssue({ owner, repo, issue_number });
+            for (const lbl of current.data) {
+              if (lbl.name.startsWith('aicr:') && !desired.includes(lbl.name)) {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number, name: lbl.name });
+              }
+            }
+            if (desired.length > 0) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number, labels: desired });
+            }
+
+      - name: Enforce P0 blocking gate
+        if: steps.aicr.outcome == 'failure'
+        run: |
+          echo "[BLOCKED] Multi-Agent AICR 检测到 P0 阻断级风险，已拦截合并！请修复报告中的 P0 项后重新推送。"
+          exit 1

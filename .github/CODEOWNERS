@@ -1,0 +1,51 @@
+# InfoHub 模块负责人审批清单（CODEOWNERS）
+# 配合 GitHub 分支保护规则「Require review from Code Owners」使用：
+# 任何 PR/MR 只要通过 CI 与 AICR，还必须由对应模块负责人人工 Approve 才能合并。
+# 当前统一以 @Jendeubang 兜底，后续只需把各行右侧替换为对应负责人的 @github-username 即可。
+
+# [全局兜底]
+*                                @Jendeubang
+
+# [后端核心服务]
+/cmd/                            @Jendeubang
+/internal/application/           @Jendeubang
+/internal/handler/               @Jendeubang
+/internal/types/                 @Jendeubang
+/internal/utils/                 @Jendeubang
+
+# [路由、鉴权与权限矩阵]
+/internal/router/                @Jendeubang
+/internal/middleware/            @Jendeubang
+/internal/extension/pageacl/     @Jendeubang
+/internal/extension/auditguard/  @Jendeubang
+
+# [企微集成、MCP 与知识治理扩展]
+/internal/extension/wecom/       @Jendeubang
+/internal/extension/wecomsync/   @Jendeubang
+/internal/extension/chatcapture/ @Jendeubang
+/internal/extension/lexiangsync/ @Jendeubang
+/internal/extension/observability/ @Jendeubang
+/internal/extension/qafeedback/  @Jendeubang
+/internal/mcpserver/             @Jendeubang
+
+# [前端业务与状态管理]
+/frontend/src/                   @Jendeubang
+
+# [前端构建、分包与 Nginx 安全配置]
+/frontend/vite.config.ts         @Jendeubang
+/frontend/nginx.conf             @Jendeubang
+/frontend/nginx-http.conf        @Jendeubang
+/frontend/nginx-api-proxy.conf   @Jendeubang
+/frontend/docker-entrypoint.sh   @Jendeubang
+/frontend/index.html             @Jendeubang
+
+# [CI/CD 流水线与云端部署脚本]
+/.github/workflows/              @Jendeubang
+/scripts/deploy-cloud.ps1        @Jendeubang
+/docker-compose.yml              @Jendeubang
+
+# [AI 自进化规则目录与 AICR 引擎]
+/AGENTS.md                       @Jendeubang
+/.ai-rules/                      @Jendeubang
+/scripts/aicr/                   @Jendeubang
+/.github/CODEOWNERS              @Jendeubang

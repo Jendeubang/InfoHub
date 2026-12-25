@@ -62,6 +62,9 @@ jobs:
       - name: Run enterprise eval runner unit tests
         run: python3 -m unittest discover -s scripts/eval -p "test_*.py" -v
 
+      - name: Run Multi-Agent AICR & rules catalog tests
+        run: python3 -m unittest discover -s scripts/aicr -p "test_*.py" -v
+
       - name: Validate Linux shell scripts syntax
         run: |
           for s in \
