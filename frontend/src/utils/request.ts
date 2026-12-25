@@ -10,6 +10,7 @@ import {
   isEmbedPage,
   refreshAccessTokenShared,
 } from './authRefresh';
+import { getStorageItem } from './storageKeys';
 
 export { forceReloginRedirect, refreshAccessTokenShared };
 
@@ -77,7 +78,7 @@ instance.interceptors.request.use(
 
     // 嵌入渠道使用 Embed token；勿用本地 JWT 覆盖（否则调试页会 401）
     if (!isEmbedAuth) {
-      const token = localStorage.getItem('weknora_token');
+      const token = getStorageItem('token');
       if (token) {
         config.headers["Authorization"] = `Bearer ${token}`;
       }
@@ -96,7 +97,7 @@ instance.interceptors.request.use(
     // 后端 IsTenantAccessible 已经允许 header 指向 home 空间（自家），
     // 所以无脑附不会引入新风险。
     if (!isEmbedAuth && !isEmbedPath) {
-      const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id');
+      const selectedTenantId = getStorageItem('selectedTenantId');
       if (selectedTenantId) {
         config.headers["X-Tenant-ID"] = selectedTenantId;
       }

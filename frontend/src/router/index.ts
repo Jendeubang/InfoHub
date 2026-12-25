@@ -12,9 +12,12 @@ import i18n from '@/i18n'
 import { normalizeSettingsSection } from '@/config/settingsRoute'
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'
 import { extensionRoutes } from '@/extensions/extensionRoutes'
-
-/** Lite /桌面 WebView 硬刷新时可能只打开 `/`，用 session 记住上次页面以便恢复 */
-const LITE_LAST_PATH_KEY = 'weknora_lite_last_path'
+import {
+  getSessionItem,
+  getStorageItem,
+  removeStorageItem,
+  setSessionItem,
+} from '@/utils/storageKeys'
 
 // views/platform/index.vue always mounts the settings modal and opens it when
 // the path is /platform/settings, so this route only has to own the URL.
@@ -22,7 +25,7 @@ const LITE_LAST_PATH_KEY = 'weknora_lite_last_path'
 const SettingsRouteOutlet = defineComponent({ name: 'SettingsRouteOutlet', render: () => null })
 
 function isLiteEdition(authStore: ReturnType<typeof useAuthStore>) {
-  return authStore.isLiteMode || localStorage.getItem('weknora_lite_mode') === 'true'
+  return authStore.isLiteMode || getStorageItem('liteMode') === 'true'
 }
 
 function isLiteSpaDefaultEntry(to: RouteLocationNormalized) {
@@ -267,14 +270,14 @@ function persistLoginResponse(authStore: ReturnType<typeof useAuthStore>, respon
 }
 
 async function hydrateSessionFromToken(authStore: ReturnType<typeof useAuthStore>) {
-  const token = localStorage.getItem('weknora_token')
+  const token = getStorageItem('token')
   if (!token) return false
 
   if (!authStore.token) {
     authStore.setToken(token)
   }
 
-  const storedRefreshToken = localStorage.getItem('weknora_refresh_token')
+  const storedRefreshToken = getStorageItem('refreshToken')
   if (storedRefreshToken && !authStore.refreshToken) {
     authStore.setRefreshToken(storedRefreshToken)
   }
@@ -309,7 +312,7 @@ router.beforeEach(async (to, from, next) => {
   if (!liteDeepLinkRestoreDone) {
     liteDeepLinkRestoreDone = true
     if (isLiteEdition(authStore)) {
-      const saved = sessionStorage.getItem(LITE_LAST_PATH_KEY)
+      const saved = getSessionItem('liteLastPath')
       if (saved && isSafeLiteRestoreTarget(saved) && isLiteSpaDefaultEntry(to)) {
         if (saved !== to.fullPath) {
           next(saved)
@@ -363,7 +366,7 @@ router.beforeEach(async (to, from, next) => {
 
       if (!autoSetupAttempted) {
         autoSetupAttempted = true
-        localStorage.removeItem('weknora_auto_setup_failed')
+        removeStorageItem('autoSetupFailed')
         try {
           const response = await autoSetup()
           if (response.success) {
@@ -460,7 +463,7 @@ router.afterEach((to) => {
   if (!isLiteEdition(useAuthStore())) return
   if (to.path === '/login') return
   if (!to.path.startsWith('/platform')) return
-  sessionStorage.setItem(LITE_LAST_PATH_KEY, to.fullPath)
+  setSessionItem('liteLastPath', to.fullPath)
 })
 
 export default router

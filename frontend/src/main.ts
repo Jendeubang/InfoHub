@@ -21,9 +21,12 @@ import { installTDesignIconOfflineGuard } from "@/utils/tdesign-icon-offline";
 import { installAutofillGuard } from "@/utils/disable-autofill";
 import { loadRuntimeBranding } from "@/config/brand";
 import { useAuthStore } from "@/stores/auth";
+import { getStorageItem, migrateLegacyStorageKeys } from "@/utils/storageKeys";
 
 // 必须在 Vue 组件挂载之前执行，避免 tdesign-icons 运行时请求 tdesign.gtimg.com
 installTDesignIconOfflineGuard();
+// 将历史 weknora_* / WeKnora_* 键平滑迁移到 infohub_*（零强制登出）
+migrateLegacyStorageKeys();
 
 initTheme();
 initFont();
@@ -52,7 +55,7 @@ async function bootstrap() {
   // Capabilities (can_create_tenant, auto_accept_invitation) are not cached
   // in localStorage — reconcile once before first paint when a session exists.
   const authStore = useAuthStore();
-  if (localStorage.getItem("weknora_token")) {
+  if (getStorageItem("token")) {
     try {
       await authStore.refreshFromAuthMe();
     } catch {

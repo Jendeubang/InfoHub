@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin, NotifyPlugin } from 'tdesign-vue-next'
 import ProtectedResourcePreview from '@/components/ProtectedResourcePreview.vue'
-import ManualKnowledgeEditor from '@/components/manual-knowledge-editor.vue'
-import UploadConfirmHost from '@/components/UploadConfirmHost.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
+import { useUIStore } from '@/stores/ui'
+import { useUploadConfirmStore } from '@/stores/uploadConfirm'
 import { getCurrentUser, userInfoFromApi } from '@/api/auth'
 import { consumePendingTenantSwitchToast } from '@/utils/tenantSwitch'
 import { useRoleLabel } from '@/composables/useRoleLabel'
 import { notifyLoginSuccess } from '@/utils/loginNotify'
 import { renderWorkspaceNotifyContent } from '@/utils/workspaceNotifyContent'
+import { getSessionItem, removeSessionItem } from '@/utils/storageKeys'
+
+const ManualKnowledgeEditor = defineAsyncComponent(
+  () => import('@/components/manual-knowledge-editor.vue'),
+)
+const UploadConfirmHost = defineAsyncComponent(
+  () => import('@/components/UploadConfirmHost.vue'),
+)
 
 // TDesign locale configs
 import enUSConfig from 'tdesign-vue-next/esm/locale/en_US'
@@ -27,6 +35,8 @@ const { formatRole, roleIcon } = useRoleLabel()
 const router = useRouter()
 const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
+const uiStore = useUIStore()
+const uploadConfirmStore = useUploadConfirmStore()
 
 const tdLocaleMap: Record<string, object> = {
   'en-US': enUSConfig,
@@ -111,9 +121,9 @@ const persistOIDCLoginResponse = async (response: any) => {
   await syncOIDCUserContext()
 
   // OIDC 跳转前暂存的邀请 token：拿到会话后兑换并进入对应空间。
-  const pendingInviteToken = sessionStorage.getItem('weknora_pending_invite_token')
+  const pendingInviteToken = getSessionItem('pendingInviteToken')
   if (pendingInviteToken) {
-    sessionStorage.removeItem('weknora_pending_invite_token')
+    removeSessionItem('pendingInviteToken')
     const result = await authStore.acceptInvitationByTokenAndRefresh(pendingInviteToken)
     await nextTick()
     if (result.ok) MessagePlugin.success(t('inviteRegister.joined'))
@@ -279,9 +289,9 @@ onUnmounted(() => {
   <t-config-provider :globalConfig="tdGlobalConfig">
     <div id="app">
       <RouterView />
-      <ManualKnowledgeEditor />
+      <ManualKnowledgeEditor v-if="uiStore.manualEditorVisible" />
       <ProtectedResourcePreview />
-      <UploadConfirmHost />
+      <UploadConfirmHost v-if="uploadConfirmStore.visible" />
     </div>
   </t-config-provider>
 </template>

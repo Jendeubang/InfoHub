@@ -25,7 +25,7 @@
 import type { Renderer } from 'marked';
 
 import { escapeHTML } from './security.ts';
-import { renderArtifactFileIcon } from './artifactFileIcon';
+import { renderArtifactFileIcon } from './artifactFileIconHtml';
 
 /** 与后端 artifactListItem / SSE publicArtifactViews 对齐的最小字段集。 */
 export interface ArtifactRefMeta {

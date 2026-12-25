@@ -355,6 +355,7 @@ import { useAuthStore } from '@/stores/auth'
 import { normalizeMainLocale, setI18nLanguage } from '@/i18n'
 import { useI18n } from 'vue-i18n'
 import { getApiBaseUrl } from '@/utils/api-base'
+import { removeStorageItem, setSessionItem } from '@/utils/storageKeys'
 import BRAND from '@/config/brand'
 
 // Import screenshot images
@@ -628,7 +629,7 @@ const loadOIDCConfig = async () => {
 const handleWecomSsoLogin = () => {
   wecomSsoLoading.value = true
   if (inviteToken.value) {
-    sessionStorage.setItem('weknora_pending_invite_token', inviteToken.value)
+    setSessionItem('pendingInviteToken', inviteToken.value)
   }
   const mode = isWecomClient ? 'oauth' : (wecomQrEnabled.value ? 'qr' : 'oauth')
   const redirect = encodeURIComponent('/platform/knowledge-bases')
@@ -660,7 +661,7 @@ const handleOIDCLogin = async () => {
 
     // 跳转 IdP 会丢失 URL 中的 token，暂存到 sessionStorage，回调后由 App.vue 兑换。
     if (inviteToken.value) {
-      sessionStorage.setItem('weknora_pending_invite_token', inviteToken.value)
+      setSessionItem('pendingInviteToken', inviteToken.value)
     }
     window.location.href = authorizationURL
   } catch (error: any) {
@@ -834,7 +835,7 @@ onMounted(async () => {
     return
   }
 
-  localStorage.removeItem('weknora_auto_setup_failed')
+  removeStorageItem('autoSetupFailed')
   try {
     const response = await autoSetup()
     if (response.success) {

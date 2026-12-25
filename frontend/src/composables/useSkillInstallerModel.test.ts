@@ -35,7 +35,7 @@ function fixture(options: {
     getItem: (key: string) => {
       // The user record is always store-backed so userId seeding stays
       // deterministic even when a test overrides reads for other keys.
-      if (key === 'weknora_user') return store.get(key) ?? null
+      if (key === 'infohub_user' || key === 'weknora_user') return store.get(key) ?? null
       const override = options.readStorage?.(key)
       if (override !== undefined) return override
       return store.get(key) ?? null
@@ -98,7 +98,7 @@ test('missing, empty and failed agent loads fall back to the last chat model wit
     assert.equal(f.model.installerModelId.value, 'last-chat')
     // With no user record the read is namespaced to "anon" — never the
     // un-scoped legacy key another account could inherit.
-    assert.deepEqual(keys, ['WeKnora_anon_last_chat_model'])
+    assert.deepEqual(keys, ['infohub_anon_last_chat_model'])
     assert.equal(f.writes.length, 0)
     assert.deepEqual(f.errors, [])
   }

@@ -165,11 +165,18 @@ export default defineConfig(({ mode }) => {
             || dep.includes('EmbedUserMessage')
             || dep.includes('AgentStreamDisplay')
             || dep.includes('EmbedChatCore')
-            || dep.includes('vendor-markdown')
             || dep.includes('fonts-')
           ))
         }
-        return deps
+        // 主入口（尤其未登录首屏 /login）不预加载文档渲染与重型预览全家桶
+        return deps.filter((dep) => !(
+          dep.includes('vendor-mermaid')
+          || dep.includes('vendor-highlight')
+          || dep.includes('vendor-markdown')
+          || dep.includes('docx-preview')
+          || dep.includes('vue-office-pptx')
+          || /(?:^|\/)(?:pdf|xlsx|rfb)-/.test(dep)
+        ))
       },
     },
     rollupOptions: {
@@ -178,8 +185,32 @@ export default defineConfig(({ mode }) => {
         embed: resolve(__dirname, 'embed.html'),
       },
       output: {
+        chunkFileNames(chunkInfo) {
+          if (chunkInfo.name === 'index' && chunkInfo.facadeModuleId) {
+            const normalized = chunkInfo.facadeModuleId.replace(/\\/g, '/')
+            const viewMatch = normalized.match(/\/src\/views\/([^/]+)\/index\.vue$/)
+            if (viewMatch) {
+              return `assets/view-${viewMatch[1]}-[hash].js`
+            }
+            const dirMatch = normalized.match(/\/src\/([^/]+\/[^/]+)\/index\.(?:ts|js|vue)$/)
+            if (dirMatch) {
+              return `assets/${dirMatch[1].replace(/\//g, '-')}-[hash].js`
+            }
+          }
+          return 'assets/[name]-[hash].js'
+        },
         manualChunks(id) {
           if (!id.includes('node_modules')) return
+          if (
+            id.includes('/vue/')
+            || id.includes('/@vue/')
+            || id.includes('/vue-router/')
+            || id.includes('/pinia/')
+            || id.includes('/vue-i18n/')
+            || id.includes('/@intlify/')
+          ) {
+            return 'vendor-vue'
+          }
           if (id.includes('mermaid') || id.includes('/dagre') || id.includes('cytoscape')) {
             return 'vendor-mermaid'
           }

@@ -24,7 +24,7 @@ const PREFERENCE_SUFFIXES = [
 
 export function readUserId(): string {
   try {
-    const raw = localStorage.getItem('weknora_user')
+    const raw = localStorage.getItem('infohub_user') ?? localStorage.getItem('weknora_user')
     if (!raw) return 'anon'
     const parsed = JSON.parse(raw)
     return parsed?.id ? String(parsed.id) : 'anon'
@@ -60,15 +60,36 @@ export function safeRemoveItem(key: string): void {
 }
 
 export function userKey(suffix: string): string {
-  return `WeKnora_${readUserId()}_${suffix}`
+  return `infohub_${readUserId()}_${suffix}`
 }
 
 export function loadPreference(suffix: string): string | null {
-  return safeGetItem(userKey(suffix))
+  const userId = readUserId()
+  const primary = `infohub_${userId}_${suffix}`
+  const existing = safeGetItem(primary)
+  if (existing !== null) return existing
+  const legacyUserKey = `WeKnora_${userId}_${suffix}`
+  const legacyUserVal = safeGetItem(legacyUserKey)
+  if (legacyUserVal !== null) {
+    safeSetItem(primary, legacyUserVal)
+    safeRemoveItem(legacyUserKey)
+    return legacyUserVal
+  }
+  if (suffix === 'theme') {
+    const globalTheme = safeGetItem('infohub_theme') ?? safeGetItem('WeKnora_theme')
+    if (globalTheme !== null) return globalTheme
+  }
+  return null
 }
 
 export function savePreference(suffix: string, value: string): void {
   safeSetItem(userKey(suffix), value)
+  safeRemoveItem(`WeKnora_${readUserId()}_${suffix}`)
+  if (suffix === 'theme') {
+    // 同步顶层主题键，供 index.html 首屏防闪烁内联脚本直接读取
+    safeSetItem('infohub_theme', value)
+    safeRemoveItem('WeKnora_theme')
+  }
 }
 
 let migratedForUser: string | null = null
@@ -86,26 +107,32 @@ export function migratePreferencesIntoUser(): void {
   migratedForUser = userId
 
   for (const suffix of PREFERENCE_SUFFIXES) {
-    const target = `WeKnora_${userId}_${suffix}`
+    const target = `infohub_${userId}_${suffix}`
     const targetExists = safeGetItem(target) !== null
 
-    const anonKey = `WeKnora_anon_${suffix}`
+    const legacyUserKey = `WeKnora_${userId}_${suffix}`
+    const anonKey = `infohub_anon_${suffix}`
+    const legacyAnonKey = `WeKnora_anon_${suffix}`
     const legacyKey = `WeKnora_${suffix}`
 
     if (!targetExists) {
-      const anonValue = safeGetItem(anonKey)
-      if (anonValue !== null) {
-        safeSetItem(target, anonValue)
-      } else {
-        const legacyValue = safeGetItem(legacyKey)
-        if (legacyValue !== null) {
-          safeSetItem(target, legacyValue)
+      const candidate =
+        safeGetItem(legacyUserKey)
+        ?? safeGetItem(anonKey)
+        ?? safeGetItem(legacyAnonKey)
+        ?? safeGetItem(legacyKey)
+      if (candidate !== null) {
+        safeSetItem(target, candidate)
+        if (suffix === 'theme') {
+          safeSetItem('infohub_theme', candidate)
         }
       }
     }
 
     // Always clean up source keys so subsequent users cannot inherit them.
+    safeRemoveItem(legacyUserKey)
     safeRemoveItem(anonKey)
+    safeRemoveItem(legacyAnonKey)
     safeRemoveItem(legacyKey)
   }
 }

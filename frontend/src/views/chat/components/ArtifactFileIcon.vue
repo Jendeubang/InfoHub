@@ -4,7 +4,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { renderArtifactFileIcon } from '@/utils/artifactFileIcon'
+import { renderArtifactFileIcon } from '@/utils/artifactFileIconHtml'
 
 const props = defineProps<{ fileName: string }>()
 const iconSvg = computed(() => renderArtifactFileIcon(props.fileName))

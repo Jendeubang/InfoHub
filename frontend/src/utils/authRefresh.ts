@@ -7,18 +7,11 @@
  */
 
 import { getApiBaseUrl } from './api-base'
-
-const AUTH_STORAGE_KEYS = [
-  'weknora_token',
-  'weknora_refresh_token',
-  'weknora_user',
-  'weknora_tenant',
-  'weknora_knowledge_bases',
-  'weknora_current_kb',
-  'weknora_selected_tenant_id',
-  'weknora_selected_tenant_name',
-  'weknora_memberships',
-] as const
+import {
+  ALL_AUTH_STORAGE_KEYS,
+  getStorageItem,
+  setStorageItem,
+} from './storageKeys'
 
 type AuthSession = {
   generation: number
@@ -53,8 +46,8 @@ function assertCurrentSession(session: AuthSession) {
     throw new AuthSessionChangedError()
   }
   // Storage may have changed in another tab, without running our logout hook.
-  if (localStorage.getItem('weknora_refresh_token') !== session.refreshToken
-    || localStorage.getItem('weknora_token') !== session.accessToken) {
+  if (getStorageItem('refreshToken') !== session.refreshToken
+    || getStorageItem('token') !== session.accessToken) {
     throw new AuthSessionChangedError()
   }
 }
@@ -106,7 +99,7 @@ export function redirectToLogin() {
 
 export function clearAuthStorage() {
   invalidateAuthRefresh()
-  for (const key of AUTH_STORAGE_KEYS) {
+  for (const key of ALL_AUTH_STORAGE_KEYS) {
     try {
       localStorage.removeItem(key)
     } catch {
@@ -142,8 +135,8 @@ export async function refreshAccessTokenShared(
   try {
     session = {
       generation: sessionGeneration,
-      accessToken: localStorage.getItem('weknora_token'),
-      refreshToken: localStorage.getItem('weknora_refresh_token'),
+      accessToken: getStorageItem('token'),
+      refreshToken: getStorageItem('refreshToken'),
     }
   } catch (error) {
     forceReloginRedirect()
@@ -169,8 +162,8 @@ export async function refreshAccessTokenShared(
 
       const { token, refreshToken: newRefreshToken } = response.data
       committing = true
-      localStorage.setItem('weknora_token', token)
-      if (newRefreshToken) localStorage.setItem('weknora_refresh_token', newRefreshToken)
+      setStorageItem('token', token)
+      if (newRefreshToken) setStorageItem('refreshToken', newRefreshToken)
       return token
     } catch (error) {
       if (error instanceof AuthSessionChangedError) throw error

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { marked } from 'marked'
 import { renderChatMarkdown } from './chatMarkdownRenderer.ts'
-import { renderArtifactFileIcon } from './artifactFileIcon'
+import { renderArtifactFileIcon } from './artifactFileIconHtml'
 
 import {
   installArtifactLinkRenderer,
