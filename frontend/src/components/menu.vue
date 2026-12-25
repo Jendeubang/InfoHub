@@ -293,7 +293,7 @@ import { useAssistantStore } from '@/stores/assistant';
 import AssistantButton from '@/components/assistant/AssistantButton.vue';
 import ExtensionMenuIcon from '@/extensions/components/ExtensionMenuIcon.vue';
 import BRAND from '@/config/brand';
-import defaultBrandLogo from '@/assets/img/weknora.png';
+import defaultBrandLogo from '@/assets/img/brand-logo.png';
 import { MessagePlugin, DialogPlugin, Icon as TIcon } from "tdesign-vue-next";
 import UserMenu from '@/components/UserMenu.vue';
 import TenantSelector from '@/components/TenantSelector.vue';

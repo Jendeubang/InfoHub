@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/agent/operations"
+	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
@@ -192,7 +193,7 @@ func TestSystemInformationOperationUsesActualResponse(t *testing.T) {
 	out, err := op.Project(w.Body.Bytes())
 	require.NoError(t, err)
 	assert.Equal(t, Version, out.Label("version"))
-	assert.Equal(t, Edition, out.Label("edition"))
+	assert.Equal(t, string(registry.ResolveEdition()), out.Label("edition"))
 	blob, err := json.Marshal(out)
 	require.NoError(t, err)
 	assert.NotContains(t, string(blob), "db_migration_error")

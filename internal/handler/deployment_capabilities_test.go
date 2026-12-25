@@ -68,6 +68,15 @@ func TestOverlayLiveDockerSandboxCapabilityIgnoresStartupSnapshot(t *testing.T) 
 	if !enabled.Capabilities["settings.sandbox.docker"].Supported {
 		t.Fatal("live env true must expose docker")
 	}
+	if !enabled.Capabilities["settings.sandbox"].Supported {
+		t.Fatal("top-level settings.sandbox must stay enabled when docker backend is active")
+	}
+	if live.Capabilities["settings.sandbox"].Supported {
+		t.Fatal("top-level settings.sandbox must close when all sandbox backends are disabled")
+	}
+	if live.Capabilities["settings.sandbox"].Reason != "no_sandbox_backend_enabled" {
+		t.Fatalf("sandbox reason = %q, want no_sandbox_backend_enabled", live.Capabilities["settings.sandbox"].Reason)
+	}
 }
 
 func readFrontendDeploymentCapabilityKeys() ([]string, error) {

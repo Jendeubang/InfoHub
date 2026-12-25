@@ -97,7 +97,7 @@
 
     <!-- Logo - Top Left -->
     <div class="header-logo" :title="BRAND.name">
-      <img src="@/assets/img/weknora.png" :alt="BRAND.name" class="logo-image" />
+      <img src="@/assets/img/brand-logo.png" :alt="BRAND.name" class="logo-image" />
       <span class="header-logo-text">{{ BRAND.name }}</span>
     </div>
 

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/gin-gonic/gin"
 )
@@ -45,8 +46,9 @@ type DeploymentCapability struct {
 
 // DeploymentCapabilitiesData is returned by GET /system/capabilities.
 type DeploymentCapabilitiesData struct {
-	Edition      string                          `json:"edition"`
-	Capabilities map[string]DeploymentCapability `json:"capabilities"`
+	Edition        string                          `json:"edition"`
+	DeploymentMode string                          `json:"deployment_mode,omitempty"`
+	Capabilities   map[string]DeploymentCapability `json:"capabilities"`
 }
 
 // DeploymentFeatureAvailability mirrors injected backend handlers/services.
@@ -139,7 +141,8 @@ func BuildDeploymentCapabilities(
 	}
 
 	return DeploymentCapabilitiesData{
-		Edition: edition,
+		Edition:        edition,
+		DeploymentMode: edition,
 		Capabilities: map[string]DeploymentCapability{
 			"organizations":                    organizations,
 			"agents":                           supportedDeploymentCapability(available.Agents),
@@ -182,16 +185,26 @@ func (h *SystemHandler) BindDeploymentCapabilities(data DeploymentCapabilitiesDa
 // @Success 200 {object} handler.GetDeploymentCapabilitiesResponse
 // @Router       /system/capabilities [get]
 func (h *SystemHandler) GetDeploymentCapabilities(c *gin.Context) {
+	data := overlayLiveDockerSandboxCapability(h.deploymentCapabilities)
+	if data.DeploymentMode == "" {
+		data.DeploymentMode = data.Edition
+	}
+	if resolved := strings.TrimSpace(string(registry.ResolveEdition())); resolved != "" && resolved != "standard" {
+		data.Edition = resolved
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"code": 0,
-		"msg":  "success",
-		"data": overlayLiveDockerSandboxCapability(h.deploymentCapabilities),
+		"success": true,
+		"code":    0,
+		"msg":     "success",
+		"data":    data,
 	})
 }
 
 // overlayLiveDockerSandboxCapability replaces the startup snapshot's Docker
 // flag with the live 3-tier value so a System Settings toggle is visible
-// without restarting the process.
+// without restarting the process. When no sandbox backend is active, the
+// top-level settings.sandbox capability is also closed to avoid exposing a
+// dead settings shell.
 func overlayLiveDockerSandboxCapability(data DeploymentCapabilitiesData) DeploymentCapabilitiesData {
 	caps := make(map[string]DeploymentCapability, len(data.Capabilities))
 	for key, capability := range data.Capabilities {
@@ -207,6 +220,16 @@ func overlayLiveDockerSandboxCapability(data DeploymentCapabilitiesData) Deploym
 		docker.Reason = "route_not_registered"
 	}
 	caps["settings.sandbox.docker"] = docker
+
+	hasAnyBackend := docker.Supported ||
+		caps["settings.sandbox.host"].Supported ||
+		caps["settings.sandbox.remote"].Supported
+	if sandboxCap.Supported && !hasAnyBackend {
+		caps["settings.sandbox"] = DeploymentCapability{
+			Supported: false,
+			Reason:    "no_sandbox_backend_enabled",
+		}
+	}
 	data.Capabilities = caps
 	return data
 }

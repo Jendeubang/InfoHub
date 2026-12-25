@@ -127,7 +127,7 @@ func TestGetDeploymentCapabilitiesHandlerReturnsSnapshot(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if body.Code != 0 || body.Data.Edition != "standard" {
+	if body.Code != 0 || body.Data.Edition != "enterprise" || body.Data.DeploymentMode != "standard" {
 		t.Fatalf("response = %#v", body)
 	}
 	if !body.Data.Capabilities["integrations.embed"].Supported {
