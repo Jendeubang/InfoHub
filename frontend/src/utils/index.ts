@@ -27,17 +27,14 @@ export const MAX_FILE_SIZE_MB = positiveMegabytes(
 )
 export const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 
-// Skill zips are larger than knowledge files (GitHub zipballs, ppt-master).
-// Never below the knowledge cap; ceiling matches the Go uncompressed archive cap.
+// 默认收紧为 20MB，与 Nginx / 后端默认上限保持一致；
+// 需更大包时通过运行时 MAX_SKILL_BUNDLE_SIZE_MB 显式放宽（上限 512MB）。
 export const MAX_SKILL_BUNDLE_SIZE_MB = Math.min(
   512,
-  Math.max(
-    positiveMegabytes(
-      window.__RUNTIME_CONFIG__?.MAX_SKILL_BUNDLE_SIZE_MB
-        ?? import.meta.env.VITE_MAX_SKILL_BUNDLE_SIZE_MB,
-      256,
-    ),
-    MAX_FILE_SIZE_MB,
+  positiveMegabytes(
+    window.__RUNTIME_CONFIG__?.MAX_SKILL_BUNDLE_SIZE_MB
+      ?? import.meta.env.VITE_MAX_SKILL_BUNDLE_SIZE_MB,
+    20,
   ),
 )
 export const MAX_SKILL_BUNDLE_SIZE_BYTES = MAX_SKILL_BUNDLE_SIZE_MB * 1024 * 1024

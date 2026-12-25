@@ -3,11 +3,11 @@ package utils
 import "testing"
 
 func TestGetMaxSkillBundleSizeMB(t *testing.T) {
-	t.Run("defaults above the knowledge upload cap", func(t *testing.T) {
+	t.Run("defaults to the tightened 20MB skill cap", func(t *testing.T) {
 		t.Setenv("MAX_FILE_SIZE_MB", "")
 		t.Setenv("MAX_SKILL_BUNDLE_SIZE_MB", "")
-		if got := GetMaxSkillBundleSizeMB(); got != defaultMaxSkillBundleSizeMB {
-			t.Fatalf("GetMaxSkillBundleSizeMB() = %d, want %d", got, defaultMaxSkillBundleSizeMB)
+		if got := GetMaxSkillBundleSizeMB(); got != 20 {
+			t.Fatalf("GetMaxSkillBundleSizeMB() = %d, want 20", got)
 		}
 		if GetMaxFileSizeMB() != defaultMaxFileSizeMB {
 			t.Fatalf("knowledge cap must stay %d MB", defaultMaxFileSizeMB)
@@ -22,11 +22,11 @@ func TestGetMaxSkillBundleSizeMB(t *testing.T) {
 		}
 	})
 
-	t.Run("never below the knowledge upload cap", func(t *testing.T) {
+	t.Run("respects explicit skill cap below the knowledge upload cap", func(t *testing.T) {
 		t.Setenv("MAX_FILE_SIZE_MB", "200")
-		t.Setenv("MAX_SKILL_BUNDLE_SIZE_MB", "64")
-		if got := GetMaxSkillBundleSizeMB(); got != 200 {
-			t.Fatalf("GetMaxSkillBundleSizeMB() = %d, want 200", got)
+		t.Setenv("MAX_SKILL_BUNDLE_SIZE_MB", "20")
+		if got := GetMaxSkillBundleSizeMB(); got != 20 {
+			t.Fatalf("GetMaxSkillBundleSizeMB() = %d, want 20", got)
 		}
 	})
 

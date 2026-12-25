@@ -10,7 +10,7 @@ import {
   isEmbedPage,
   refreshAccessTokenShared,
 } from './authRefresh';
-import { getStorageItem } from './storageKeys';
+import { getAccessToken, getStorageItem } from './storageKeys';
 
 export { forceReloginRedirect, refreshAccessTokenShared };
 
@@ -79,7 +79,7 @@ instance.interceptors.request.use(
 
     // 嵌入渠道使用 Embed token；勿用本地 JWT 覆盖（否则调试页会 401）
     if (!isEmbedAuth) {
-      const token = getStorageItem('token');
+      const token = getAccessToken();
       if (token) {
         config.headers["Authorization"] = `Bearer ${token}`;
       }

@@ -6,26 +6,14 @@
     </div>
 
     <div class="settings-group">
-      <!-- 语言选择 -->
+      <!-- 语言显示（企业版统一简体中文） -->
       <div class="setting-row">
         <div class="setting-info">
           <label>{{ $t('language.language') }}</label>
           <p class="desc">{{ $t('language.languageDescription') }}</p>
         </div>
         <div class="setting-control">
-          <t-select
-            v-model="localLanguage"
-            :placeholder="$t('language.selectLanguage')"
-            @change="handleLanguageChange"
-            style="width: 280px;"
-          >
-            <t-option value="zh-CN" :label="$t('language.zhCN')">{{ $t('language.zhCN') }}</t-option>
-            <t-option value="zh-TW" :label="$t('language.zhTW')">{{ $t('language.zhTW') }}</t-option>
-            <t-option value="en-US" :label="$t('language.enUS')">{{ $t('language.enUS') }}</t-option>
-            <t-option value="ru-RU" :label="$t('language.ruRU')">{{ $t('language.ruRU') }}</t-option>
-            <t-option value="ko-KR" :label="$t('language.koKR')">{{ $t('language.koKR') }}</t-option>
-            <t-option value="ja-JP" :label="$t('language.jaJP')">{{ $t('language.jaJP') }}</t-option>
-          </t-select>
+          <t-input model-value="简体中文" disabled style="width: 280px;" />
         </div>
       </div>
 
@@ -251,7 +239,7 @@ const handleLanguageChange = async () => {
     }
   } catch (err) {
     localLanguage.value = locale.value
-    console.error('[WeKnora] Failed to switch language:', err)
+    console.error('[InfoHub] Failed to switch language:', err)
     MessagePlugin.error(t('common.failed'))
   }
 }

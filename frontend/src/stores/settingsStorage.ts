@@ -1,7 +1,8 @@
 import { safeRemoveItem, safeSetItem } from "@/composables/preferenceStorage";
 import { reconcileBuiltinAgentMode } from "@/utils/agent-mode";
 
-export const SETTINGS_STORAGE_KEY = "WeKnora_settings";
+export const SETTINGS_STORAGE_KEY = "infohub_settings";
+export const LEGACY_SETTINGS_STORAGE_KEY = "WeKnora_settings";
 
 /** Deep-clone settings so nested arrays/objects are not shared with defaults. */
 export function cloneSettings<T>(settings: T): T {
@@ -46,19 +47,28 @@ function resetStoredSettings<T extends ReconcilableSettings>(
   reason: unknown,
 ): T {
   console.error(
-    "[settings] Failed to parse WeKnora_settings from localStorage, resetting to defaults:",
+    "[settings] Failed to parse infohub_settings from localStorage, resetting to defaults:",
     reason,
   );
   safeRemoveItem(SETTINGS_STORAGE_KEY);
+  safeRemoveItem(LEGACY_SETTINGS_STORAGE_KEY);
   return reconcileLoadedSettings(cloneSettings(defaultSettings));
 }
 
-/** Load settings from localStorage, reconcile builtin agent mode, fall back on corruption. */
+/** Load settings from localStorage, migrate legacy key seamlessly, reconcile builtin agent mode. */
 export function loadAndReconcileSettings<T extends ReconcilableSettings>(
   defaultSettings: T,
 ): T {
   try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    let raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
+      if (legacyRaw) {
+        raw = legacyRaw;
+        safeSetItem(SETTINGS_STORAGE_KEY, legacyRaw);
+        safeRemoveItem(LEGACY_SETTINGS_STORAGE_KEY);
+      }
+    }
     if (!raw) {
       return reconcileLoadedSettings(cloneSettings(defaultSettings));
     }

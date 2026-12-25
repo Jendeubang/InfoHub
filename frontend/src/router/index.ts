@@ -13,11 +13,14 @@ import { normalizeSettingsSection } from '@/config/settingsRoute'
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'
 import { extensionRoutes } from '@/extensions/extensionRoutes'
 import {
+  getAccessToken,
   getSessionItem,
   getStorageItem,
   removeStorageItem,
   setSessionItem,
 } from '@/utils/storageKeys'
+import { trySilentRefresh } from '@/utils/authRefresh'
+import { ensureFullLocaleMessages } from '@/i18n'
 
 // views/platform/index.vue always mounts the settings modal and opens it when
 // the path is /platform/settings, so this route only has to own the URL.
@@ -270,16 +273,14 @@ function persistLoginResponse(authStore: ReturnType<typeof useAuthStore>, respon
 }
 
 async function hydrateSessionFromToken(authStore: ReturnType<typeof useAuthStore>) {
-  const token = getStorageItem('token')
+  let token = getAccessToken()
+  if (!token) {
+    token = await trySilentRefresh()
+  }
   if (!token) return false
 
   if (!authStore.token) {
     authStore.setToken(token)
-  }
-
-  const storedRefreshToken = getStorageItem('refreshToken')
-  if (storedRefreshToken && !authStore.refreshToken) {
-    authStore.setRefreshToken(storedRefreshToken)
   }
 
   // /auth/me 的落库逻辑只在 auth store 里维护一份（user / tenant / memberships /
@@ -344,12 +345,16 @@ router.beforeEach(async (to, from, next) => {
   if (to.meta.requiresAuth === false || to.meta.requiresInit === false) {
     // 如果已登录用户访问登录页面，重定向到知识库列表页面
     if (to.path === '/login' && authStore.isLoggedIn) {
+      await ensureFullLocaleMessages()
       next(authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace')
       return
     }
     next()
     return
   }
+
+  // 进入受保护业务页面前按需合并完整中文语言包（未登录 /login 仅加载轻量认证包）
+  await ensureFullLocaleMessages()
 
   // 检查用户认证状态
   if (to.meta.requiresAuth !== false) {

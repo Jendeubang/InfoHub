@@ -59,11 +59,29 @@ function tenantSegmentForKey(): string {
 }
 
 function recentsKey(): string {
+  return `infohub_${readUserId()}_${tenantSegmentForKey()}${RECENTS_SUFFIX}`
+}
+
+function legacyRecentsKey(): string {
   return `WeKnora_${readUserId()}_${tenantSegmentForKey()}${RECENTS_SUFFIX}`
 }
 
 function readRecents(): PinEntry[] {
-  const raw = safeGetItem(recentsKey())
+  const key = recentsKey()
+  let raw = safeGetItem(key)
+  if (!raw) {
+    const legacy = legacyRecentsKey()
+    const legacyVal = safeGetItem(legacy)
+    if (legacyVal) {
+      raw = legacyVal
+      safeSetItem(key, legacyVal)
+      try {
+        localStorage.removeItem(legacy)
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+  }
   if (!raw) return []
   try {
     const parsed = JSON.parse(raw)

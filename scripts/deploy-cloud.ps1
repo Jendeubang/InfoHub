@@ -35,7 +35,9 @@ if ($BackendOnly -and $FrontendOnly) {
 
 $doBackend = -not $FrontendOnly
 $doFrontend = -not $BackendOnly
-$sshOpts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=accept-new')
+$sshKey = Join-Path $HOME '.ssh\id_ed25519'
+$sshOpts = @('-4', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=accept-new')
+if (Test-Path $sshKey) { $sshOpts += @('-i', $sshKey) }
 
 Write-Host '==> [1/5] 检查腾讯云免密 SSH 连通性...' -ForegroundColor Cyan
 $pingOut = & ssh @sshOpts $HostAddr 'echo SSH_OK' 2>&1
@@ -124,6 +126,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev 
     if ($doFrontend) {
         Copy-Item -Recurse (Join-Path $RepoRoot 'frontend\dist') (Join-Path $stage 'dist')
         $packItems += 'dist'
+        # 同步容器 Nginx 配置与入口脚本（透传 X-Forwarded-Proto、gzip_static、20M 技能上限与 zh-CN 默认）
+        $nginxStage = Join-Path $stage 'frontend-nginx'
+        New-Item -ItemType Directory -Path $nginxStage | Out-Null
+        foreach ($nf in @('nginx.conf', 'nginx-http.conf', 'nginx-api-proxy.conf', 'docker-entrypoint.sh')) {
+            Copy-Item (Join-Path $RepoRoot "frontend\$nf") (Join-Path $nginxStage $nf)
+        }
+        $packItems += 'frontend-nginx'
     }
 
     & tar.exe -czf $localTar -C $stage @packItems
@@ -164,10 +173,39 @@ if [ "$doFrontendFlag" = "1" ]; then
   find "`$APP_DIR/frontend-dist" -mindepth 1 -delete
   cp -a "`$WORK/dist/." "`$APP_DIR/frontend-dist/"
   chmod -R a+rX "`$APP_DIR/frontend-dist"
+  if [ -d "`$WORK/frontend-nginx" ]; then
+    mkdir -p "`$APP_DIR/frontend-nginx"
+    cp -f "`$WORK/frontend-nginx/"* "`$APP_DIR/frontend-nginx/"
+    chmod 644 "`$APP_DIR/frontend-nginx/"*.conf
+    chmod 755 "`$APP_DIR/frontend-nginx/docker-entrypoint.sh"
+  fi
 fi
 
-# 首次迁移：确保 docker-compose.override.yml 同时热挂载后端二进制与前端静态目录
+# 首次迁移/增量补齐挂载：严禁覆盖已有 wecom-cli 与 docreader 自定义挂载
 OVERRIDE="`$APP_DIR/docker-compose.override.yml"
+if [ -d "`$APP_DIR/frontend-nginx" ] && [ -f "`$OVERRIDE" ]; then
+  if ! grep -q 'frontend-nginx/nginx-api-proxy.conf' "`$OVERRIDE" 2>/dev/null; then
+    python3 - "`$OVERRIDE" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, 'r', encoding='utf-8') as f:
+    content = f.read()
+marker = '      - ./frontend-dist:/usr/share/nginx/html\n'
+extra = (
+    '      - ./frontend-nginx/nginx.conf:/etc/nginx/templates/default.conf.template:ro\n'
+    '      - ./frontend-nginx/nginx-http.conf:/etc/nginx/templates/00-weknora-http.conf.template:ro\n'
+    '      - ./frontend-nginx/nginx-api-proxy.conf:/etc/nginx/api-proxy.conf:ro\n'
+    '      - ./frontend-nginx/docker-entrypoint.sh:/docker-entrypoint.sh:ro\n'
+)
+if marker in content and 'frontend-nginx/nginx-api-proxy.conf' not in content:
+    content = content.replace(marker, marker + extra, 1)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(content)
+    print('PATCHED_OVERRIDE_FRONTEND_NGINX')
+PY
+    NEED_RECREATE="1"
+  fi
+fi
 if [ -d "`$APP_DIR/frontend-dist" ] && [ -f "`$APP_DIR/WeKnora" ]; then
   if ! grep -q 'frontend-dist:/usr/share/nginx/html' "`$OVERRIDE" 2>/dev/null; then
     cat > "`$OVERRIDE" <<'YAML'
@@ -225,7 +263,11 @@ fi
 
 cd "`$APP_DIR"
 if [ "`$NEED_RECREATE" = "1" ]; then
-  docker compose --profile asr --profile wecom-cli up -d --force-recreate app frontend
+  if [ "$doBackendFlag" = "1" ]; then
+    docker compose --profile asr --profile wecom-cli up -d --force-recreate app frontend
+  else
+    docker compose --profile asr --profile wecom-cli up -d --force-recreate frontend
+  fi
 else
   if [ "$doBackendFlag" = "1" ]; then docker start WeKnora-app >/dev/null; fi
   if [ "$doFrontendFlag" = "1" ]; then docker restart WeKnora-frontend >/dev/null; fi

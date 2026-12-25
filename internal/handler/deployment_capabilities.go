@@ -200,6 +200,27 @@ func (h *SystemHandler) GetDeploymentCapabilities(c *gin.Context) {
 	})
 }
 
+// AnySandboxBackendEnabled 判断当前部署是否至少启用了一个隔离沙箱后端。
+func AnySandboxBackendEnabled(data DeploymentCapabilitiesData) bool {
+	live := overlayLiveDockerSandboxCapability(data)
+	return live.Capabilities["settings.sandbox"].Supported
+}
+
+// RequireSandboxEnabled 返回无沙箱技能包上传/安装熔断中间件。
+func RequireSandboxEnabled(enabled func() bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if enabled != nil && !enabled() {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"code":    "SANDBOX_DISABLED",
+				"error":   "当前部署未启用隔离沙箱，已禁用自定义技能包上传与安装",
+			})
+			return
+		}
+		c.Next()
+	}
+}
+
 // overlayLiveDockerSandboxCapability replaces the startup snapshot's Docker
 // flag with the live 3-tier value so a System Settings toggle is visible
 // without restarting the process. When no sandbox backend is active, the

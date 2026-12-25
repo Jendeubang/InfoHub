@@ -140,13 +140,107 @@ export function removeSessionItem(name: StorageKeyName): void {
   removeFrom(sessionStorage, STORAGE_KEYS[name], LEGACY_STORAGE_KEYS[name])
 }
 
-/** 幂等迁移全部历史键到 infohub_* 命名空间。 */
+const LOGGED_OUT_SESSION_KEY = 'infohub_logged_out'
+
+// 纯内存 Access Token：彻底脱离 localStorage，杜绝 XSS 持久化窃取令牌。
+let memoryAccessToken: string | null = null
+
+function clearPersistedAccessTokens(): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.removeItem(STORAGE_KEYS.token)
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    localStorage.removeItem(LEGACY_STORAGE_KEYS.token)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** 读取当前内存 Access Token；若存在旧版 localStorage 残留，一次性迁入内存并立即擦盘。 */
+export function getAccessToken(): string | null {
+  if (memoryAccessToken) return memoryAccessToken
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const legacy = localStorage.getItem(STORAGE_KEYS.token) ?? localStorage.getItem(LEGACY_STORAGE_KEYS.token)
+    if (legacy) {
+      memoryAccessToken = legacy
+      clearPersistedAccessTokens()
+      return legacy
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null
+}
+
+/** 仅在内存中更新 Access Token，并确保 localStorage 中不保留任何明文令牌。 */
+export function setAccessToken(token: string | null): void {
+  memoryAccessToken = token && token.trim() ? token : null
+  clearPersistedAccessTokens()
+  if (memoryAccessToken) {
+    clearLoggedOut()
+  }
+}
+
+/** 清空内存与历史残留的 Access Token。 */
+export function clearAccessToken(): void {
+  memoryAccessToken = null
+  clearPersistedAccessTokens()
+}
+
+export function markLoggedOut(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(LOGGED_OUT_SESSION_KEY, '1')
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function clearLoggedOut(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(LOGGED_OUT_SESSION_KEY)
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function isExplicitlyLoggedOut(): boolean {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      return sessionStorage.getItem(LOGGED_OUT_SESSION_KEY) === '1'
+    }
+  } catch {
+    // ignore
+  }
+  return false
+}
+
+/** 仅用于测试重置纯内存令牌状态。 */
+export function resetAccessTokenForTests(): void {
+  memoryAccessToken = null
+}
+
+/** 幂等迁移全部历史键到 infohub_* 命名空间（令牌迁入纯内存并擦盘）。 */
 export function migrateLegacyStorageKeys(): void {
+  getAccessToken()
   try {
     if (typeof localStorage !== 'undefined') {
       for (const name of LOCAL_MIGRATION_KEYS) {
+        if (name === 'token' || name === 'refreshToken') {
+          try { localStorage.removeItem(LEGACY_STORAGE_KEYS[name]) } catch { /* ignore */ }
+          continue
+        }
         readFrom(localStorage, STORAGE_KEYS[name], LEGACY_STORAGE_KEYS[name])
       }
+      // 刷新令牌由后端 HttpOnly Cookie 托管，启动时顺手清理旧盘残留
+      try { localStorage.removeItem(STORAGE_KEYS.refreshToken) } catch { /* ignore */ }
     }
   } catch {
     // ignore unavailable localStorage

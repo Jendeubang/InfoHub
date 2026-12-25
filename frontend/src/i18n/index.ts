@@ -2,16 +2,10 @@ import { watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { isEmbedPage } from '../utils/authRefresh.ts'
 import { pluralRules } from './pluralizationRules.ts'
-import { BUILT_IN_DEFAULT, resolveDefaultLocale } from './resolveDefaultLocale.ts'
+import { BUILT_IN_DEFAULT } from './resolveDefaultLocale.ts'
 
-export const SUPPORTED_MAIN_LOCALES = [
-  'zh-CN',
-  'zh-TW',
-  'en-US',
-  'ru-RU',
-  'ko-KR',
-  'ja-JP',
-] as const
+// 企业版统一仅保留简体中文，避免多语言包膨胀与扩展页中英混杂。
+export const SUPPORTED_MAIN_LOCALES = ['zh-CN'] as const
 
 export type SupportedMainLocale = (typeof SUPPORTED_MAIN_LOCALES)[number]
 
@@ -19,44 +13,12 @@ type LocaleModule = { default: Record<string, unknown> }
 
 const LOCALE_LOADERS: Record<SupportedMainLocale, () => Promise<LocaleModule>> = {
   'zh-CN': () => import('./locales/zh-CN.ts'),
-  'zh-TW': () => import('./locales/zh-TW.ts'),
-  'en-US': () => import('./locales/en-US.ts'),
-  'ru-RU': () => import('./locales/ru-RU.ts'),
-  'ko-KR': () => import('./locales/ko-KR.ts'),
-  'ja-JP': () => import('./locales/ja-JP.ts'),
 }
 
-export function normalizeMainLocale(raw?: string | null): SupportedMainLocale {
-  const trimmed = raw?.trim() ?? ''
-  if ((SUPPORTED_MAIN_LOCALES as readonly string[]).includes(trimmed)) {
-    return trimmed as SupportedMainLocale
-  }
-  const lower = trimmed.toLowerCase()
-  if (
-    lower === 'zh-tw' ||
-    lower === 'zh-hk' ||
-    lower === 'zh-mo' ||
-    lower.startsWith('zh-hant')
-  ) {
-    return 'zh-TW'
-  }
-  if (lower.startsWith('zh')) return 'zh-CN'
-  if (lower.startsWith('en')) return 'en-US'
-  if (lower.startsWith('ru')) return 'ru-RU'
-  if (lower.startsWith('ko')) return 'ko-KR'
-  if (lower.startsWith('ja')) return 'ja-JP'
-  return BUILT_IN_DEFAULT as SupportedMainLocale
-}
+const AUTH_LOCALE_LOADER = () => import('./locales/zh-CN-auth.ts')
 
-function readStoredLocale(): string | null {
-  try {
-    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
-      return localStorage.getItem('locale')
-    }
-  } catch {
-    // localStorage may be unavailable in restricted/private contexts or Node tests.
-  }
-  return null
+export function normalizeMainLocale(_raw?: string | null): SupportedMainLocale {
+  return 'zh-CN'
 }
 
 function writeStoredLocale(locale: string): void {
@@ -69,15 +31,6 @@ function writeStoredLocale(locale: string): void {
   }
 }
 
-function resolveInitialLocale(): SupportedMainLocale {
-  const runtimeDefault =
-    typeof window !== 'undefined' ? window.__RUNTIME_CONFIG__?.DEFAULT_LOCALE : undefined
-  const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env
-  const initial =
-    readStoredLocale() || resolveDefaultLocale(runtimeDefault, viteEnv?.VITE_DEFAULT_LOCALE)
-  return normalizeMainLocale(initial)
-}
-
 function isEmbedSurface(): boolean {
   if (isEmbedPage()) return true
   if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
@@ -86,17 +39,18 @@ function isEmbedSurface(): boolean {
   return false
 }
 
-const savedLocale = resolveInitialLocale()
+function isAuthEntryPath(): boolean {
+  if (typeof window === 'undefined') return false
+  const p = window.location.pathname || ''
+  return p === '/login' || p === '/register' || p.endsWith('/login') || p.endsWith('/register')
+}
 
 const i18n = createI18n({
   legacy: false,
-  locale: savedLocale,
+  locale: 'zh-CN',
   fallbackLocale: BUILT_IN_DEFAULT,
   globalInjection: true,
   pluralRules,
-  // Some translations intentionally embed `<strong>` markup (e.g. agent step summaries).
-  // We render them via v-html with our own sanitization, so silence vue-i18n's HTML warning
-  // to avoid flooding the console and slowing renders during history loads.
   warnHtmlMessage: false,
   messages: {},
 })
@@ -104,6 +58,8 @@ const i18n = createI18n({
 const loadedLocales = new Set<SupportedMainLocale>()
 const inflightLoads = new Map<SupportedMainLocale, Promise<SupportedMainLocale>>()
 const embedSeedMessages = new Map<SupportedMainLocale, Record<string, unknown>>()
+let authLocaleLoaded = false
+let authLocaleInflight: Promise<SupportedMainLocale> | null = null
 
 function mergePlainRecords(
   base: Record<string, unknown>,
@@ -135,8 +91,35 @@ export function isLocaleLoaded(locale: string): boolean {
   return loadedLocales.has(normalizeMainLocale(locale))
 }
 
-export async function loadLocaleMessages(rawLocale: string): Promise<SupportedMainLocale> {
-  const target = normalizeMainLocale(rawLocale)
+export function isAuthLocaleLoaded(): boolean {
+  return authLocaleLoaded || loadedLocales.has('zh-CN')
+}
+
+export async function loadAuthLocaleMessages(): Promise<SupportedMainLocale> {
+  if (loadedLocales.has('zh-CN') || authLocaleLoaded) {
+    return 'zh-CN'
+  }
+  if (authLocaleInflight) {
+    return authLocaleInflight
+  }
+  authLocaleInflight = AUTH_LOCALE_LOADER()
+    .then((mod) => {
+      if (!loadedLocales.has('zh-CN')) {
+        const current = i18n.global.getLocaleMessage('zh-CN') as unknown as Record<string, unknown>
+        const merged = mergePlainRecords(mod.default, current || {})
+        i18n.global.setLocaleMessage('zh-CN', merged as never)
+      }
+      authLocaleLoaded = true
+      return 'zh-CN' as SupportedMainLocale
+    })
+    .finally(() => {
+      authLocaleInflight = null
+    })
+  return authLocaleInflight
+}
+
+export async function loadLocaleMessages(_rawLocale?: string): Promise<SupportedMainLocale> {
+  const target: SupportedMainLocale = 'zh-CN'
   if (loadedLocales.has(target)) {
     return target
   }
@@ -150,6 +133,7 @@ export async function loadLocaleMessages(rawLocale: string): Promise<SupportedMa
       const bundle = embedSeed ? mergePlainRecords(embedSeed, mod.default) : mod.default
       i18n.global.setLocaleMessage(target, bundle as never)
       loadedLocales.add(target)
+      authLocaleLoaded = true
       return target
     })
     .finally(() => {
@@ -159,41 +143,36 @@ export async function loadLocaleMessages(rawLocale: string): Promise<SupportedMa
   return task
 }
 
-export function syncEmbedSharedLocale(rawLocale: string): SupportedMainLocale {
-  const target = normalizeMainLocale(rawLocale)
+export async function ensureFullLocaleMessages(): Promise<SupportedMainLocale> {
+  return loadLocaleMessages('zh-CN')
+}
+
+export function syncEmbedSharedLocale(_rawLocale?: string): SupportedMainLocale {
+  const target: SupportedMainLocale = 'zh-CN'
   i18n.global.locale.value = target
-  void loadLocaleMessages(target).catch(() => {
-    // Non-fatal on embed: seeded EMBED_MESSAGES remain available offline.
-  })
+  void loadLocaleMessages(target).catch(() => {})
   return target
 }
 
 export function seedEmbedLocaleMessages(
   bundles: Partial<Record<SupportedMainLocale, Record<string, unknown>>>,
-  activeLocale: string,
+  _activeLocale?: string,
 ): SupportedMainLocale {
-  for (const locale of SUPPORTED_MAIN_LOCALES) {
-    const seed = bundles[locale]
-    if (!seed) continue
-    embedSeedMessages.set(locale, seed)
-    if (loadedLocales.has(locale)) {
-      const current = i18n.global.getLocaleMessage(locale) as unknown as Record<string, unknown>
-      i18n.global.setLocaleMessage(locale, mergePlainRecords(seed, current) as never)
+  const seed = bundles['zh-CN']
+  if (seed) {
+    embedSeedMessages.set('zh-CN', seed)
+    if (loadedLocales.has('zh-CN')) {
+      const current = i18n.global.getLocaleMessage('zh-CN') as unknown as Record<string, unknown>
+      i18n.global.setLocaleMessage('zh-CN', mergePlainRecords(seed, current) as never)
     } else {
-      i18n.global.setLocaleMessage(locale, seed as never)
+      i18n.global.setLocaleMessage('zh-CN', seed as never)
     }
   }
-  return syncEmbedSharedLocale(activeLocale)
+  return syncEmbedSharedLocale('zh-CN')
 }
 
-let languageSwitchSeq = 0
-
-export async function setI18nLanguage(rawLocale: string): Promise<SupportedMainLocale> {
-  const seq = ++languageSwitchSeq
-  const target = await loadLocaleMessages(rawLocale)
-  if (seq !== languageSwitchSeq) {
-    return normalizeMainLocale(i18n.global.locale.value)
-  }
+export async function setI18nLanguage(_rawLocale?: string): Promise<SupportedMainLocale> {
+  const target = await loadLocaleMessages('zh-CN')
   i18n.global.locale.value = target
   writeStoredLocale(target)
   return target
@@ -203,8 +182,8 @@ let bootstrapPromise: Promise<SupportedMainLocale> | null = null
 
 export function initI18n(): Promise<SupportedMainLocale> {
   if (!bootstrapPromise) {
-    const active = normalizeMainLocale(i18n.global.locale.value || savedLocale)
-    const task = loadLocaleMessages(active)
+    const loader = isAuthEntryPath() ? loadAuthLocaleMessages : () => loadLocaleMessages('zh-CN')
+    const task = loader()
       .then((loaded) => {
         i18n.global.locale.value = loaded
         return loaded
@@ -221,7 +200,7 @@ export function initI18n(): Promise<SupportedMainLocale> {
 watch(
   () => i18n.global.locale.value,
   (next) => {
-    if (next && !isEmbedSurface()) {
+    if (next && !isEmbedSurface() && !isAuthEntryPath()) {
       void loadLocaleMessages(next).catch(() => {})
     }
   },
@@ -229,7 +208,7 @@ watch(
 
 if (typeof window !== 'undefined' && !isEmbedSurface()) {
   void initI18n().catch((err) => {
-    console.warn('[WeKnora] Initial locale bundle failed to preload; will retry on bootstrap:', err)
+    console.warn('[InfoHub] Initial locale bundle failed to preload; will retry on bootstrap:', err)
   })
 }
 

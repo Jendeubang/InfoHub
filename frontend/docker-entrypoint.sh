@@ -1,17 +1,13 @@
 #!/bin/sh
 
-# Only emit whitelisted locale tags to avoid config.js injection from env values.
-RUNTIME_DEFAULT_LOCALE=""
-case "${DEFAULT_LOCALE:-}" in
-  zh-CN|zh-TW|en-US|ru-RU|ko-KR|ja-JP) RUNTIME_DEFAULT_LOCALE="${DEFAULT_LOCALE}" ;;
-esac
+# Only emit zh-CN (single Chinese enterprise edition).
+RUNTIME_DEFAULT_LOCALE="zh-CN"
 
 # 生成运行时配置文件，注入环境变量到前端
+# 两个上限分开注入：全站保持知识库的 MAX_FILE_SIZE，技能包上传默认收紧为 20M
+# （无隔离沙箱部署下杜绝 256M 大包上传攻击面；需更大包时显式设置 MAX_SKILL_BUNDLE_SIZE_MB）。
 FILE_MB=${MAX_FILE_SIZE_MB:-50}
-SKILL_MB=${MAX_SKILL_BUNDLE_SIZE_MB:-256}
-if [ "$SKILL_MB" -lt "$FILE_MB" ] 2>/dev/null; then
-  SKILL_MB=$FILE_MB
-fi
+SKILL_MB=${MAX_SKILL_BUNDLE_SIZE_MB:-20}
 if [ "$SKILL_MB" -gt 512 ] 2>/dev/null; then
   SKILL_MB=512
 fi

@@ -3,7 +3,7 @@ import { ref, onUnmounted } from 'vue';
 import { generateRandomString } from '@/utils/index';
 import i18n from '@/i18n';
 import { getApiBaseUrl } from '@/utils/api-base';
-import { getStorageItem } from '@/utils/storageKeys';
+import { getAccessToken, getStorageItem } from '@/utils/storageKeys';
 import type { AssistantAccessLevel } from '@/api/assistant';
 export type { CollaborationStatus, CollaborationTaskStatus, CollaborationProgress,
   CollaborationStatusStreamEvent, ProgressStreamEvent, AgentStepRecord, ChatHistoryMessage } from './streamTypes';
@@ -85,7 +85,7 @@ export function useStream() {
     const apiUrl = getApiBaseUrl();
     
     const embedToken = params.embed_token;
-    const token = embedToken || getStorageItem('token');
+    const token = embedToken || getAccessToken();
     if (!token) {
       error.value = i18n.global.t('error.tokenNotFound');
       stopStream();

@@ -367,7 +367,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterChatRoutes(v1, params.SessionHandler, rbacGuards)
 		RegisterMessageRoutes(v1, params.MessageHandler, rbacGuards)
 		RegisterModelRoutes(v1, params.ModelHandler, params.ModelCredentialsHandler, rbacGuards)
-		RegisterSandboxConfigRoutes(v1, params.SandboxConfigHandler, params.SandboxSkillHandler, rbacGuards)
+		// 无隔离沙箱部署下自动熔断自定义技能包上传/安装，避免上传可执行脚本面。
+		skillSandboxGuard := handler.RequireSandboxEnabled(func() bool {
+			return handler.AnySandboxBackendEnabled(deploymentCapabilitiesFromRouter(params))
+		})
+		RegisterSandboxConfigRoutes(v1, params.SandboxConfigHandler, params.SandboxSkillHandler, rbacGuards, skillSandboxGuard)
 		RegisterMyEnvVarRoutes(v1, params.MeEnvVarHandler)
 		RegisterMyCredentialVaultRoutes(v1, params.CredentialVaultHandler)
 		v1.GET("/me/browser", params.SessionHandler.BrowserSkillAccount)
@@ -478,7 +482,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterStorageBackendRoutes(v1, params.StorageBackendHandler, rbacGuards)
 		RegisterCustomAgentRoutes(v1, params.CustomAgentHandler, rbacGuards)
 		RegisterUserFavoriteRoutes(v1, params.UserFavoriteHandler, rbacGuards)
-		RegisterSkillRoutes(v1, params.SkillHandler, rbacGuards)
+		RegisterSkillRoutes(v1, params.SkillHandler, rbacGuards, skillSandboxGuard)
 		RegisterOrganizationRoutes(v1, params.OrganizationHandler, rbacGuards)
 		RegisterIMChannelRoutes(v1, params.IMHandler, rbacGuards)
 		RegisterEmbedChannelRoutes(v1, params.EmbedChannelHandler, rbacGuards)

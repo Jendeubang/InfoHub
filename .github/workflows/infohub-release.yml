@@ -68,11 +68,18 @@ jobs:
       - name: Run Go unit tests (InfoHub extensions)
         run: |
           go test -count=1 \
+            ./internal/utils/... \
+            ./internal/extension/pageacl/... \
             ./internal/extension/qafeedback/... \
             ./internal/extension/wecomnotify/... \
             ./internal/extension/wecom/... \
             ./internal/extension/wecomsync/... \
-            ./internal/extension/registry/...
+            ./internal/extension/registry/... \
+            ./internal/extension/observability/... \
+            ./internal/router/... \
+            ./internal/mcpserver/...
+          go test -count=1 ./internal/handler/... \
+            -run 'Test(AuthRefreshTokenHttpOnlyCookie|DeploymentCap|OverlayLive|HostSandbox|RemoteSandbox|BuildDeployment|ResolveRuntime|SystemInfo)'
 
       - name: Run enterprise eval runner unit tests
         run: python3 -m unittest discover -s scripts/eval -p "test_*.py" -v

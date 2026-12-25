@@ -12,7 +12,7 @@
  */
 
 export const PROVIDER_SCHEME_PATTERN = 'resource|local|minio|cos|tos|s3|oss|ks3|obs';
-import { getStorageItem } from './storageKeys';
+import { getAccessToken, getStorageItem } from './storageKeys';
 
 const PROVIDER_FILE_SCHEME_RE = new RegExp(`^(${PROVIDER_SCHEME_PATTERN}):\\/\\/\\S+$`, 'i');
 const STORAGE_BACKEND_FILE_SCHEME_RE = new RegExp(
@@ -110,7 +110,7 @@ export function isProtectedFileProxyPath(pathname: string): boolean {
 function tenantRequestHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   try {
-    const token = (getStorageItem('token') || '').trim();
+    const token = (getAccessToken() || '').trim();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }

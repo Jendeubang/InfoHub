@@ -15,19 +15,7 @@
     <link rel="apple-touch-icon" sizes="120x120" type="image/png" href="./public/favicon.ico"/>
 </head>
 <body>
-<script>
-(function(){
-  var t=localStorage.getItem('infohub_theme')||localStorage.getItem('WeKnora_theme')||'light';
-  if(t==='system')t=window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';
-  document.documentElement.setAttribute('theme-mode',t);
-  var bg=t==='dark'?'#181818':'#eee';
-  document.documentElement.style.background=bg;
-  document.documentElement.style.minHeight='100%';
-  document.documentElement.style.colorScheme=t==='dark'?'dark':'light';
-  document.body.style.background=bg;
-  document.body.style.minHeight='100%';
-})();
-</script>
+<script src="%BASE_URL%theme-init.js"></script>
 <script src="%BASE_URL%config.js"></script>
 <!--
   离线部署兼容：提前本地加载 tdesign-icons SVG sprite，避免 tdesign-vue-next 的
@@ -35,15 +23,6 @@
 -->
 <script src="%BASE_URL%tdesign-icons/0.4.1/fonts/index.js"></script>
 <div id="app"></div>
-<script>
-(function(){
-  var t=localStorage.getItem('infohub_theme')||localStorage.getItem('WeKnora_theme')||'light';
-  if(t==='system')t=window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';
-  var bg=t==='dark'?'#181818':'#eee';
-  var el=document.getElementById('app');
-  if(el){ el.style.background=bg; el.style.minHeight='100%'; }
-})();
-</script>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

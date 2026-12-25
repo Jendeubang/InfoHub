@@ -7,7 +7,7 @@ import (
 
 const (
 	defaultMaxFileSizeMB        = 50
-	defaultMaxSkillBundleSizeMB = 256
+	defaultMaxSkillBundleSizeMB = 20
 	// maxSkillBundleSizeMBCeiling matches the install-time uncompressed
 	// archive cap: a download larger than that cannot become a valid skill.
 	maxSkillBundleSizeMBCeiling = 512
@@ -50,13 +50,10 @@ func GetMaxSkillBundleSize() int64 {
 }
 
 // GetMaxSkillBundleSizeMB returns the skill zip cap in MB.
-// MAX_SKILL_BUNDLE_SIZE_MB defaults to 256, is never below MAX_FILE_SIZE_MB,
-// and is capped at 512.
+// MAX_SKILL_BUNDLE_SIZE_MB defaults to 20 (tightened for non-sandboxed
+// deployments) and is capped at 512.
 func GetMaxSkillBundleSizeMB() int64 {
 	skillMB := envSizeMB("MAX_SKILL_BUNDLE_SIZE_MB", defaultMaxSkillBundleSizeMB)
-	if fileMB := GetMaxFileSizeMB(); skillMB < fileMB {
-		skillMB = fileMB
-	}
 	if skillMB > maxSkillBundleSizeMBCeiling {
 		return maxSkillBundleSizeMBCeiling
 	}

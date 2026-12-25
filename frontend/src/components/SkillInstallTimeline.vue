@@ -76,6 +76,7 @@ import { useChatStreamHandler } from '@/composables/useChatStreamHandler'
 import { getMessageList } from '@/api/chat'
 import { configSkillTranscriptUrl, getConfigSkillGuidance, steerConfigSkill, reinstallConfigSkill, type SkillInstallGuidanceState } from '@/api/system'
 import { getApiBaseUrl } from '@/utils/api-base'
+import { getAccessToken } from '@/utils/storageKeys'
 import { generateRandomString } from '@/utils/index'
 import { makeSteerClientId } from '@/utils/steerId'
 import SandboxCommandProgress from './SandboxCommandProgress.vue'
@@ -233,7 +234,7 @@ function stop() {
 // expired and the durable history is the only remaining source.
 async function follow(run: number): Promise<boolean> {
   const url = `${getApiBaseUrl()}${configSkillTranscriptUrl(props.configId, props.skillId)}`
-  const token = localStorage.getItem('infohub_token') || localStorage.getItem('weknora_token')
+  const token = getAccessToken()
   const tenantId = localStorage.getItem('infohub_selected_tenant_id') || localStorage.getItem('weknora_selected_tenant_id')
   const ac = new AbortController()
   controller = ac

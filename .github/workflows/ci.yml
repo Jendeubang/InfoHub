@@ -1,0 +1,107 @@
+name: InfoHub CI
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  pull_request:
+    branches:
+      - master
+      - main
+
+concurrency:
+  group: infohub-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    name: Go & Python & Scripts Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go (from go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Go unit tests
+        run: |
+          go test -count=1 \
+            ./internal/utils/... \
+            ./internal/extension/pageacl/... \
+            ./internal/extension/qafeedback/... \
+            ./internal/extension/wecomnotify/... \
+            ./internal/extension/wecom/... \
+            ./internal/extension/wecomsync/... \
+            ./internal/extension/registry/... \
+            ./internal/extension/observability/... \
+            ./internal/router/... \
+            ./internal/mcpserver/...
+          go test -count=1 ./internal/handler/... \
+            -run 'Test(AuthRefreshTokenHttpOnlyCookie|DeploymentCap|OverlayLive|HostSandbox|RemoteSandbox|BuildDeployment|ResolveRuntime|SystemInfo)'
+
+      - name: Run enterprise eval runner unit tests
+        run: python3 -m unittest discover -s scripts/eval -p "test_*.py" -v
+
+      - name: Validate Linux shell scripts syntax
+        run: |
+          for s in \
+            scripts/release_images.sh \
+            scripts/init_customer.sh \
+            scripts/preflight_check.sh \
+            scripts/install_backup_cron.sh \
+            scripts/backup_all.sh \
+            scripts/restore_all.sh \
+            frontend/docker-entrypoint.sh; do
+            bash -n "$s"
+            echo "[OK] $s"
+          done
+
+  frontend-tests:
+    name: Frontend Tests & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run targeted unit tests
+        run: |
+          npx tsx --test --test-concurrency=1 \
+            src/utils/storageKeys.test.ts \
+            src/utils/authRefresh.test.ts \
+            src/i18n/lazyI18n.test.ts \
+            src/utils/sandboxArtifactRefs.test.ts \
+            src/api/chat/streame.test.ts \
+            src/api/chat/streameOverlap.test.ts \
+            src/composables/useConfigSkillInstallProgress.test.ts \
+            src/composables/useSkillInstallerModel.test.ts \
+            src/stores/browserSource.test.ts \
+            src/stores/sessionInputState.test.ts \
+            src/stores/settingsStorage.test.mjs \
+            src/components/SandboxSkillsPanel.test.mjs \
+            src/views/settings/SkillSettings.test.mjs
+
+      - name: Build production bundle
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: npm run build

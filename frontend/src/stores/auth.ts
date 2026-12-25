@@ -15,12 +15,18 @@ import { useOrganizationStore } from '@/stores/organization'
 import { createSequencedRefresh } from '@/stores/sequencedRefresh'
 import { invalidateAuthRefresh } from '@/utils/authRefresh'
 import {
+  clearAccessToken,
+  clearLoggedOut,
+  getAccessToken,
   getStorageItem,
+  markLoggedOut,
   migrateLegacyStorageKeys,
   removeSessionItem,
   removeStorageItem,
+  setAccessToken,
   setStorageItem,
 } from '@/utils/storageKeys'
+import { LEGACY_SETTINGS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '@/stores/settingsStorage'
 
 /** 登出时丢弃 Pinia 内的空间级资源缓存，避免 SPA 重登复用上一账号数据。 */
 function clearSessionResourceCaches() {
@@ -222,7 +228,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   const setToken = (tokenValue: string) => {
     token.value = tokenValue
-    setStorageItem('token', tokenValue)
+    // 安全加固：Access Token 仅驻留内存，不落盘 localStorage，防止 XSS 持久化窃取。
+    setAccessToken(tokenValue)
+    if (tokenValue) clearLoggedOut()
   }
 
   const setRefreshToken = (refreshTokenValue: string) => {
@@ -265,7 +273,7 @@ export const useAuthStore = defineStore('auth', () => {
       safeRemoveItem(userKey('last_chat_model'))
       safeRemoveItem('weknora_last_chat_model_id')
       removeStorageItem('currentKb')
-      const raw = localStorage.getItem('WeKnora_settings')
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY) || localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY)
       if (raw) {
         const parsed = JSON.parse(raw)
         if (parsed && typeof parsed === 'object') {
@@ -281,7 +289,8 @@ export const useAuthStore = defineStore('auth', () => {
           parsed.selectedFiles = []
           parsed.selectedFileKbMap = {}
           parsed.knowledgeBaseId = ''
-          localStorage.setItem('WeKnora_settings', JSON.stringify(parsed))
+          localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(parsed))
+          localStorage.removeItem(LEGACY_SETTINGS_STORAGE_KEY)
         }
       }
     } catch (e) {
@@ -486,7 +495,9 @@ export const useAuthStore = defineStore('auth', () => {
     authMeRequest.invalidate()
     clearSessionResourceCaches()
 
-    // 清空localStorage（同时清除新旧键）
+    // 清空内存令牌与本地缓存（同时清除新旧键）
+    clearAccessToken()
+    markLoggedOut()
     removeStorageItem('user')
     removeStorageItem('tenant')
     removeStorageItem('token')
@@ -511,7 +522,7 @@ export const useAuthStore = defineStore('auth', () => {
     // 从localStorage恢复状态
     const storedUser = getStorageItem('user')
     const storedTenant = getStorageItem('tenant')
-    const storedToken = getStorageItem('token')
+    const storedToken = getAccessToken()
     const storedRefreshToken = getStorageItem('refreshToken')
     const storedKnowledgeBases = getStorageItem('knowledgeBases')
     const storedCurrentKb = getStorageItem('currentKb')

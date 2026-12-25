@@ -10,8 +10,10 @@ import {
   refreshAccessTokenShared,
   resetAuthRefreshStateForTests,
   runStreamWithAuthRetry,
+  trySilentRefresh,
   type TokenRefreshResult,
 } from './authRefresh.ts'
+import { getAccessToken, setAccessToken } from './storageKeys.ts'
 
 type Store = Record<string, string>
 
@@ -72,7 +74,9 @@ test('concurrent 401s share a single refresh call', async () => {
 
   release({ success: true, data: { token: 'access-2', refreshToken: 'rt-2' } })
   assert.deepEqual(await Promise.all([first, second]), ['access-2', 'access-2'])
-  assert.equal(store.infohub_token, 'access-2')
+  // Access Token 仅存内存，不落盘 localStorage
+  assert.equal(getAccessToken(), 'access-2')
+  assert.equal(store.infohub_token, undefined)
   // 刷新成功后不再将 refresh_token 写入 localStorage（由 HttpOnly Cookie 托管）
   assert.equal(store.infohub_refresh_token, undefined)
   assert.equal(calls, 1)
@@ -109,8 +113,27 @@ test('HttpOnly Cookie mode refreshes with empty body when only access token exis
   })
   assert.equal(received, '')
   assert.equal(token, 'cookie-refreshed-access')
-  assert.equal(store.infohub_token, 'cookie-refreshed-access')
+  assert.equal(getAccessToken(), 'cookie-refreshed-access')
+  assert.equal(store.infohub_token, undefined)
   assert.equal(store.infohub_refresh_token, undefined)
+})
+
+test('trySilentRefresh populates memory access token and never throws on failure', async () => {
+  const { store } = installBrowser('/platform/knowledge-bases')
+  const ok = await trySilentRefresh(async () => ({
+    success: true,
+    data: { token: 'silent-access', refreshToken: 'ignored-cookie-rt' },
+  }))
+  assert.equal(ok, 'silent-access')
+  assert.equal(getAccessToken(), 'silent-access')
+  assert.equal(store.infohub_token, undefined)
+
+  resetAuthRefreshStateForTests()
+  const fail = await trySilentRefresh(async () => {
+    throw new Error('401 no cookie')
+  })
+  assert.equal(fail, null)
+  assert.equal(getAccessToken(), null)
 })
 
 test('a failed refresh clears the newly irrelevant session and redirects', async () => {
@@ -174,7 +197,7 @@ for (const outcome of ['success', 'failure'] as const) {
     await Promise.resolve()
 
     // Another tab replaces localStorage without calling this module's logout hook.
-    store.infohub_token = 'B-access'
+    setAccessToken('B-access')
     store.infohub_refresh_token = 'B-refresh'
     store.infohub_user = '{"id":"B"}'
     if (outcome === 'success') {
@@ -184,7 +207,8 @@ for (const outcome of ['success', 'failure'] as const) {
     }
 
     for (const result of await settled) assertSessionChanged(result)
-    assert.equal(store.infohub_token, 'B-access')
+    assert.equal(getAccessToken(), 'B-access')
+    assert.equal(store.infohub_token, undefined)
     assert.equal(store.infohub_refresh_token, 'B-refresh')
     assert.equal(store.infohub_user, '{"id":"B"}')
     assert.equal(location.href, 'http://localhost/chat')
@@ -221,7 +245,8 @@ test('replacement-session callers share their own refresh even after the old one
   current.resolve({ success: true, data: { token: 'B-new', refreshToken: 'B-new-refresh' } })
   assert.deepEqual(await Promise.all([first, second, third]), ['B-new', 'B-new', 'B-new'])
   assert.equal(calls, 1)
-  assert.equal(store.infohub_token, 'B-new')
+  assert.equal(getAccessToken(), 'B-new')
+  assert.equal(store.infohub_token, undefined)
   assert.equal(store.infohub_refresh_token, undefined)
 })
 
@@ -237,7 +262,8 @@ test('an old failure cannot clear a newer completed refresh', async () => {
   }), 'B-new')
   old.reject(new Error('A failed late'))
   assertSessionChanged((await oldSettled)[0])
-  assert.equal(store.infohub_token, 'B-new')
+  assert.equal(getAccessToken(), 'B-new')
+  assert.equal(store.infohub_token, undefined)
   assert.equal(store.infohub_refresh_token, undefined)
   assert.equal(location.href, 'http://localhost/chat')
 })
@@ -250,11 +276,11 @@ test('logout invalidates a refresh even if the same credentials are restored', a
   const settled = settleRefreshes([refreshAccessTokenShared({ refresh: () => old.promise })])
   await Promise.resolve()
   clearAuthStorage()
-  store.infohub_token = 'access'
+  setAccessToken('access')
   store.infohub_refresh_token = 'refresh'
   old.resolve({ success: true, data: { token: 'old-result', refreshToken: 'old-result-refresh' } })
   assertSessionChanged((await settled)[0])
-  assert.equal(store.infohub_token, 'access')
+  assert.equal(getAccessToken(), 'access')
   assert.equal(location.href, 'http://localhost/chat')
 })
 
@@ -278,10 +304,10 @@ test('changing only the access token also supersedes a pending refresh', async (
   const old = deferredRefresh()
   const settled = settleRefreshes([refreshAccessTokenShared({ refresh: () => old.promise })])
   await Promise.resolve()
-  store.infohub_token = 'replacement-access'
+  setAccessToken('replacement-access')
   old.resolve({ success: true, data: { token: 'old-result', refreshToken: 'old-result-refresh' } })
   assertSessionChanged((await settled)[0])
-  assert.equal(store.infohub_token, 'replacement-access')
+  assert.equal(getAccessToken(), 'replacement-access')
 })
 
 test('a storage read failure releases the refresh lock for a later call', async () => {
@@ -339,11 +365,10 @@ test('cleanup failure still rejects every queued caller and attempts the other k
   assert.deepEqual(retry, { status: 'fulfilled', value: 'fresh' })
 })
 
-test('blocked token writes and cleanup reject queued callers instead of returning an unpersisted token', async () => {
+test('memory access token refresh still succeeds when localStorage writes are blocked', async () => {
   const { store, location } = installBrowser()
   store.infohub_refresh_token = 'rt-1'
-  const storageError = new DOMException('Storage quota exceeded', 'QuotaExceededError')
-  localStorage.setItem = () => { throw storageError }
+  localStorage.setItem = () => { throw new DOMException('Storage quota exceeded', 'QuotaExceededError') }
   localStorage.removeItem = () => { throw new DOMException('Storage access denied', 'SecurityError') }
   let release!: (result: { success: boolean; data: { token: string; refreshToken: string } }) => void
   const pending = new Promise<{ success: boolean; data: { token: string; refreshToken: string } }>(
@@ -352,13 +377,15 @@ test('blocked token writes and cleanup reject queued callers instead of returnin
   const first = refreshAccessTokenShared({ refresh: () => pending })
   const second = refreshAccessTokenShared({ refresh: () => pending })
   const settled = settleRefreshes([first, second])
-  release({ success: true, data: { token: 'unpersisted', refreshToken: 'rt-2' } })
+  release({ success: true, data: { token: 'mem-token', refreshToken: 'rt-2' } })
 
-  for (const result of await settled) {
-    assert.deepEqual(result, { status: 'rejected', reason: storageError })
-  }
-  assert.equal(location.href, '/login')
+  assert.deepEqual(await settled, [
+    { status: 'fulfilled', value: 'mem-token' },
+    { status: 'fulfilled', value: 'mem-token' },
+  ])
+  assert.equal(getAccessToken(), 'mem-token')
   assert.equal(store.infohub_token, undefined)
+  assert.equal(location.href, 'http://localhost/chat')
 })
 
 test('runStreamWithAuthRetry refreshes once and replays with the new token', async () => {
@@ -428,7 +455,8 @@ test('a second handshake 401 after a successful refresh does not wipe tokens', a
     }),
     (err: unknown) => err instanceof Error && err.message === 'please-relogin',
   )
-  assert.equal(store.infohub_token, 'fresh')
+  assert.equal(getAccessToken(), 'fresh')
+  assert.equal(store.infohub_token, undefined)
   assert.equal(store.infohub_refresh_token, undefined)
   assert.equal(location.href, 'http://localhost/chat')
 })
@@ -469,7 +497,8 @@ test('legacy weknora_* tokens migrate seamlessly during refresh', async () => {
     },
   })
   assert.equal(token, 'new-access')
-  assert.equal(store.infohub_token, 'new-access')
+  assert.equal(getAccessToken(), 'new-access')
+  assert.equal(store.infohub_token, undefined)
   assert.equal(store.infohub_refresh_token, undefined)
   assert.equal(store.weknora_token, undefined)
   assert.equal(store.weknora_refresh_token, undefined)

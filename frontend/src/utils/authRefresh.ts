@@ -9,9 +9,13 @@
 import { getApiBaseUrl } from './api-base'
 import {
   ALL_AUTH_STORAGE_KEYS,
+  clearAccessToken,
+  getAccessToken,
   getStorageItem,
-  removeStorageItem,
-  setStorageItem,
+  isExplicitlyLoggedOut,
+  markLoggedOut,
+  resetAccessTokenForTests,
+  setAccessToken,
 } from './storageKeys'
 
 type AuthSession = {
@@ -46,9 +50,9 @@ function assertCurrentSession(session: AuthSession) {
   if (activeRefresh?.session !== session || session.generation !== sessionGeneration) {
     throw new AuthSessionChangedError()
   }
-  // Storage may have changed in another tab, without running our logout hook.
-  if (getStorageItem('refreshToken') !== session.refreshToken
-    || getStorageItem('token') !== session.accessToken) {
+  // Storage may have changed in another tab or been overwritten in memory.
+  if (getAccessToken() !== session.accessToken
+    || getStorageItem('refreshToken') !== session.refreshToken) {
     throw new AuthSessionChangedError()
   }
 }
@@ -100,6 +104,8 @@ export function redirectToLogin() {
 
 export function clearAuthStorage() {
   invalidateAuthRefresh()
+  clearAccessToken()
+  markLoggedOut()
   for (const key of ALL_AUTH_STORAGE_KEYS) {
     try {
       localStorage.removeItem(key)
@@ -120,6 +126,36 @@ async function defaultRefresh(refreshToken: string): Promise<TokenRefreshResult>
   return refreshTokenAPI(refreshToken)
 }
 
+let silentRefreshInflight: Promise<string | null> | null = null
+
+/**
+ * 页面刷新后静默通过 HttpOnly Cookie 换取新的纯内存 Access Token。
+ * 失败（未登录 / Cookie 过期）时静默返回 null，绝不弹错或强制重定向。
+ */
+export async function trySilentRefresh(
+  refresh: (refreshToken?: string) => Promise<TokenRefreshResult> = defaultRefresh,
+): Promise<string | null> {
+  if (isEmbedPage() || isExplicitlyLoggedOut()) return null
+  const existing = getAccessToken()
+  if (existing) return existing
+  if (silentRefreshInflight) return silentRefreshInflight
+  const generation = sessionGeneration
+  silentRefreshInflight = (async () => {
+    try {
+      const response = await refresh('')
+      if (generation !== sessionGeneration) return null
+      if (!response?.success || !response.data?.token) return null
+      setAccessToken(response.data.token)
+      return response.data.token
+    } catch {
+      return null
+    } finally {
+      silentRefreshInflight = null
+    }
+  })()
+  return silentRefreshInflight
+}
+
 /**
  * Refresh the access token, de-duplicated within the current session.
  *
@@ -136,7 +172,7 @@ export async function refreshAccessTokenShared(
   try {
     session = {
       generation: sessionGeneration,
-      accessToken: getStorageItem('token'),
+      accessToken: getAccessToken(),
       refreshToken: getStorageItem('refreshToken'),
     }
   } catch (error) {
@@ -164,10 +200,10 @@ export async function refreshAccessTokenShared(
 
       const { token } = response.data
       committing = true
-      setStorageItem('token', token)
-      // 刷新成功后清理历史 localStorage 中的明文 refresh_token，后续刷新由 HttpOnly Cookie 完成。
+      setAccessToken(token)
       try {
-        removeStorageItem('refreshToken')
+        localStorage.removeItem('infohub_refresh_token')
+        localStorage.removeItem('weknora_refresh_token')
       } catch {
         /* ignore */
       }
@@ -240,4 +276,6 @@ export async function runStreamWithAuthRetry<T>(options: {
 /** Reset module locks between unit tests. */
 export function resetAuthRefreshStateForTests() {
   invalidateAuthRefresh()
+  silentRefreshInflight = null
+  resetAccessTokenForTests()
 }

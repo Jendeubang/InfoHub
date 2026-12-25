@@ -56,7 +56,14 @@ func RegisterSandboxConfigRoutes(
 	h *handler.SandboxConfigHandler,
 	skills *handler.SandboxSkillHandler,
 	g *rbacGuards,
+	skillWriteGuards ...gin.HandlerFunc,
 ) {
+	writeChain := func(final ...gin.HandlerFunc) []gin.HandlerFunc {
+		out := make([]gin.HandlerFunc, 0, len(skillWriteGuards)+len(final))
+		out = append(out, skillWriteGuards...)
+		out = append(out, final...)
+		return out
+	}
 	configs := g.apiKeyGroup(r.Group("/sandbox-configs"), apiKeyFullAccess())
 	{
 		configs.GET("", g.Viewer(), h.List)
@@ -73,11 +80,11 @@ func RegisterSandboxConfigRoutes(
 		// root shell whose output is baked into the image every session of
 		// this config boots, and the listing names what that image carries.
 		configs.GET("/:id/skills", g.Admin(), skills.List)
-		configs.POST("/:id/skills", g.Admin(), skills.Upload)
+		configs.POST("/:id/skills", append([]gin.HandlerFunc{g.Admin()}, writeChain(skills.Upload)...)...)
 		configs.GET("/:id/skills/:skillId", g.Admin(), skills.Get)
 		configs.GET("/:id/skills/:skillId/files", g.Admin(), skills.ListFiles)
 		configs.GET("/:id/skills/:skillId/files/content", g.Admin(), skills.GetFile)
-		configs.POST("/:id/skills/:skillId/reinstall", g.Admin(), skills.Reinstall)
+		configs.POST("/:id/skills/:skillId/reinstall", append([]gin.HandlerFunc{g.Admin()}, writeChain(skills.Reinstall)...)...)
 		configs.GET("/:id/skills/:skillId/guidance", g.Admin(), skills.InstallGuidance)
 		configs.POST("/:id/skills/:skillId/guidance", g.Admin(), skills.SteerInstall)
 		configs.POST("/:id/skills/:skillId/stop", g.Admin(), skills.Stop)

@@ -1,6 +1,6 @@
 import { get, post, put } from '../../utils/request';
 import { getApiBaseUrl } from '../../utils/api-base';
-import { getStorageItem } from '../../utils/storageKeys';
+import { getAccessToken, getStorageItem } from '../../utils/storageKeys';
 import i18n from '@/i18n'
 import type { ModelCapabilities, ModelSpecOverride, ReasoningEffortLevel } from '../model'
 
@@ -468,7 +468,7 @@ export function testMultimodalFunction(testData: {
         formData.append('separators', JSON.stringify(testData.separators));
 
         // 获取鉴权Token
-        const token = getStorageItem('token');
+        const token = getAccessToken();
         const headers: Record<string, string> = {};
         if (token) {
             headers['Authorization'] = `Bearer ${token}`;

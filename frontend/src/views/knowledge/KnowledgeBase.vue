@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useAssistantDataChange } from '@/utils/assistantDataChange';
-import { ref, onMounted, onUnmounted, watch, reactive, computed, nextTick } from "vue";
+import { defineAsyncComponent, ref, onMounted, onUnmounted, watch, reactive, computed, nextTick } from "vue";
 import { MessagePlugin, DialogPlugin } from "tdesign-vue-next";
 import DocContent from "@/components/doc-content.vue";
 import useKnowledgeBase from '@/hooks/useKnowledgeBase';
@@ -15,7 +15,7 @@ import { useAuthStore } from '@/stores/auth';
 import { permissionCanEditKB, permissionCanManageKB } from '@/utils/kbPermission';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { useEditorResourcesStore } from '@/stores/editorResources';
-import KnowledgeBaseEditorModal from './KnowledgeBaseEditorModal.vue';
+const KnowledgeBaseEditorModal = defineAsyncComponent(() => import('./KnowledgeBaseEditorModal.vue'));
 const uiStore = useUIStore();
 const orgStore = useOrganizationStore();
 const authStore = useAuthStore();
@@ -45,7 +45,7 @@ import {
 import { isBatchDownloadableKnowledge } from './knowledgeDownloadFileName';
 import { waitForKnowledgeDeletion } from '@/utils/knowledgeDeletion';
 import { knowledgeSpansPayloadHasTrace } from '@/utils/knowledgeTrace';
-import FAQEntryManager from './components/FAQEntryManager.vue';
+const FAQEntryManager = defineAsyncComponent(() => import('./components/FAQEntryManager.vue'));
 import DocumentListView from './components/DocumentListView.vue';
 import DocumentCardView from './components/DocumentCardView.vue';
 import DocumentBatchBar from './components/DocumentBatchBar.vue';
@@ -62,8 +62,8 @@ import {
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess';
 import { useUploadConfirmStore, type UploadConfirmResult } from '@/stores/uploadConfirm';
 import { useUploadTasksStore } from '@/stores/uploadTasks';
-import WikiBrowser from './wiki/WikiBrowser.vue';
-import ImageGallery from './gallery/ImageGallery.vue';
+const WikiBrowser = defineAsyncComponent(() => import('./wiki/WikiBrowser.vue'));
+const ImageGallery = defineAsyncComponent(() => import('./gallery/ImageGallery.vue'));
 import { getWikiStats } from '@/api/wiki';
 import {
   isKnowledgeParseInFlight,

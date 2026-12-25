@@ -78,7 +78,7 @@ func RegisterUserFavoriteRoutes(r *gin.RouterGroup, h *handler.UserResourceFavor
 // PR 2 currently only exposes a read-only `ListSkills`; gated to
 // Viewer+. Future skill upload / enable endpoints must use Admin+ since
 // skills run sandboxed code on tenant resources.
-func RegisterSkillRoutes(r *gin.RouterGroup, skillHandler *handler.SkillHandler, g *rbacGuards) {
+func RegisterSkillRoutes(r *gin.RouterGroup, skillHandler *handler.SkillHandler, g *rbacGuards, writeGuards ...gin.HandlerFunc) {
 	skills := r.Group("/skills")
 	{
 		// Usable skills for @ mention / chat — Viewer+
@@ -88,10 +88,16 @@ func RegisterSkillRoutes(r *gin.RouterGroup, skillHandler *handler.SkillHandler,
 		skills.GET("/catalog/:id", g.Viewer(), skillHandler.GetCatalog)
 	}
 	// Catalog writes bake into sandbox images; scoped API keys cannot hold them.
+	writeChain := func(final ...gin.HandlerFunc) []gin.HandlerFunc {
+		out := make([]gin.HandlerFunc, 0, len(writeGuards)+len(final))
+		out = append(out, writeGuards...)
+		out = append(out, final...)
+		return out
+	}
 	catalogWrite := g.apiKeyGroup(r.Group("/skills/catalog"), apiKeyFullAccess())
 	{
-		catalogWrite.POST("", g.Admin(), skillHandler.RegisterCatalog)
-		catalogWrite.POST("/:id/install", g.Admin(), skillHandler.InstallCatalog)
+		catalogWrite.POST("", append([]gin.HandlerFunc{g.Admin()}, writeChain(skillHandler.RegisterCatalog)...)...)
+		catalogWrite.POST("/:id/install", append([]gin.HandlerFunc{g.Admin()}, writeChain(skillHandler.InstallCatalog)...)...)
 		catalogWrite.GET("/:id/files", g.Admin(), skillHandler.ListCatalogFiles)
 		catalogWrite.GET("/:id/files/content", g.Admin(), skillHandler.GetCatalogFile)
 		catalogWrite.DELETE("/:id", g.Admin(), skillHandler.DeleteCatalog)

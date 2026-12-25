@@ -7,6 +7,7 @@ import {
 import i18n from '@/i18n'
 import { generateRandomString } from '@/utils'
 import { getApiBaseUrl } from '@/utils/api-base'
+import { getAccessToken } from '@/utils/storageKeys'
 import {
   installRunFinished,
   liveInstallPercent,
@@ -84,7 +85,7 @@ export function useConfigSkillInstallProgress(options?: {
     const isCurrent = () => abortByKey.get(key) === controller
     const stopCurrent = () => { if (isCurrent()) stop(key) }
 
-    const token = localStorage.getItem('infohub_token') || localStorage.getItem('weknora_token')
+    const token = getAccessToken()
     const tenantId = localStorage.getItem('infohub_selected_tenant_id') || localStorage.getItem('weknora_selected_tenant_id')
     const url = `${getApiBaseUrl()}${configSkillInstallEventsUrl(configId, skillId)}`
 

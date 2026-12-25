@@ -1,12 +1,15 @@
 import { fileURLToPath, URL } from 'node:url'
 import { resolve, dirname } from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 import { execSync } from 'node:child_process'
 import { copyPdfJsWasm } from './scripts/copy-pdfjs-wasm.mjs'
 import { createRequire } from 'node:module'
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
+import Components from 'unplugin-vue-components/vite'
+import { TDesignResolver } from '@tdesign-vue-next/auto-import-resolver'
 import JavaScriptObfuscator from 'javascript-obfuscator'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -136,6 +139,33 @@ function pdfJsWasmAssets(): Plugin {
   }
 }
 
+/** 构建期零依赖生成 .gz 伴生预压缩文件，配合 Nginx gzip_static on 零 CPU 下发。 */
+function emitGzipAssets(): Plugin {
+  let outDir = ''
+  return {
+    name: 'emit-gzip-assets',
+    apply: 'build',
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir)
+    },
+    closeBundle() {
+      const assetsDir = resolve(outDir, 'assets')
+      if (!existsSync(assetsDir)) return
+      for (const name of readdirSync(assetsDir)) {
+        if (!/\.(?:js|css|svg)$/i.test(name)) continue
+        const full = resolve(assetsDir, name)
+        const st = statSync(full)
+        if (!st.isFile() || st.size < 1024) continue
+        const raw = readFileSync(full)
+        const compressed = gzipSync(raw, { level: 9 })
+        if (compressed.length < raw.length) {
+          writeFileSync(`${full}.gz`, compressed)
+        }
+      }
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const isProd = mode === 'production'
   const obfuscateEnabled = isProd && process.env.VITE_OBFUSCATE !== 'false'
@@ -197,6 +227,13 @@ export default defineConfig(({ mode }) => {
               return `assets/${dirMatch[1].replace(/\//g, '-')}-[hash].js`
             }
           }
+          if (chunkInfo.name === 'index' && Array.isArray(chunkInfo.moduleIds)) {
+            const joined = chunkInfo.moduleIds.join('|').replace(/\\/g, '/')
+            if (joined.includes('/src/views/chat/')) return 'assets/chunk-chat-[hash].js'
+            if (joined.includes('/src/views/knowledge/')) return 'assets/chunk-knowledge-[hash].js'
+            if (joined.includes('/src/views/settings/')) return 'assets/chunk-settings-[hash].js'
+            return 'assets/chunk-shared-[hash].js'
+          }
           return 'assets/[name]-[hash].js'
         },
         manualChunks(id) {
@@ -220,9 +257,8 @@ export default defineConfig(({ mode }) => {
           if (id.includes('highlight.js')) {
             return 'vendor-highlight'
           }
-          if (id.includes('tdesign-vue-next') || id.includes('tdesign-icons-vue-next')) {
-            return 'vendor-tdesign'
-          }
+          // 不再把整个 tdesign-vue-next 强行塞进单一 1.3MB 大包，
+          // 由 unplugin-vue-components 按路由拆包，登录页仅加载用到的基础控件。
         },
       },
     },
@@ -230,9 +266,19 @@ export default defineConfig(({ mode }) => {
   plugins: [
     vue(),
     vueJsx(),
+    Components({
+      dts: false,
+      resolvers: [
+        TDesignResolver({
+          library: 'vue-next',
+          esm: true,
+        }),
+      ],
+    }),
     embedHtmlDevFallback(),
     pdfJsWasmAssets(),
     obfuscateAppChunks(obfuscateEnabled),
+    emitGzipAssets(),
   ],
   resolve: {
     dedupe: ['vue', 'vue-demi'],
