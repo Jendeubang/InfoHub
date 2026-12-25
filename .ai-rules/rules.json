@@ -1,0 +1,195 @@
+{
+  "version": "1.0.0",
+  "updated_at": "2026-12-25",
+  "scoring": {
+    "penalties": {
+      "P0": 25,
+      "P1": 10,
+      "P2": 3
+    },
+    "weights": {
+      "security": 0.35,
+      "architecture": 0.25,
+      "performance": 0.25,
+      "quality_brand": 0.15
+    }
+  },
+  "agent_docs": {
+    "security": ".ai-rules/01-security.md",
+    "architecture": ".ai-rules/02-architecture-go.md",
+    "performance": ".ai-rules/03-frontend-perf.md",
+    "quality_brand": ".ai-rules/04-brand-and-consistency.md"
+  },
+  "rules": [
+    {
+      "id": "SEC-001",
+      "agent": "security",
+      "severity": "P0",
+      "title": "禁止将认证令牌或刷新令牌写入 localStorage",
+      "pattern": "localStorage\\.setItem\\(\\s*['\"](?:infohub_token|infohub_refresh_token|weknora_token|weknora_refresh_token)['\"]",
+      "paths": ["frontend/src/**"],
+      "exclude_paths": ["**/*.test.*", "**/*.spec.*", "**/storageKeys.ts"],
+      "suggestion": "Access Token 必须使用 frontend/src/utils/storageKeys.ts 中的纯内存 setAccessToken()；Refresh Token 仅由后端 HttpOnly + Secure Cookie 托管。"
+    },
+    {
+      "id": "SEC-002",
+      "agent": "security",
+      "severity": "P0",
+      "title": "疑似硬编码密钥、私钥或真实 API Token",
+      "pattern": "(?:BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|(?:jwt_secret|api_secret|db_password)\\s*[:=]\\s*['\"][^'\"]{8,}['\"])",
+      "paths": ["**/*"],
+      "exclude_paths": ["**/*.md", "**/*.test.*", "**/*.spec.*", "**/*_test.go", ".ai-rules/**", "scripts/aicr/test_aicr.py"],
+      "suggestion": "严禁将私钥、API Key 或密码硬编码进仓库，请改用环境变量或 GitHub Secrets 注入。"
+    },
+    {
+      "id": "SEC-003",
+      "agent": "security",
+      "severity": "P1",
+      "title": "禁止使用已废弃的 X-XSS-Protection 响应头",
+      "pattern": "X-XSS-Protection",
+      "paths": ["frontend/nginx*.conf", "**/*.go", "**/*.yml", "**/*.yaml"],
+      "exclude_paths": ["**/*_test.go", ".ai-rules/**", "scripts/aicr/**"],
+      "suggestion": "移除 X-XSS-Protection，统一依赖 Content-Security-Policy 与 X-Content-Type-Options: nosniff 防护。"
+    },
+    {
+      "id": "SEC-004",
+      "agent": "security",
+      "severity": "P1",
+      "title": "Nginx 代理中禁止用 $scheme 直接覆盖上游 X-Forwarded-Proto",
+      "pattern": "proxy_set_header\\s+X-Forwarded-Proto\\s+\\$scheme\\s*;",
+      "paths": ["frontend/nginx*.conf"],
+      "exclude_paths": [],
+      "suggestion": "改用 map 映射变量 $forwarded_proto，透传宿主机 HTTPS 协议头以确保后端正确下发 Cookie Secure 标志。"
+    },
+    {
+      "id": "SEC-005",
+      "agent": "security",
+      "severity": "P1",
+      "title": "index.html 禁止新增内联可执行 <script> 块",
+      "pattern": "<script(?![^>]*\\bsrc=)(?![^>]*type=['\"]application/ld\\+json['\"])[^>]*>",
+      "paths": ["frontend/index.html"],
+      "exclude_paths": [],
+      "suggestion": "将初始化脚本外置到 frontend/public/*.js 并通过 src=\"%BASE_URL%...\" 引入，便于持续收紧 CSP。"
+    },
+    {
+      "id": "SEC-006",
+      "agent": "security",
+      "severity": "P1",
+      "title": "禁止在 Go 中使用字符串拼接直接构造 SQL 查询",
+      "pattern": "\\.(?:Raw|Exec)\\(\\s*fmt\\.Sprintf\\(",
+      "paths": ["internal/**/*.go", "cmd/**/*.go"],
+      "exclude_paths": ["**/*_test.go"],
+      "suggestion": "改用 GORM 占位符参数化查询（?）或白名单校验，防止 SQL 注入。"
+    },
+    {
+      "id": "SEC-007",
+      "agent": "security",
+      "severity": "P1",
+      "title": "HTML 模板直接渲染 v-html 需确认经过 sanitize 清洗",
+      "pattern": "v-html=",
+      "paths": ["frontend/src/**/*.vue"],
+      "exclude_paths": ["**/*.test.*"],
+      "suggestion": "确保传入 v-html 的内容已经过 DOMPurify / sanitizeHTML / sanitizeMarkdownHTML 处理，防止 XSS。"
+    },
+    {
+      "id": "ARCH-001",
+      "agent": "architecture",
+      "severity": "P1",
+      "title": "受控扩展模块路由应接入 pageacl.RequirePageAccess 后端真鉴权",
+      "pattern": "RegisterRoutes\\([^\\n]*rbacGuards\\)",
+      "paths": ["internal/router/router.go"],
+      "exclude_paths": [],
+      "suggestion": "新增或修改受页面权限矩阵控制的扩展路由时，确认已挂载 pageacl.RequirePageAccess(params.PageACLHandler, pageKey) 或在 PR 中说明豁免理由。"
+    },
+    {
+      "id": "ARCH-002",
+      "agent": "architecture",
+      "severity": "P1",
+      "title": "禁止在业务代码中使用忽略上下文取消的 context.Background()",
+      "pattern": "context\\.Background\\(\\)",
+      "paths": ["internal/handler/**/*.go", "internal/extension/**/*.go"],
+      "exclude_paths": ["**/*_test.go"],
+      "suggestion": "HTTP handler 内优先透传 c.Request.Context()，避免断开连接后协程泄漏或绕过链路超时控制。"
+    },
+    {
+      "id": "ARCH-003",
+      "agent": "architecture",
+      "severity": "P1",
+      "title": "禁止在后端运行时代码中使用 panic 处理常规错误",
+      "pattern": "\\bpanic\\(",
+      "paths": ["internal/handler/**/*.go", "internal/extension/**/*.go", "internal/mcpserver/**/*.go"],
+      "exclude_paths": ["**/*_test.go"],
+      "suggestion": "返回显式 error 或通过 HTTP 状态码/统一错误信封处理异常，避免单次异常拖垮服务进程。"
+    },
+    {
+      "id": "ARCH-004",
+      "agent": "architecture",
+      "severity": "P2",
+      "title": "前端代码遗留 debugger 断点语句",
+      "pattern": "^\\s*debugger\\s*;?\\s*$",
+      "paths": ["frontend/src/**/*.{ts,tsx,js,vue}"],
+      "exclude_paths": ["**/*.test.*"],
+      "suggestion": "提交前移除 debugger 断点语句。"
+    },
+    {
+      "id": "PERF-001",
+      "agent": "performance",
+      "severity": "P1",
+      "title": "入口文件禁止静态全量引入 TDesign 或重型渲染库",
+      "pattern": "import\\s+(?:TDesign\\s+from\\s+['\"]tdesign-vue-next['\"]|[^\\n]+from\\s+['\"](?:mermaid|highlight\\.js|pdfjs-dist|xlsx|docx-preview|@vue-office/pptx)['\"])",
+      "paths": ["frontend/src/main.ts", "frontend/src/App.vue"],
+      "exclude_paths": [],
+      "suggestion": "TDesign 组件通过 unplugin-vue-components 按需加载；重型预览与渲染组件使用 defineAsyncComponent 动态异步引入以保护首屏体积。"
+    },
+    {
+      "id": "PERF-002",
+      "agent": "performance",
+      "severity": "P1",
+      "title": "禁止重新引入非简体中文大语言包",
+      "pattern": "import\\(['\"]\\./locales/(?:en-US|ru-RU|ko-KR|ja-JP|zh-TW)\\.ts['\"]\\)|tdesign-vue-next/esm/locale/(?:en_US|ru_RU|ko_KR|ja_JP|zh_TW)",
+      "paths": ["frontend/src/**"],
+      "exclude_paths": ["**/*.test.*"],
+      "suggestion": "当前企业版统一仅保留简体中文（登录页轻量 zh-CN-auth.ts + 业务页按需 zh-CN.ts），避免重新引入数 MB 语言包。"
+    },
+    {
+      "id": "PERF-003",
+      "agent": "performance",
+      "severity": "P1",
+      "title": "技能包默认上传上限不得随意抬高至 256MB+",
+      "pattern": "MAX_SKILL_BUNDLE_SIZE_MB:-256|defaultMaxSkillBundleSizeMB\\s*=\\s*256",
+      "paths": ["docker-compose.yml", "frontend/docker-entrypoint.sh", "internal/utils/filesize.go"],
+      "exclude_paths": [],
+      "suggestion": "无隔离沙箱部署默认收紧为 20MB，如需临时放宽请通过运行时环境变量配置并注明安全评估。"
+    },
+    {
+      "id": "BRAND-001",
+      "agent": "quality_brand",
+      "severity": "P1",
+      "title": "禁止新增历史 WeKnora_/weknora_ 存储键或日志前缀",
+      "pattern": "(?:WeKnora_settings|WeKnora_theme|\\[WeKnora\\]|data-weknora-|localStorage\\.setItem\\(\\s*['\"]weknora_)",
+      "paths": ["frontend/src/**"],
+      "exclude_paths": ["**/*.test.*", "**/*.spec.*", "**/storageKeys.ts", "**/settingsStorage.ts", "**/preferenceStorage.ts", "**/useResourcePins.ts"],
+      "suggestion": "新代码统一使用 infohub_* 存储键、[InfoHub] 日志前缀及 data-infohub-* 属性，历史兼容迁移集中收敛在 storageKeys.ts。"
+    },
+    {
+      "id": "BRAND-002",
+      "agent": "quality_brand",
+      "severity": "P2",
+      "title": "遗留 TODO/FIXME/HACK 标记未关联跟进项",
+      "pattern": "(?:TODO|FIXME|HACK)\\b(?!.*#\\d+)",
+      "paths": ["internal/**/*.go", "frontend/src/**/*.{ts,vue}"],
+      "exclude_paths": ["**/*_test.go", "**/*.test.*"],
+      "suggestion": "建议将 TODO/FIXME/HACK 关联到具体 Issue 编号（如 TODO(#123): ...），便于后续追踪闭环。"
+    },
+    {
+      "id": "TEST-001",
+      "agent": "quality_brand",
+      "severity": "P1",
+      "title": "禁止在 Go 测试中无理由跳过核心用例（t.Skip）",
+      "pattern": "\\bt\\.Skip(?:f|Now)?\\(",
+      "paths": ["**/*_test.go"],
+      "exclude_paths": [],
+      "suggestion": "除非依赖外部可选环境，请勿跳过单元测试；请在 Skip 说明中明确前置条件。"
+    }
+  ]
+}

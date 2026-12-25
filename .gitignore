@@ -5,6 +5,8 @@
 !.env.production.example
 !.gitignore
 !.github/
+!.ai-rules/
+!.ai-rules/**
 
 # 敏感文件
 *.pem
