@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     InfoHub 本机一键多 Agent AICR 预审脚本。
 
@@ -34,5 +34,5 @@ Write-Host '==> 启动 InfoHub 多 Agent AICR 预审...' -ForegroundColor Cyan
 $code = $LASTEXITCODE
 Write-Host ""
 Get-Content $reportPath -Encoding UTF8
-Write-Host "完整报告已保存至：$reportPath" -ForegroundColor DarkGray
+Write-Host "完整报告已保存至：${reportPath}" -ForegroundColor DarkGray
 exit $code
