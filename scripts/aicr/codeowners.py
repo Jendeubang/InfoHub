@@ -26,10 +26,8 @@ def _pattern_to_regex(pattern: str) -> re.Pattern[str]:
 
     # 把 glob 转为正则
     regex = fnmatch.translate(clean)
-    # fnmatch.translate 返回 (?s:...)\\Z，去掉尾部以便拼接目录语义
-    body = regex
-    if body.endswith(r"\Z"):
-        body = body[:-2]
+    # 兼容 Python 3.13-(尾部 \Z) 与 Python 3.14+(尾部 \z)
+    body = re.sub(r"\\[Zz]$", "", regex)
     # fnmatch 里 .* 不需要特殊改动，把 ** 当作任意层级
     body = body.replace(r"\*\*", ".*")
 
