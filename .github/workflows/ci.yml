@@ -9,10 +9,22 @@ on:
     branches:
       - master
       - main
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "热更新部署范围（auto 自动按变更检测）"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - full
+          - frontend
+          - backend
 
 concurrency:
   group: infohub-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -105,3 +117,264 @@ jobs:
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: npm run build
+
+      - name: Stage frontend artifacts for zero-bloat CD
+        if: github.event_name != 'pull_request'
+        working-directory: .
+        run: |
+          rm -rf /tmp/fe-upload && mkdir -p /tmp/fe-upload/dist /tmp/fe-upload/frontend-nginx
+          cp -a frontend/dist/. /tmp/fe-upload/dist/
+          cp frontend/nginx.conf frontend/nginx-http.conf frontend/nginx-api-proxy.conf frontend/docker-entrypoint.sh /tmp/fe-upload/frontend-nginx/
+
+      - name: Upload frontend bundle artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: infohub-frontend-bundle
+          path: /tmp/fe-upload
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy-hot-swap:
+    name: Deploy Hot-Swap to Tencent Cloud
+    needs: [backend-tests, frontend-tests]
+    if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (with history for change detection)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check deploy secrets gate
+        id: gate
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [[ -z "${DEPLOY_HOST}" || -z "${DEPLOY_SSH_KEY}" ]]; then
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### ℹ️ 未配置 SSH 自动热更新 Secrets，本次已跳过腾讯云部署"
+              echo "如需开启 \`git push\` 后自动零膨胀热更新（免 TCR、不占 Docker 镜像层），请在仓库 **Settings → Secrets and variables → Actions** 配置："
+              echo "- \`DEPLOY_HOST\`：腾讯云服务器 IP（如 \`139.199.174.69\`）"
+              echo "- \`DEPLOY_SSH_KEY\`：免密 SSH 私钥完整内容"
+              echo "- 可选：\`DEPLOY_USER\`（默认 \`root\`）、\`DEPLOY_PORT\`（默认 \`22\`）、\`DEPLOY_DIR\`（默认 \`/opt/infohub\`）"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+
+      - name: Detect changed deploy scope
+        id: detect
+        if: steps.gate.outputs.should_deploy == 'true'
+        env:
+          INPUT_SCOPE: ${{ inputs.scope }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          DO_BACKEND="false"
+          DO_FRONTEND="false"
+
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && -n "${INPUT_SCOPE}" && "${INPUT_SCOPE}" != "auto" ]]; then
+            case "${INPUT_SCOPE}" in
+              full) DO_BACKEND="true"; DO_FRONTEND="true" ;;
+              frontend) DO_FRONTEND="true" ;;
+              backend) DO_BACKEND="true" ;;
+            esac
+            echo "[INFO] Manual scope=${INPUT_SCOPE} => backend=${DO_BACKEND}, frontend=${DO_FRONTEND}"
+          elif [[ -z "${BEFORE_SHA}" || "${BEFORE_SHA}" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            DO_BACKEND="true"
+            DO_FRONTEND="true"
+            echo "[INFO] Baseline commit unavailable, defaulting to full hot-swap."
+          else
+            CHANGED="$(git diff --name-only "${BEFORE_SHA}" "${AFTER_SHA}")"
+            echo "[INFO] Changed files:"
+            echo "${CHANGED}"
+            if echo "${CHANGED}" | grep -qE '^frontend/'; then
+              DO_FRONTEND="true"
+            fi
+            if echo "${CHANGED}" | grep -qE '^(cmd/|internal/|go\.mod$|go\.sum$|third_party/|migrations/|config/)'; then
+              DO_BACKEND="true"
+            fi
+          fi
+
+          echo "do_backend=${DO_BACKEND}" >> "$GITHUB_OUTPUT"
+          echo "do_frontend=${DO_FRONTEND}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${DO_BACKEND}" == "false" && "${DO_FRONTEND}" == "false" ]]; then
+            {
+              echo "### ⏭️ 本次变更未涉及前后端运行时代码，已跳过云端热更新"
+              echo "提交 \`${AFTER_SHA::7}\` 仅修改文档或工作流配置，无需重启线上容器。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Setup Go for backend build
+        if: steps.gate.outputs.should_deploy == 'true' && steps.detect.outputs.do_backend == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build stripped Linux backend binary
+        if: steps.gate.outputs.should_deploy == 'true' && steps.detect.outputs.do_backend == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libsqlite3-dev
+          mkdir -p /tmp/infohub-stage
+          CGO_ENABLED=1 go build -ldflags="-s -w" -o /tmp/infohub-stage/WeKnora ./cmd/server
+          ls -lh /tmp/infohub-stage/WeKnora
+
+      - name: Download prebuilt frontend bundle artifact
+        if: steps.gate.outputs.should_deploy == 'true' && steps.detect.outputs.do_frontend == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: infohub-frontend-bundle
+          path: /tmp/infohub-stage
+
+      - name: Package and hot-swap deploy to Tencent Cloud
+        if: steps.gate.outputs.should_deploy == 'true' && (steps.detect.outputs.do_backend == 'true' || steps.detect.outputs.do_frontend == 'true')
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          DO_BACKEND: ${{ steps.detect.outputs.do_backend }}
+          DO_FRONTEND: ${{ steps.detect.outputs.do_frontend }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          PORT="${DEPLOY_PORT:-22}"
+          USER="${DEPLOY_USER:-root}"
+          APP_DIR="${DEPLOY_DIR:-/opt/infohub}"
+          LOCAL_TAR="/tmp/infohub-sync.tar.gz"
+          REMOTE_TAR="/tmp/infohub-sync-${COMMIT_SHA::7}.tar.gz"
+
+          PACK_ITEMS=()
+          if [[ "${DO_BACKEND}" == "true" ]]; then
+            PACK_ITEMS+=("WeKnora")
+          fi
+          if [[ "${DO_FRONTEND}" == "true" ]]; then
+            PACK_ITEMS+=("dist" "frontend-nginx")
+          fi
+
+          tar -czf "${LOCAL_TAR}" -C /tmp/infohub-stage "${PACK_ITEMS[@]}"
+          TAR_SIZE="$(du -h "${LOCAL_TAR}" | cut -f1)"
+          echo "[INFO] Hot-swap archive size: ${TAR_SIZE} (backend=${DO_BACKEND}, frontend=${DO_FRONTEND})"
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          KEY_FILE="$(mktemp ~/.ssh/id_deploy.XXXXXX)"
+          trap 'rm -f "${KEY_FILE}" "${LOCAL_TAR}"' EXIT
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+
+          SSH_OPTS=(-4 -i "${KEY_FILE}" -p "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          SCP_OPTS=(-4 -i "${KEY_FILE}" -P "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+
+          scp "${SCP_OPTS[@]}" "${LOCAL_TAR}" "${USER}@${DEPLOY_HOST}:${REMOTE_TAR}"
+
+          ssh "${SSH_OPTS[@]}" "${USER}@${DEPLOY_HOST}" bash -s -- "${APP_DIR}" "${REMOTE_TAR}" "${DO_BACKEND}" "${DO_FRONTEND}" <<'REMOTE'
+          set -euo pipefail
+          APP_DIR="$1"
+          REMOTE_TAR="$2"
+          DO_BACKEND="$3"
+          DO_FRONTEND="$4"
+          WORK="/tmp/infohub-ci-unpack"
+
+          rm -rf "${WORK}" && mkdir -p "${WORK}"
+          tar -xzf "${REMOTE_TAR}" -C "${WORK}"
+          rm -f "${REMOTE_TAR}"
+
+          NEED_RECREATE=""
+
+          if [[ "${DO_BACKEND}" == "true" ]]; then
+            cp -f "${WORK}/WeKnora" "${APP_DIR}/WeKnora.new"
+            chmod 755 "${APP_DIR}/WeKnora.new"
+            if docker ps --format '{{.Names}}' | grep -qx 'WeKnora-app'; then
+              docker stop WeKnora-app >/dev/null
+            fi
+            mv -f "${APP_DIR}/WeKnora.new" "${APP_DIR}/WeKnora"
+          fi
+
+          if [[ "${DO_FRONTEND}" == "true" ]]; then
+            mkdir -p "${APP_DIR}/frontend-dist"
+            find "${APP_DIR}/frontend-dist" -mindepth 1 -delete
+            cp -a "${WORK}/dist/." "${APP_DIR}/frontend-dist/"
+            chmod -R a+rX "${APP_DIR}/frontend-dist"
+            if [[ -d "${WORK}/frontend-nginx" ]]; then
+              mkdir -p "${APP_DIR}/frontend-nginx"
+              cp -f "${WORK}/frontend-nginx/"* "${APP_DIR}/frontend-nginx/"
+              chmod 644 "${APP_DIR}/frontend-nginx/"*.conf
+              chmod 755 "${APP_DIR}/frontend-nginx/docker-entrypoint.sh"
+            fi
+          fi
+
+          # 增量补齐 frontend-nginx 挂载，严禁覆盖已有 wecom-cli / docreader 自定义挂载
+          OVERRIDE="${APP_DIR}/docker-compose.override.yml"
+          if [[ -d "${APP_DIR}/frontend-nginx" && -f "${OVERRIDE}" ]]; then
+            if ! grep -q 'frontend-nginx/nginx-api-proxy.conf' "${OVERRIDE}" 2>/dev/null; then
+              python3 - "${OVERRIDE}" <<'PY'
+          import sys
+          path = sys.argv[1]
+          with open(path, 'r', encoding='utf-8') as f:
+              content = f.read()
+          marker = '      - ./frontend-dist:/usr/share/nginx/html\n'
+          extra = (
+              '      - ./frontend-nginx/nginx.conf:/etc/nginx/templates/default.conf.template:ro\n'
+              '      - ./frontend-nginx/nginx-http.conf:/etc/nginx/templates/00-weknora-http.conf.template:ro\n'
+              '      - ./frontend-nginx/nginx-api-proxy.conf:/etc/nginx/api-proxy.conf:ro\n'
+              '      - ./frontend-nginx/docker-entrypoint.sh:/docker-entrypoint.sh:ro\n'
+          )
+          if marker in content and 'frontend-nginx/nginx-api-proxy.conf' not in content:
+              content = content.replace(marker, marker + extra, 1)
+              with open(path, 'w', encoding='utf-8') as f:
+                  f.write(content)
+          PY
+              NEED_RECREATE="1"
+            fi
+          fi
+
+          cd "${APP_DIR}"
+          if [[ "${NEED_RECREATE}" == "1" ]]; then
+            if [[ "${DO_BACKEND}" == "true" ]]; then
+              docker compose --profile asr --profile wecom-cli up -d --force-recreate app frontend
+            else
+              docker compose --profile asr --profile wecom-cli up -d --force-recreate frontend
+            fi
+          else
+            if [[ "${DO_BACKEND}" == "true" ]]; then docker start WeKnora-app >/dev/null; fi
+            if [[ "${DO_FRONTEND}" == "true" ]]; then docker restart WeKnora-frontend >/dev/null; fi
+          fi
+
+          rm -rf "${WORK}"
+
+          echo "[INFO] 等待 InfoHub 健康检查..."
+          for i in $(seq 1 15); do
+            if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              APP_HEALTH="$(curl -fsS http://127.0.0.1:8080/health)"
+              break
+            fi
+            if [[ "$i" -eq 15 ]]; then
+              echo "[ERR] 健康检查超时，最近 40 行后端日志："
+              docker logs --tail 40 WeKnora-app || true
+              exit 1
+            fi
+            sleep 3
+          done
+          HTTPS_8443="$(curl -ks -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/)"
+          DISK_LINE="$(df -h / | tail -n 1)"
+          echo "APP_HEALTH=${APP_HEALTH}"
+          echo "HTTPS_8443=${HTTPS_8443}"
+          echo "DISK=${DISK_LINE}"
+          [[ "${HTTPS_8443}" == "200" ]] || { echo "[ERR] HTTPS 8443 返回异常: ${HTTPS_8443}"; exit 1; }
+          echo "CI_HOT_SWAP_SUCCESS"
+          REMOTE
+
+          {
+            echo "### ✅ InfoHub 零膨胀热更新发布成功（\`${COMMIT_SHA::7}\`）"
+            echo "- 部署范围：\`backend=${DO_BACKEND}\` / \`frontend=${DO_FRONTEND}\`（包体积 \`${TAR_SIZE}\`）"
+            echo "- 方式：免 TCR 二进制 + 静态包热替换（零 Docker 镜像层膨胀）"
+          } >> "$GITHUB_STEP_SUMMARY"
