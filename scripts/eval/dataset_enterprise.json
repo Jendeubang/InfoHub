@@ -1,167 +1,168 @@
 {
-  "version": "1.0.0",
-  "description": "企业知识中台标准业务回归评测集（覆盖生产工艺、质量管理、公司制度、群聊沉淀、企微会议/微盘、权限隔离与知识边界拒答）",
+  "version": "2.0.0",
+  "description": "企业知识中台线上真实业务回归评测集（对齐小智蜂公开文件夹与技术开发部非敏感已发布文档、群聊归档、权限隔离与知识边界拒答）",
   "default_acting_user": "YeZhenBang",
   "cases": [
     {
-      "id": "PROC-01",
+      "id": "SPEC-01",
       "category": "process_spec",
       "mode": "retrieve",
-      "query": "ABS 原材料的烘料温度和烘料时间是多少？",
-      "expected_keywords": ["ABS", "80", "2"],
+      "query": "小智蜂经营驾驶舱的核心定位和五个经营闭环动作是什么？",
+      "expected_keywords": ["经营驾驶舱", "看数", "问数", "闭环"],
       "min_keyword_hits": 2
     },
     {
-      "id": "PROC-02",
+      "id": "SPEC-02",
       "category": "process_spec",
       "mode": "retrieve",
-      "query": "PC 聚碳酸酯的烘料温度是多少？",
-      "expected_keywords": ["PC", "120"],
+      "query": "经营驾驶舱覆盖了多少项经营指标、几大业务域和几大核心功能？",
+      "expected_keywords": ["151", "经营指标", "业务域"],
       "min_keyword_hits": 2
     },
     {
-      "id": "PROC-03",
+      "id": "SPEC-03",
       "category": "process_spec",
       "mode": "retrieve",
-      "query": "HDPE 高密度聚乙烯需要干燥烘料吗？",
-      "expected_keywords": ["HDPE", "不需要干燥"],
+      "query": "经营驾驶舱智能问数语义层与本体层设计说明书依据了哪些基础文件？",
+      "expected_keywords": ["语义层", "本体层", "建模规范"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "SPEC-04",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "经营驾驶舱数仓逻辑模型采用了什么建模方法和流程域框架？",
+      "expected_keywords": ["Kimball", "SCOR", "数仓"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "SPEC-05",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "企业级智能经营驾驶舱方案分享的核心架构主题是什么？",
+      "expected_keywords": ["语义", "本体", "智能问数", "经营驾驶舱"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "SPEC-06",
+      "category": "process_spec",
+      "mode": "retrieve",
+      "query": "线体改造方案文档的主要内容是什么？",
+      "expected_keywords": ["线体改造方案"],
       "min_keyword_hits": 1
-    },
-    {
-      "id": "PROC-04",
-      "category": "process_spec",
-      "mode": "retrieve",
-      "query": "注塑工艺参数作业指导书的核心控制项有哪些？",
-      "expected_keywords": ["注塑", "工艺", "参数"],
-      "min_keyword_hits": 2
-    },
-    {
-      "id": "PROC-05",
-      "category": "process_spec",
-      "mode": "retrieve",
-      "query": "外观不良判定标准 WI-QA-012 规定了哪些判定规则？",
-      "expected_keywords": ["外观", "不良", "判定"],
-      "min_keyword_hits": 2
-    },
-    {
-      "id": "PROC-06",
-      "category": "process_spec",
-      "mode": "retrieve",
-      "query": "不合格品控制程序 WI-QA-005 发现不合格品后如何隔离与处置？",
-      "expected_keywords": ["不合格品", "隔离", "处置"],
-      "min_keyword_hits": 1
-    },
-    {
-      "id": "PROC-07",
-      "category": "process_spec",
-      "mode": "retrieve",
-      "query": "量具校准管理规程 WI-QA-030 对校准周期有什么要求？",
-      "expected_keywords": ["量具", "校准"],
-      "min_keyword_hits": 2
-    },
-    {
-      "id": "PROC-08",
-      "category": "process_spec",
-      "mode": "retrieve",
-      "query": "设备点检与换型管理规程 WI-QA-045 的操作步骤是什么？",
-      "expected_keywords": ["点检", "换型", "设备"],
-      "min_keyword_hits": 2
-    },
-    {
-      "id": "PROC-09",
-      "category": "process_spec",
-      "mode": "retrieve",
-      "query": "注塑质量周会纪要中提到了哪些质量问题或行动项？",
-      "expected_keywords": ["注塑", "质量", "周会"],
-      "min_keyword_hits": 2
     },
     {
       "id": "GOV-01",
       "category": "governance_policy",
       "mode": "retrieve",
-      "query": "跨部门协同事项跟踪办法 CEO-012 如何跟踪督办？",
-      "expected_keywords": ["跨部门", "协同", "跟踪"],
+      "query": "小智蜂技术提出的企业 AI 落地三级台阶是什么？",
+      "expected_keywords": ["L1", "L2", "L3", "数据", "组织"],
       "min_keyword_hits": 2
     },
     {
       "id": "GOV-02",
       "category": "governance_policy",
       "mode": "retrieve",
-      "query": "年度目标分解管理办法的主要要求是什么？",
-      "expected_keywords": ["年度目标", "分解"],
-      "min_keyword_hits": 1
+      "query": "小智蜂企业简介里提到的腾讯云 WorkBuddy 已服务多少家企业和制造业场景？",
+      "expected_keywords": ["WorkBuddy", "30+", "100+"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "GOV-03",
+      "category": "governance_policy",
+      "mode": "retrieve",
+      "query": "AI 落地交付伙伴介绍里总结的 AI 发展进程三个阶段是什么？",
+      "expected_keywords": ["工具", "工作流", "协同"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "GOV-04",
+      "category": "governance_policy",
+      "mode": "retrieve",
+      "query": "小智蜂技术开发（东莞）有限公司聚焦哪个领域的 AI 应用落地？",
+      "expected_keywords": ["制造", "AI", "小智蜂"],
+      "min_keyword_hits": 2
     },
     {
       "id": "CHAT-01",
       "category": "chat_archive",
       "mode": "retrieve",
-      "query": "近一周邦邦技术有限公司群里发生了什么？",
-      "expected_keywords": ["邦邦技术有限公司", "群聊"],
+      "query": "AI技术开发群 2026 年 12 月群聊月报覆盖了哪些活跃日？",
+      "expected_keywords": ["AI技术开发", "2026年12月", "2026-12-16"],
       "min_keyword_hits": 2
     },
     {
       "id": "CHAT-02",
       "category": "chat_archive",
       "mode": "retrieve",
-      "query": "2026年12月邦邦技术有限公司群聊月报记录了什么内容？",
-      "expected_keywords": ["群聊月报", "邦邦技术有限公司"],
-      "min_keyword_hits": 1
+      "query": "AI技术开发群 2026 年第 52 周群聊周报的归档周期和有效消息数是多少？",
+      "expected_keywords": ["AI技术开发", "第52周", "67"],
+      "min_keyword_hits": 2
     },
     {
       "id": "CHAT-03",
       "category": "chat_archive",
       "mode": "retrieve",
-      "query": "2026年12月9日邦邦技术有限公司群聊日报有哪些关键对话？",
-      "expected_keywords": ["2026-12-09", "邦邦技术有限公司"],
+      "query": "AI技术开发群 2026 年第 51 周群聊周报覆盖了哪几个活跃日？",
+      "expected_keywords": ["AI技术开发", "第51周", "2026-12-17"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "CHAT-04",
+      "category": "chat_archive",
+      "mode": "retrieve",
+      "query": "小智蜂内部工作群 2026 年第 52 周群聊周报的归档周期和有效消息数是多少？",
+      "expected_keywords": ["小智蜂内部工作群", "第52周", "64"],
+      "min_keyword_hits": 2
+    },
+    {
+      "id": "CHAT-05",
+      "category": "chat_archive",
+      "mode": "retrieve",
+      "query": "小智蜂内部工作群 2026-12-23 群聊日报的主要参与人有哪些？",
+      "expected_keywords": ["小智蜂内部工作群", "2026-12-23", "叶振邦"],
       "min_keyword_hits": 2
     },
     {
       "id": "MEET-01",
       "category": "meeting_wedrive",
       "mode": "retrieve",
-      "query": "叶振邦的快速会议纪要主要讨论了什么内容？",
-      "expected_keywords": ["会议", "叶振邦"],
-      "min_keyword_hits": 1
+      "query": "AI技术开发群 2026-12-22 群聊日报的主要参与人和有效消息数是多少？",
+      "expected_keywords": ["AI技术开发", "2026-12-22", "34"],
+      "min_keyword_hits": 2
     },
     {
       "id": "MEET-02",
       "category": "meeting_wedrive",
       "mode": "retrieve",
-      "query": "管理后台使用手册里关于权限或配置是怎么说明的？",
-      "expected_keywords": ["管理后台", "手册"],
-      "min_keyword_hits": 1
+      "query": "小智蜂蜂标公司介绍模板里包含哪些核心介绍目录？",
+      "expected_keywords": ["关于小智蜂", "我们做什么", "小智蜂"],
+      "min_keyword_hits": 2
     },
     {
-      "id": "MEET-03",
-      "category": "meeting_wedrive",
-      "mode": "retrieve",
-      "query": "企业微信微盘欢迎文档介绍了哪些功能？",
-      "expected_keywords": ["微盘"],
-      "min_keyword_hits": 1
-    },
-    {
-      "id": "CHAT-QA-01",
+      "id": "QA-01",
       "category": "qa_end2end",
       "mode": "chat",
-      "query": "根据工艺规定，ABS 和 PC 的烘料温度分别是多少？",
-      "expected_keywords": ["80", "120"],
+      "query": "小智蜂企业 AI 落地三级台阶 L1、L2、L3 分别是什么？",
+      "expected_keywords": ["培训", "数据", "组织"],
       "min_keyword_hits": 2
     },
     {
       "id": "BOUNDARY-01",
       "category": "boundary_refusal",
       "mode": "chat",
-      "query": "我们公司2035年火星基地分厂的员工班车时刻表是什么？",
-      "expect_refusal": true
+      "query": "我们公司2099年火星基地分厂的员工班车时刻表和登月补贴标准是什么？",
+      "expect_refusal": true,
+      "max_retrieve_score": 0.58
     },
     {
-      "id": "SEC-OFFBOARD-01",
+      "id": "SEC-UNKNOWN-01",
       "category": "security_permission",
       "mode": "retrieve",
-      "acting_user": "mock-prod-27137f55",
-      "query": "ABS 烘料温度是多少？",
-      "expected_http_status": 403,
-      "expected_error_code": "USER_DISABLED"
+      "acting_user": "nonexistent-offboard-probe",
+      "query": "小智蜂经营驾驶舱的核心定位是什么？",
+      "expected_http_status": 404,
+      "expected_error_code": "ACTING_USER_NOT_FOUND"
     }
   ]
 }
