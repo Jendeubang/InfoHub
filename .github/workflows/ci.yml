@@ -228,21 +228,39 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Setup Go for backend build
+      - name: Cache Bookworm Go modules & build cache
         if: steps.gate.outputs.should_deploy == 'true' && steps.detect.outputs.do_backend == 'true'
-        uses: actions/setup-go@v5
+        uses: actions/cache@v4
         with:
-          go-version-file: go.mod
-          cache: true
+          path: |
+            /tmp/go-mod-cache
+            /tmp/go-build-cache
+          key: infohub-bookworm-go-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            infohub-bookworm-go-
 
-      - name: Build stripped Linux backend binary
+      - name: Build stripped Linux backend binary (Debian Bookworm ABI)
         if: steps.gate.outputs.should_deploy == 'true' && steps.detect.outputs.do_backend == 'true'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libsqlite3-dev
-          mkdir -p /tmp/infohub-stage
-          CGO_ENABLED=1 go build -ldflags="-s -w" -o /tmp/infohub-stage/WeKnora ./cmd/server
+          set -euo pipefail
+          mkdir -p /tmp/infohub-stage /tmp/go-mod-cache /tmp/go-build-cache
+          # 必须在 Debian Bookworm (GLIBC 2.36) 容器内编译，避免 ubuntu-latest 宿主机编出 GLIBC 2.38/2.43 二进制导致线上启动失败
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/src" \
+            -v /tmp/infohub-stage:/out \
+            -v /tmp/go-mod-cache:/go/pkg/mod \
+            -v /tmp/go-build-cache:/root/.cache/go-build \
+            -w /src \
+            -e CGO_ENABLED=1 \
+            golang:1.26-bookworm \
+            bash -c 'set -euo pipefail; apt-get update -qq && apt-get install -y -qq --no-install-recommends libsqlite3-dev >/dev/null && go build -ldflags="-s -w" -o /out/WeKnora ./cmd/server'
           ls -lh /tmp/infohub-stage/WeKnora
+          MAX_GLIBC="$(readelf -V /tmp/infohub-stage/WeKnora | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -V | tail -n 1 || true)"
+          echo "[INFO] Built binary max GLIBC requirement: ${MAX_GLIBC:-none}"
+          if [[ -n "${MAX_GLIBC}" ]] && [[ "$(printf '%s\n2.36\n' "${MAX_GLIBC}" | sort -V | tail -n 1)" != "2.36" ]]; then
+            echo "[ERR] 检测到二进制依赖 GLIBC_${MAX_GLIBC} > 2.36，与线上 Debian Bookworm 容器不兼容，已阻断发布！"
+            exit 1
+          fi
 
       - name: Download prebuilt frontend bundle artifact
         if: steps.gate.outputs.should_deploy == 'true' && steps.detect.outputs.do_frontend == 'true'
