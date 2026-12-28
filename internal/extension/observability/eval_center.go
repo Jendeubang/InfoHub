@@ -355,6 +355,107 @@ func saveEvalSuiteDB(ctx context.Context, db *gorm.DB, tid uint64, actor string,
 	}, nil
 }
 
+// AppendEvalCase POST /api/v1/ext/observability/eval/suites/:id/cases
+// 支持从「盲区台账」一键将员工纠偏/点踩提问幂等追加至指定金标准评测集。
+func (h *Handler) AppendEvalCase(c *gin.Context) {
+	tid, ok := resolveTenantRequired(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+		return
+	}
+	suiteID := strings.TrimSpace(c.Param("id"))
+	if suiteID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "suite id required"})
+		return
+	}
+	var tc EvalCase
+	if err := c.ShouldBindJSON(&tc); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "无效的测试用例参数"})
+		return
+	}
+	if strings.TrimSpace(tc.Question) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "评测问题不能为空"})
+		return
+	}
+	db := h.evalDB()
+	if err := ensureEvalTables(db); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	actor, _ := types.UserIDFromContext(c.Request.Context())
+	suite, appended, err := appendEvalCaseDB(c.Request.Context(), db, tid, suiteID, actor, tc)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "评测题库不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"suite": suite, "appended": appended}})
+}
+
+func appendEvalCaseDB(
+	ctx context.Context, db *gorm.DB, tid uint64, suiteID, actor string, tc EvalCase,
+) (*EvalSuite, bool, error) {
+	suites, err := listEvalSuitesDB(ctx, db, tid)
+	if err != nil {
+		return nil, false, err
+	}
+	var target *EvalSuite
+	for i := range suites {
+		if suites[i].ID == suiteID {
+			target = &suites[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, false, fmt.Errorf("suite %s not found", suiteID)
+	}
+	normQ := strings.ToLower(strings.TrimSpace(tc.Question))
+	for _, existing := range target.Cases {
+		if strings.ToLower(strings.TrimSpace(existing.Question)) == normQ {
+			return target, false, nil
+		}
+	}
+	maxIdx := len(target.Cases)
+	for _, existing := range target.Cases {
+		if strings.HasPrefix(strings.ToUpper(existing.ID), "Q") {
+			var n int
+			if _, err := fmt.Sscanf(strings.ToUpper(existing.ID), "Q%d", &n); err == nil && n > maxIdx {
+				maxIdx = n
+			}
+		}
+	}
+	cid := strings.TrimSpace(tc.ID)
+	if cid == "" {
+		cid = fmt.Sprintf("Q%02d", maxIdx+1)
+	}
+	newCase := EvalCase{
+		ID:               cid,
+		Question:         strings.TrimSpace(tc.Question),
+		ExpectedDoc:      strings.TrimSpace(tc.ExpectedDoc),
+		ExpectedKeywords: tc.ExpectedKeywords,
+		ExpectRefusal:    tc.ExpectRefusal,
+		Category:         strings.TrimSpace(tc.Category),
+	}
+	if newCase.Category == "" {
+		newCase.Category = "gap_closure"
+	}
+	updatedCases := append(target.Cases, newCase)
+	saved, err := saveEvalSuiteDB(ctx, db, tid, actor, saveEvalSuiteBody{
+		ID:          target.ID,
+		Name:        target.Name,
+		Description: target.Description,
+		KBIDs:       target.KBIDs,
+		Cases:       updatedCases,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return saved, true, nil
+}
+
 // AutoGenerateEvalSuite 从本租户现有已发布文档自动抽样生成一套开箱即用的金标准题库（含正向检索题 + 负向拒答题）。
 // POST /api/v1/ext/observability/eval/suites/auto-generate
 func (h *Handler) AutoGenerateEvalSuite(c *gin.Context) {

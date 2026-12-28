@@ -113,7 +113,7 @@ func TestOpsHealth_TraceSLATenantIsolationAndEndpoint(t *testing.T) {
 	}
 	stmts := []string{
 		`CREATE TABLE observability_traces (id TEXT PRIMARY KEY, tenant_id INTEGER, user_id TEXT, duration_ms INTEGER, status TEXT, error_count INTEGER, models TEXT, started_at DATETIME);`,
-		`CREATE TABLE knowledges (id TEXT PRIMARY KEY, tenant_id INTEGER, parse_status TEXT, deleted_at DATETIME);`,
+		`CREATE TABLE knowledges (id TEXT PRIMARY KEY, tenant_id INTEGER, parse_status TEXT, title TEXT, file_type TEXT, deleted_at DATETIME);`,
 	}
 	for _, s := range stmts {
 		if err := db.Exec(s).Error; err != nil {
@@ -134,7 +134,7 @@ func TestOpsHealth_TraceSLATenantIsolationAndEndpoint(t *testing.T) {
 	}
 	// 另一租户高耗时 trace，不得混入租户 10000 视角
 	db.Exec(`INSERT INTO observability_traces VALUES ('t-other', 20000, 'u2', 99999, 'completed', 0, '["gpt"]', ?)`, now)
-	db.Exec(`INSERT INTO knowledges VALUES ('k1', 10000, 'failed', NULL)`)
+	db.Exec(`INSERT INTO knowledges VALUES ('k1', 10000, 'failed', '规范文档', 'md', NULL), ('k2', 10000, 'completed', '群聊图片-20261223', 'png', NULL), ('k3', 10000, 'completed', '报价截图', 'jpg', NULL)`)
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -165,8 +165,8 @@ func TestOpsHealth_TraceSLATenantIsolationAndEndpoint(t *testing.T) {
 	if len(sla.SlowTraces) == 0 || sla.SlowTraces[0].ID != "t-e" {
 		t.Fatalf("expected t-e as slowest trace for tenant 10000, got %+v", sla.SlowTraces)
 	}
-	if resp.Data.Governance.FailedDocsCount != 1 {
-		t.Fatalf("expected FailedDocsCount=1, got %+v", resp.Data.Governance)
+	if resp.Data.Governance.FailedDocsCount != 1 || resp.Data.Governance.TotalDocsCount != 3 || resp.Data.Governance.OCRImageDocsCount != 2 {
+		t.Fatalf("expected Failed=1 Total=3 OCRImages=2, got %+v", resp.Data.Governance)
 	}
 	if resp.Data.Database.Driver != "sqlite" || len(resp.Data.Database.TableStats) == 0 {
 		t.Fatalf("expected sqlite table stats, got %+v", resp.Data.Database)

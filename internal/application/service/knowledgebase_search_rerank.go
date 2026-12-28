@@ -169,6 +169,17 @@ func (s *knowledgeBaseService) rerankCandidates(
 		return nil
 	}
 	if modelID == "" {
+		if reranking.BuiltinRerankEnabled() {
+			reranked := reranking.RerankBySignals(query, candidates, topK)
+			diag.Outcome = types.RerankOutcomeOK
+			diag.Applied = true
+			diag.ModelID = "builtin-signals-v1"
+			diag.ModelSource = "builtin"
+			if len(reranked) > 0 {
+				diag.TopScore = reranked[0].Score
+			}
+			return reranked
+		}
 		diag.Outcome = types.RerankOutcomeNoModel
 		return retrievalOrder
 	}

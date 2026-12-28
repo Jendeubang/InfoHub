@@ -122,7 +122,7 @@ func TestRerankCandidates_reranksAndKeepsModelSource(t *testing.T) {
 }
 
 func TestRerankCandidates_degradesToRetrievalOrder(t *testing.T) {
-	t.Parallel()
+	t.Setenv("INFOHUB_BUILTIN_RERANK_ENABLED", "false")
 	tests := []struct {
 		name    string
 		modelID string
@@ -156,6 +156,26 @@ func TestRerankCandidates_degradesToRetrievalOrder(t *testing.T) {
 			assert.False(t, diag.Applied)
 		})
 	}
+}
+
+func TestRerankCandidates_builtinSignalsWhenNoModel(t *testing.T) {
+	t.Setenv("INFOHUB_BUILTIN_RERANK_ENABLED", "")
+	s := &knowledgeBaseService{modelService: newRerankModelService()}
+	diag := &types.RerankDiagnostics{}
+	candidates := []*types.SearchResult{
+		{ID: "c1", KnowledgeTitle: "通用手册", Content: "公司制度总则。", Score: 0.72},
+		{ID: "c2", KnowledgeTitle: "FAQ-WI-QA-012 检验规范", ChunkType: string(types.ChunkTypeFAQ), Content: "WI-QA-012 抽样标准 AQL 1.0。", Score: 0.70},
+	}
+
+	got := s.rerankCandidates(context.Background(), "", "WI-QA-012 检验规范", candidates, 0.3, 2, 0, diag)
+
+	require.Len(t, got, 2)
+	assert.Equal(t, "c2", got[0].ID)
+	assert.Equal(t, types.RerankOutcomeOK, diag.Outcome)
+	assert.True(t, diag.Applied)
+	assert.Equal(t, "builtin-signals-v1", diag.ModelID)
+	assert.Equal(t, "builtin", diag.ModelSource)
+	assert.Equal(t, got[0].Score, diag.TopScore)
 }
 
 func TestApplyKnowledgeSearchOverrides(t *testing.T) {

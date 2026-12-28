@@ -238,64 +238,69 @@ func (g *pgRepository) Retrieve(ctx context.Context, params types.RetrieveParams
 	return nil, err
 }
 
-// KeywordsRetrieve performs keyword-based search using PostgreSQL full-text search
-func (g *pgRepository) KeywordsRetrieve(ctx context.Context,
-	params types.RetrieveParams,
-) ([]*types.RetrieveResult, error) {
-	logger.GetLogger(ctx).Infof("[Postgres] Keywords retrieval: query=%s, topK=%d", params.Query, params.TopK)
-	scoreFunction, err := g.resolveKeywordScoreFunction(ctx)
-	if err != nil {
-		return nil, err
+// sanitizeParadeDBQuery cleans user query text before passing it to ParadeDB's
+// `|||` BM25 operator, stripping control characters, ParadeDB boolean/search
+// operators, and unbalanced quotes or parentheses that can trigger query parse
+// errors while preserving document codes (WI-QA-012, A959), numbers (151, 30+),
+// and dates (2026-12-23).
+func sanitizeParadeDBQuery(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		// Strip ASCII control chars and NUL bytes.
+		if r < 0x20 || r == 0x7f {
+			b.WriteByte(' ')
+			continue
+		}
+		// Strip characters that can break ParadeDB query parsing.
+		switch r {
+		case '"', '\'', '(', ')', '[', ']', '{', '}', '\\', '^', '~', '*', '?', ':', ';', '`':
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(r)
+		}
 	}
-	conds := make([]clause.Expression, 0)
+	s := b.String()
+	for _, op := range []string{"|||", "&&&", "@@@"} {
+		s = strings.ReplaceAll(s, op, " ")
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
 
-	// KnowledgeBaseIDs and KnowledgeIDs use AND logic
-	// - If only KnowledgeBaseIDs: search entire knowledge bases
-	// - If only KnowledgeIDs: search specific documents
-	// - If both: search specific documents within the knowledge bases (AND)
+// keywordCandidateSubquery builds the inner ParadeDB BM25 query containing only
+// the `content ||| ?` operator and BM25-indexed filters (`knowledge_base_id`,
+// `knowledge_id`). Non-indexed predicates (`is_enabled`, `tag_id`, generated
+// question exclusion) are applied in the outer query to avoid ParadeDB
+// `Unsupported query shape` errors.
+func (g *pgRepository) keywordCandidateSubquery(
+	ctx context.Context,
+	scoreFunction string,
+	query string,
+	params types.RetrieveParams,
+	candidateLimit int,
+) *gorm.DB {
+	conds := make([]clause.Expression, 0, 4)
 	if len(params.KnowledgeBaseIDs) > 0 {
-		logger.GetLogger(ctx).Debugf("[Postgres] Filtering by knowledge base IDs: %v", params.KnowledgeBaseIDs)
 		conds = append(conds, clause.IN{
 			Column: "knowledge_base_id",
 			Values: common.ToInterfaceSlice(params.KnowledgeBaseIDs),
 		})
 	}
 	if len(params.KnowledgeIDs) > 0 {
-		logger.GetLogger(ctx).Debugf("[Postgres] Filtering by knowledge IDs: %v", params.KnowledgeIDs)
 		conds = append(conds, clause.IN{
 			Column: "knowledge_id",
 			Values: common.ToInterfaceSlice(params.KnowledgeIDs),
 		})
 	}
-	// Filter by tag IDs if specified
-	if len(params.TagIDs) > 0 {
-		logger.GetLogger(ctx).Debugf("[Postgres] Filtering by tag IDs: %v", params.TagIDs)
-		conds = append(conds, clause.IN{
-			Column: "tag_id",
-			Values: common.ToInterfaceSlice(params.TagIDs),
-		})
-	}
-
-	// Use ParadeDB's ||| operator for matching any token
 	conds = append(conds, clause.Expr{
 		SQL:  "content ||| ?",
-		Vars: []interface{}{params.Query},
+		Vars: []interface{}{query},
 	})
-
-	// Filter by is_enabled = true or NULL (NULL means enabled for historical data)
-	conds = append(conds, clause.Expr{
-		SQL:  "(is_enabled IS NULL OR is_enabled = ?)",
-		Vars: []interface{}{true},
-	})
-	if exclusion := generatedQuestionExclusionClause(params.ExcludeGeneratedQuestionKBIDs); exclusion != nil {
-		conds = append(conds, exclusion)
-	}
 	conds = append(conds, clause.OrderBy{Columns: []clause.OrderByColumn{
 		{Column: clause.Column{Name: "score"}, Desc: true},
 	}})
 
-	var embeddingDBList []pgVectorWithScore
-	err = g.db.WithContext(ctx).Clauses(conds...).
+	return g.db.WithContext(ctx).Table("embeddings").Clauses(conds...).
 		Select([]string{
 			scoreFunction + "(id) as score",
 			"id",
@@ -306,8 +311,76 @@ func (g *pgRepository) KeywordsRetrieve(ctx context.Context,
 			"knowledge_id",
 			"knowledge_base_id",
 			"tag_id",
+			"is_enabled",
 		}).
-		Limit(int(params.TopK)).
+		Limit(candidateLimit)
+}
+
+func (g *pgRepository) buildKeywordsRetrieveQuery(
+	ctx context.Context,
+	scoreFunction string,
+	sanitizedQuery string,
+	params types.RetrieveParams,
+) *gorm.DB {
+	topK := int(params.TopK)
+	if topK <= 0 {
+		topK = 10
+	}
+	candidateLimit := min(max(topK*3, 100), 1000)
+
+	innerQuery := g.keywordCandidateSubquery(ctx, scoreFunction, sanitizedQuery, params, candidateLimit)
+
+	outerConds := make([]clause.Expression, 0, 4)
+	// Filter by is_enabled = true or NULL (NULL means enabled for historical data)
+	outerConds = append(outerConds, clause.Expr{
+		SQL:  "(is_enabled IS NULL OR is_enabled = ?)",
+		Vars: []interface{}{true},
+	})
+	if len(params.TagIDs) > 0 {
+		outerConds = append(outerConds, clause.IN{
+			Column: "tag_id",
+			Values: common.ToInterfaceSlice(params.TagIDs),
+		})
+	}
+	if exclusion := generatedQuestionExclusionClause(params.ExcludeGeneratedQuestionKBIDs); exclusion != nil {
+		outerConds = append(outerConds, exclusion)
+	}
+	outerConds = append(outerConds, clause.OrderBy{Columns: []clause.OrderByColumn{
+		{Column: clause.Column{Name: "score"}, Desc: true},
+	}})
+
+	return g.db.WithContext(ctx).Table("(?) AS bm25_candidates", innerQuery).
+		Clauses(outerConds...).
+		Select([]string{
+			"score",
+			"id",
+			"content",
+			"source_id",
+			"source_type",
+			"chunk_id",
+			"knowledge_id",
+			"knowledge_base_id",
+			"tag_id",
+		}).
+		Limit(topK)
+}
+
+// KeywordsRetrieve performs keyword-based search using PostgreSQL full-text search
+func (g *pgRepository) KeywordsRetrieve(ctx context.Context,
+	params types.RetrieveParams,
+) ([]*types.RetrieveResult, error) {
+	sanitizedQuery := sanitizeParadeDBQuery(params.Query)
+	logger.GetLogger(ctx).Infof("[Postgres] Keywords retrieval: query=%s, topK=%d", sanitizedQuery, params.TopK)
+	if sanitizedQuery == "" {
+		return nil, nil
+	}
+	scoreFunction, err := g.resolveKeywordScoreFunction(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var embeddingDBList []pgVectorWithScore
+	err = g.buildKeywordsRetrieveQuery(ctx, scoreFunction, sanitizedQuery, params).
 		Find(&embeddingDBList).Error
 
 	if err == gorm.ErrRecordNotFound {

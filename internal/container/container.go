@@ -895,8 +895,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(wecomdir.NewWhitelistHandler))
 	must(container.Invoke(startWecomDirectorySync))
 	logger.Debugf(ctx, "[Container] WeCom directory sync registered")
-	// T-18 (ADR-007): manufacturing glossary for pre-retrieval query expansion.
+	// T-18 (ADR-007): manufacturing & enterprise glossary for pre-retrieval query expansion.
 	glossary.SetExpander(glossary.DefaultExpander)
+	must(container.Invoke(func(db *gorm.DB) {
+		glossaryStore := glossary.NewStore(db)
+		glossary.SetContextExpander(glossary.NewTenantExpander(glossaryStore))
+	}))
 	// 校正模型把独立问题误判成 follow_up / image_only 的情况。
 	intentfix.SetCorrector(intentfix.DefaultCorrector)
 	must(container.Provide(chatpipeline.NewEventManager))
