@@ -274,3 +274,145 @@ export async function upsertDeptBudget(payload: {
 }): Promise<void> {
   await put('/api/v1/ext/observability/dept-budgets', payload)
 }
+
+// 第 3.5 步：RAG 质量定时回归策略与退化告警
+export interface EvalRegressionSchedule {
+  id: string
+  tenant_id: number
+  suite_id: string
+  suite_name?: string
+  enabled: boolean
+  mode: EvalMode
+  interval_hours: number
+  min_pass_rate: number
+  max_drop_delta: number
+  notify_on_regression: boolean
+  last_run_at?: string | null
+  last_run_id?: string
+  last_status?: 'never' | 'passed' | 'regressed' | 'error' | string
+  last_summary?: string
+  next_run_at?: string | null
+  updated_by?: string
+  updated_at: string
+}
+
+export async function listEvalSchedules(): Promise<EvalRegressionSchedule[]> {
+  const res = await get<Envelope<EvalRegressionSchedule[]>>('/api/v1/ext/observability/eval/schedules')
+  return (res as any)?.data || []
+}
+
+export async function upsertEvalSchedule(payload: {
+  suite_id: string
+  enabled: boolean
+  mode?: EvalMode
+  interval_hours?: number
+  min_pass_rate?: number
+  max_drop_delta?: number
+  notify_on_regression?: boolean
+}): Promise<EvalRegressionSchedule> {
+  const res = await put<Envelope<EvalRegressionSchedule>>('/api/v1/ext/observability/eval/schedules', payload)
+  return (res as any)?.data
+}
+
+export async function triggerEvalSchedule(id: string): Promise<{ run: EvalRun; regressed: boolean }> {
+  const res = await post<Envelope<{ run: EvalRun; regressed: boolean }>>(
+    `/api/v1/ext/observability/eval/schedules/${encodeURIComponent(id)}/trigger`,
+    {},
+  )
+  return (res as any)?.data
+}
+
+// 第 5 步：业务运维与数据库健康进阶巡检
+export interface SlowTraceItem {
+  id: string
+  user_id: string
+  duration_ms: number
+  status: string
+  error_count: number
+  models?: string[]
+  started_at: string
+}
+
+export interface TraceSLA {
+  days: number
+  total_traces: number
+  error_traces: number
+  error_rate: number
+  avg_ms: number
+  p50_ms: number
+  p95_ms: number
+  p99_ms: number
+  slow_traces: SlowTraceItem[]
+}
+
+export interface SlowQueryItem {
+  pid: number
+  state: string
+  duration_sec: number
+  query: string
+}
+
+export interface TableStatItem {
+  table_name: string
+  label: string
+  row_count: number
+  total_bytes: number
+}
+
+export interface DatabaseHealth {
+  driver: string
+  db_size_bytes: number
+  active_connections: number
+  idle_connections: number
+  max_connections: number
+  connection_usage_pct: number
+  cache_hit_ratio: number
+  slow_queries: SlowQueryItem[]
+  table_stats: TableStatItem[]
+}
+
+export interface TLSHealth {
+  target?: string
+  subject?: string
+  issuer?: string
+  not_after?: string | null
+  days_left: number
+  status: 'ok' | 'warning' | 'critical' | 'unconfigured' | 'error' | string
+  error?: string
+}
+
+export interface BackupHealth {
+  status: 'ok' | 'stale' | 'host_managed' | 'error' | string
+  backup_dir?: string
+  snapshot_name?: string
+  created_at?: string | null
+  age_hours: number
+  data_files_count: number
+  table_counts?: Record<string, number>
+  drill_command: string
+  message?: string
+}
+
+export interface GovernanceSummary {
+  failed_docs_count: number
+  active_eval_schedules: number
+  regressed_eval_schedules: number
+  latest_eval_pass_rate: number
+  latest_eval_suite?: string
+  latest_eval_at?: string | null
+  has_eval_run: boolean
+}
+
+export interface OpsHealthOverview {
+  generated_at: string
+  trace_sla: TraceSLA
+  database: DatabaseHealth
+  tls: TLSHealth
+  backup: BackupHealth
+  governance: GovernanceSummary
+}
+
+export async function getOpsHealthOverview(days = 7): Promise<OpsHealthOverview> {
+  const res = await get<Envelope<OpsHealthOverview>>(`/api/v1/ext/observability/ops-health?days=${days}`)
+  return (res as any)?.data
+}

@@ -3,8 +3,13 @@ package wecomnotify
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
+	"math"
+	"net"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -37,6 +42,7 @@ type OpsHealthReport struct {
 	HealedDocsCount     int             `json:"healed_docs_count"`
 	ExpiringDocsAlerted int             `json:"expiring_docs_alerted"`
 	OpsAlertsSent       int             `json:"ops_alerts_sent"`
+	TLSCertDaysLeft     *int            `json:"tls_cert_days_left,omitempty"`
 }
 
 // ReparseDocFunc 由容器装配注入，用于在瞬态网络/ASR故障恢复后触发合规重新解析。
@@ -226,7 +232,89 @@ func (s *Service) CheckOpsHealthOnce(ctx context.Context) OpsHealthReport {
 		}
 	}
 
+	// 3. 巡检对外 HTTPS 证书有效期（<= 30 天预警，<= 14 天严重告警，按天去重）
+	if tlsAddr := resolveOpsTLSAddr(); tlsAddr != "" {
+		if subj, notAfter, daysLeft, err := ProbeTLSCertStatus(ctx, tlsAddr, false); err == nil {
+			d := daysLeft
+			report.TLSCertDaysLeft = &d
+			if daysLeft <= 30 && s.markAlertKeyOnce("ops:tls_cert:"+tlsAddr, todayKey) {
+				level := "warning"
+				if daysLeft <= 14 {
+					level = "critical"
+				}
+				s.NotifyOpsAlert(ctx, OpsAlertEvent{
+					Level:    level,
+					Category: "tls_cert",
+					Title:    fmt.Sprintf("HTTPS 证书即将到期（剩余 %d 天）", daysLeft),
+					Detail: fmt.Sprintf("目标：%s | 域名：%s | 到期时间：%s",
+						tlsAddr, subj, notAfter.In(loc).Format("2006-01-02 15:04")),
+					ActionHint: "请尽快在腾讯云 SSL 控制台续签并替换宿主机 Nginx 证书，避免网页端与 MCP 回调中断。",
+				})
+				report.OpsAlertsSent++
+			}
+		} else {
+			logger.Warnf(ctx, "[InfoHub][OpsMonitor] TLS cert probe failed target=%s: %v", tlsAddr, err)
+		}
+	}
+
 	return report
+}
+
+func resolveOpsTLSAddr() string {
+	if raw := strings.TrimSpace(os.Getenv("INFOHUB_TLS_CHECK_ADDR")); raw != "" {
+		return normalizeOpsTLSAddr(raw)
+	}
+	for _, k := range []string{"APP_EXTERNAL_URL", "FRONTEND_BASE_URL"} {
+		raw := strings.TrimSpace(os.Getenv(k))
+		if strings.HasPrefix(strings.ToLower(raw), "https://") {
+			return normalizeOpsTLSAddr(raw)
+		}
+	}
+	return ""
+}
+
+func normalizeOpsTLSAddr(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(strings.ToLower(s), "https://") || strings.HasPrefix(strings.ToLower(s), "http://") {
+		if u, err := url.Parse(s); err == nil && u.Host != "" {
+			s = u.Host
+		}
+	}
+	if _, _, err := net.SplitHostPort(s); err != nil {
+		return net.JoinHostPort(s, "443")
+	}
+	return s
+}
+
+// ProbeTLSCertStatus 探测目标 HTTPS 端点的叶证书主体、到期时间与剩余天数。
+func ProbeTLSCertStatus(ctx context.Context, addr string, insecureSkipVerify bool) (subject string, notAfter time.Time, daysLeft int, err error) {
+	target := normalizeOpsTLSAddr(addr)
+	host, _, splitErr := net.SplitHostPort(target)
+	if splitErr != nil {
+		return "", time.Time{}, 0, splitErr
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	dialer := &tls.Dialer{
+		Config: &tls.Config{
+			ServerName:         host,
+			InsecureSkipVerify: insecureSkipVerify, //nolint:gosec // 仅测试自签证书时显式传入 true
+		},
+	}
+	conn, dErr := dialer.DialContext(dialCtx, "tcp", target)
+	if dErr != nil {
+		return "", time.Time{}, 0, dErr
+	}
+	defer conn.Close()
+
+	tc, ok := conn.(*tls.Conn)
+	if !ok || len(tc.ConnectionState().PeerCertificates) == 0 {
+		return "", time.Time{}, 0, fmt.Errorf("no peer certificates presented by %s", target)
+	}
+	leaf := tc.ConnectionState().PeerCertificates[0]
+	exp := leaf.NotAfter.UTC()
+	return leaf.Subject.CommonName, exp, int(math.Floor(time.Until(exp).Hours() / 24)), nil
 }
 
 // StartOpsMonitorLoop 启动后台运维健康巡检与瞬态失败自愈循环（45 秒首次巡检，之后每 1 小时巡检一次）。

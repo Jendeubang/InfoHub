@@ -3,7 +3,15 @@ package wecomnotify
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -100,5 +108,58 @@ func TestOpsHandlerNotifyAlertAuthAndDispatch(t *testing.T) {
 	}
 	if len(sender.msgs) != 2 || !strings.Contains(sender.msgs[0].Content, "每日定时备份失败") {
 		t.Fatalf("expected 2 admin alerts dispatched, got %+v", sender.msgs)
+	}
+}
+
+func TestProbeTLSCertStatus_ExpiringAndHealthy(t *testing.T) {
+	makeServer := func(notAfter time.Time) (string, func()) {
+		priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatalf("gen key: %v", err)
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(2),
+			Subject:      pkix.Name{CommonName: "xzfjs.test"},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     notAfter,
+			KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+		if err != nil {
+			t.Fatalf("create cert: %v", err)
+		}
+		ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+			Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}},
+		})
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		go func() {
+			for {
+				c, aErr := ln.Accept()
+				if aErr != nil {
+					return
+				}
+				_ = c.(*tls.Conn).Handshake()
+				_ = c.Close()
+			}
+		}()
+		return ln.Addr().String(), func() { _ = ln.Close() }
+	}
+
+	addrSoon, closeSoon := makeServer(time.Now().Add(10 * 24 * time.Hour))
+	defer closeSoon()
+	subj, _, daysLeft, err := ProbeTLSCertStatus(context.Background(), addrSoon, true)
+	if err != nil || subj != "xzfjs.test" || daysLeft > 14 {
+		t.Fatalf("expected expiring cert <=14d, got subj=%s days=%d err=%v", subj, daysLeft, err)
+	}
+
+	addrOK, closeOK := makeServer(time.Now().Add(60 * 24 * time.Hour))
+	defer closeOK()
+	_, _, daysOK, err := ProbeTLSCertStatus(context.Background(), addrOK, true)
+	if err != nil || daysOK < 55 {
+		t.Fatalf("expected healthy cert >=55d, got days=%d err=%v", daysOK, err)
 	}
 }

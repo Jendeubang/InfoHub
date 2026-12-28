@@ -19,6 +19,7 @@ type EvalHybridSearcher interface {
 type Handler struct {
 	store    *Store
 	searcher EvalHybridSearcher
+	alertFn  EvalRegressionAlertFunc
 }
 
 func NewHandler(store *Store) *Handler { return &Handler{store: store} }
@@ -27,6 +28,13 @@ func NewHandler(store *Store) *Handler { return &Handler{store: store} }
 func (h *Handler) SetHybridSearcher(s EvalHybridSearcher) {
 	if h != nil {
 		h.searcher = s
+	}
+}
+
+// SetRegressionAlertFunc 注入 RAG 质量回归退化告警回调（如企业微信管理员通知）。
+func (h *Handler) SetRegressionAlertFunc(fn EvalRegressionAlertFunc) {
+	if h != nil {
+		h.alertFn = fn
 	}
 }
 

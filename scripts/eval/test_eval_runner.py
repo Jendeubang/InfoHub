@@ -97,6 +97,62 @@ class TestEnterpriseEvalSuite(unittest.TestCase):
         self.assertIn("业务评测集回归报告", md)
         self.assertIn("`process_spec`", md)
 
+    def test_compare_with_baseline_and_security_regression(self):
+        baseline = {
+            "summary": {"pass_rate": 100.0, "p95_latency_ms": 500},
+            "results": [
+                {"id": "A", "category": "process_spec", "passed": True},
+                {"id": "S-1", "category": "security_permission", "passed": True},
+            ],
+        }
+        cur_results = [
+            run_eval.CaseResult("A", "process_spec", "retrieve", True, 200, 520, "ok", ["ABS"], "s"),
+            run_eval.CaseResult("S-1", "security_permission", "retrieve", False, 200, 400, "bypass", [], "s"),
+        ]
+        summary = run_eval.summarize_results(cur_results)
+        comp = run_eval.compare_with_baseline(summary, cur_results, baseline, max_drop=3.0)
+        self.assertTrue(comp["regression_detected"])
+        self.assertEqual(comp["newly_failed_ids"], ["S-1"])
+        self.assertEqual(comp["security_or_refusal_regressed"], ["S-1"])
+        md = run_eval.render_markdown_report(summary, cur_results, comparison=comp)
+        self.assertIn("基线回归对比", md)
+        self.assertIn("检测到退化", md)
+
+        # 轻微波动且非安全/拒答用例新增失败 -> 不误报退化
+        ok_baseline = {
+            "summary": {"pass_rate": 90.0, "p95_latency_ms": 400},
+            "results": [{"id": "A", "category": "process_spec", "passed": True}],
+        }
+        ok_summary = {"pass_rate": 89.0, "p95_latency_ms": 420}
+        ok_comp = run_eval.compare_with_baseline(
+            ok_summary,
+            [run_eval.CaseResult("A", "process_spec", "retrieve", True, 200, 420, "ok", [], "s")],
+            ok_baseline,
+            max_drop=3.0,
+        )
+        self.assertFalse(ok_comp["regression_detected"])
+
+    def test_send_ops_alert_if_configured(self):
+        captured = []
+
+        def fake_post(url, headers, payload, timeout):
+            captured.append((url, headers, payload))
+            return 200, {"success": True}
+
+        self.assertFalse(run_eval.send_ops_alert_if_configured("", "tok", "t", "d", post_fn=fake_post))
+        self.assertTrue(
+            run_eval.send_ops_alert_if_configured(
+                "https://example.com/api/v1/ext/ops/notify-alert",
+                "tok-123",
+                "RAG 退化",
+                "详情",
+                post_fn=fake_post,
+            )
+        )
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][1]["X-Ops-Token"], "tok-123")
+        self.assertEqual(captured[0][2]["category"], "rag_eval_regression")
+
 
 if __name__ == "__main__":
     unittest.main()

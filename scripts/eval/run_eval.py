@@ -222,12 +222,96 @@ def summarize_results(results: List[CaseResult]) -> Dict[str, Any]:
     }
 
 
-def render_markdown_report(summary: Dict[str, Any], results: List[CaseResult]) -> str:
+def compare_with_baseline(
+    summary: Dict[str, Any],
+    results: List[CaseResult],
+    baseline_data: Dict[str, Any],
+    max_drop: float = 3.0,
+) -> Dict[str, Any]:
+    base_summary = baseline_data.get("summary") or {}
+    base_pass_rate = float(base_summary.get("pass_rate", 0.0))
+    base_p95 = int(base_summary.get("p95_latency_ms", 0))
+    cur_pass_rate = float(summary.get("pass_rate", 0.0))
+    cur_p95 = int(summary.get("p95_latency_ms", 0))
+
+    base_passed_map = {
+        r.get("id"): bool(r.get("passed"))
+        for r in (baseline_data.get("results") or [])
+        if isinstance(r, dict) and r.get("id")
+    }
+    newly_failed_ids: List[str] = []
+    security_or_refusal_regressed: List[str] = []
+    for r in results:
+        if not r.passed and base_passed_map.get(r.id) is True:
+            newly_failed_ids.append(r.id)
+            if r.category in ("security_permission", "boundary_refusal"):
+                security_or_refusal_regressed.append(r.id)
+
+    pass_rate_delta = round(cur_pass_rate - base_pass_rate, 2)
+    regression_detected = (pass_rate_delta <= -abs(max_drop)) or bool(security_or_refusal_regressed)
+    return {
+        "baseline_pass_rate": base_pass_rate,
+        "pass_rate_delta": pass_rate_delta,
+        "baseline_p95_latency_ms": base_p95,
+        "p95_latency_delta_ms": cur_p95 - base_p95,
+        "newly_failed_ids": newly_failed_ids,
+        "security_or_refusal_regressed": security_or_refusal_regressed,
+        "max_drop_threshold": abs(max_drop),
+        "regression_detected": regression_detected,
+    }
+
+
+def send_ops_alert_if_configured(
+    alert_url: str,
+    ops_token: str,
+    title: str,
+    detail: str,
+    level: str = "warning",
+    post_fn: Callable[[str, Dict[str, str], Dict[str, Any], int], Tuple[int, Dict[str, Any]]] = default_http_post,
+) -> bool:
+    url = (alert_url or "").strip()
+    token = (ops_token or "").strip()
+    if not url or not token:
+        return False
+    payload = {
+        "level": level,
+        "category": "rag_eval_regression",
+        "title": title,
+        "detail": detail,
+        "action_hint": "请查看 GitHub Actions RAG 回归报告产物，或前往「系统监控 → 准确率评测与验收中心」排查退化题目。",
+    }
+    headers = {"Content-Type": "application/json", "X-Ops-Token": token}
+    try:
+        status, _ = post_fn(url, headers, payload, 15)
+        return 200 <= status < 300
+    except Exception:
+        return False
+
+
+def render_markdown_report(
+    summary: Dict[str, Any],
+    results: List[CaseResult],
+    comparison: Optional[Dict[str, Any]] = None,
+) -> str:
     lines = [
         "# 企业知识中台 —— 业务评测集回归报告",
         "",
         f"- **总用例数**：{summary['total']} | **通过**：{summary['passed']} | **失败**：{summary['failed']} | **通过率**：{summary['pass_rate']}%",
         f"- **响应耗时**：P50 = {summary['p50_latency_ms']} ms | P95 = {summary['p95_latency_ms']} ms",
+    ]
+    if comparison:
+        tag = "检测到退化" if comparison.get("regression_detected") else "稳定无退化"
+        lines += [
+            "",
+            "## 基线回归对比",
+            f"- **判定结论**：**{tag}**（最大允许跌幅 -{comparison.get('max_drop_threshold', 3.0)}%）",
+            f"- **通过率变化**：{comparison.get('baseline_pass_rate', 0.0)}% → {summary['pass_rate']}%（Δ {comparison.get('pass_rate_delta', 0.0):+.2f}%）",
+            f"- **P95 耗时变化**：{comparison.get('baseline_p95_latency_ms', 0)} ms → {summary['p95_latency_ms']} ms（Δ {comparison.get('p95_latency_delta_ms', 0):+d} ms）",
+        ]
+        newly_failed = comparison.get("newly_failed_ids") or []
+        if newly_failed:
+            lines.append(f"- **新增失败用例**：`{', '.join(newly_failed)}`")
+    lines += [
         "",
         "## 分类汇总",
         "| 分类 | 通过 / 总数 | 通过率 |",
@@ -256,6 +340,10 @@ def main() -> int:
     parser.add_argument("--mode", choices=["auto", "retrieve", "chat"], default="auto")
     parser.add_argument("--acting-user", default="")
     parser.add_argument("--min-pass-rate", type=float, default=80.0)
+    parser.add_argument("--baseline-json", default="")
+    parser.add_argument("--max-drop", type=float, default=3.0)
+    parser.add_argument("--ops-alert-url", default=os.getenv("INFOHUB_OPS_ALERT_URL", ""))
+    parser.add_argument("--ops-token", default=os.getenv("INFOHUB_OPS_TOKEN", ""))
     parser.add_argument("--output-json", default="")
     parser.add_argument("--output-md", default="")
     args = parser.parse_args()
@@ -277,21 +365,53 @@ def main() -> int:
         print(f"[{mark}] {res.id:<16} ({res.category:<18}) {res.latency_ms:>5}ms | {res.reason}")
 
     summary = summarize_results(results)
+    comparison: Optional[Dict[str, Any]] = None
+    if args.baseline_json and os.path.isfile(args.baseline_json):
+        with open(args.baseline_json, "r", encoding="utf-8") as bf:
+            comparison = compare_with_baseline(summary, results, json.load(bf), max_drop=args.max_drop)
+
     print("=" * 72)
     print(
         f"SUMMARY: passed={summary['passed']}/{summary['total']} ({summary['pass_rate']}%) "
         f"P50={summary['p50_latency_ms']}ms P95={summary['p95_latency_ms']}ms"
     )
+    if comparison:
+        print(
+            f"BASELINE: delta={comparison['pass_rate_delta']:+.2f}% "
+            f"newly_failed={comparison['newly_failed_ids']} "
+            f"regression={comparison['regression_detected']}"
+        )
     print("=" * 72)
 
     if args.output_json:
+        out_obj: Dict[str, Any] = {"summary": summary, "results": [asdict(r) for r in results]}
+        if comparison is not None:
+            out_obj["comparison"] = comparison
         with open(args.output_json, "w", encoding="utf-8") as f:
-            json.dump({"summary": summary, "results": [asdict(r) for r in results]}, f, ensure_ascii=False, indent=2)
+            json.dump(out_obj, f, ensure_ascii=False, indent=2)
     if args.output_md:
         with open(args.output_md, "w", encoding="utf-8") as f:
-            f.write(render_markdown_report(summary, results))
+            f.write(render_markdown_report(summary, results, comparison=comparison))
 
-    return 0 if summary["pass_rate"] >= args.min_pass_rate else 1
+    below_min = summary["pass_rate"] < args.min_pass_rate
+    regressed = bool(comparison and comparison.get("regression_detected"))
+    if below_min or regressed:
+        reason_parts: List[str] = []
+        if below_min:
+            reason_parts.append(f"通过率 {summary['pass_rate']}% 低于阈值 {args.min_pass_rate}%")
+        if regressed and comparison:
+            reason_parts.append(
+                f"相对基线下跌 {comparison['pass_rate_delta']:+.2f}%，新增失败 {comparison['newly_failed_ids']}"
+            )
+        send_ops_alert_if_configured(
+            args.ops_alert_url,
+            args.ops_token,
+            title="每周 RAG 质量定时回归未达标",
+            detail="；".join(reason_parts),
+            level="warning",
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

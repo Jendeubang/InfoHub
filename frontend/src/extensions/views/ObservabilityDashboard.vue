@@ -10,11 +10,13 @@
       <t-tab-panel value="roi" label="老板 ROI 经营看板" />
       <t-tab-panel value="eval" label="准确率评测与验收中心" />
       <t-tab-panel value="overview" label="链路与成本监控" />
+      <t-tab-panel value="ops_health" label="运维与数据库健康" />
       <t-tab-panel value="feedback_gaps" label="问答反馈与知识盲区" />
     </t-tabs>
 
     <BossRoiDashboard v-if="activeTab === 'roi'" />
     <EvalCenterPanel v-else-if="activeTab === 'eval'" />
+    <OpsHealthPanel v-else-if="activeTab === 'ops_health'" @inspect-trace="openDetailById" />
     <QaFeedbackGapPanel v-else-if="activeTab === 'feedback_gaps'" />
 
     <template v-else>
@@ -162,7 +164,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { formatDateTime as formatDateTimeSafe } from '@/utils'
@@ -170,6 +172,8 @@ import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import QaFeedbackGapPanel from '@/extensions/components/QaFeedbackGapPanel.vue'
 import BossRoiDashboard from '@/extensions/views/BossRoiDashboard.vue'
 import EvalCenterPanel from '@/extensions/views/EvalCenterPanel.vue'
+
+const OpsHealthPanel = defineAsyncComponent(() => import('@/extensions/views/OpsHealthPanel.vue'))
 import {
   getObservabilitySummary,
   getObservabilityTraceDetail,
@@ -329,6 +333,30 @@ const showDetail = async (row: ObservabilityTrace) => {
     }
   } catch (error: any) {
     MessagePlugin.warning(error?.message || '未能加载关联问答原文，仅展示链路事件')
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+const openDetailById = async (traceId: string) => {
+  const existing = traces.value.find((t) => t.id === traceId)
+  if (existing) {
+    await showDetail(existing)
+    return
+  }
+  selectedTrace.value = null
+  traceDetail.value = null
+  detailTab.value = 'qa'
+  detailVisible.value = true
+  detailLoading.value = true
+  try {
+    const detail = await getObservabilityTraceDetail(traceId)
+    traceDetail.value = detail
+    if (detail?.trace) {
+      selectedTrace.value = detail.trace
+    }
+  } catch (error: any) {
+    MessagePlugin.warning(error?.message || '未能加载该 Trace 详情')
   } finally {
     detailLoading.value = false
   }

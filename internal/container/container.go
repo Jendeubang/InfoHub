@@ -1228,9 +1228,37 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		obsHandler *observability.Handler,
 		kbSvc interfaces.KnowledgeBaseService,
 		fbStore *qafeedback.Store,
+		cleaner interfaces.ResourceCleaner,
 	) {
 		if obsHandler != nil && kbSvc != nil {
 			obsHandler.SetHybridSearcher(kbSvc)
+			obsHandler.SetRegressionAlertFunc(func(aCtx context.Context, ev observability.EvalRegressionAlert) {
+				detail := fmt.Sprintf(
+					"题库「%s」（%s）\n通过率 %.1f%%（红线 %.1f%%） | 召回率 %.1f%% | MRR %.3f\n原因：%s",
+					ev.SuiteName, ev.Mode,
+					ev.PassRate*100, ev.MinPassRate*100,
+					ev.RecallRate*100, ev.MRR, ev.Reason,
+				)
+				if ev.BaselineLabel != "" {
+					detail += fmt.Sprintf("\n对比基线「%s」：通过率 %+.1f%%，召回率 %+.1f%%",
+						ev.BaselineLabel, ev.PassRateDelta*100, ev.RecallDelta*100)
+				}
+				wecomnotify.NotifyOpsAlert(aCtx, wecomnotify.OpsAlertEvent{
+					Level:      "warning",
+					Category:   "rag_eval_regression",
+					Title:      fmt.Sprintf("RAG 定时质量回归检测到指标回退：%s", ev.SuiteName),
+					Detail:     detail,
+					ActionHint: "请前往「系统监控 → 准确率评测与验收中心」查看逐题失败原因，并核查近期文档变更或检索阈值。",
+				})
+			})
+			if cleaner != nil {
+				evalCtx, evalCancel := context.WithCancel(context.Background())
+				obsHandler.StartEvalRegressionLoop(evalCtx)
+				cleaner.RegisterWithName("ObsEvalRegressionLoop", func() error {
+					evalCancel()
+					return nil
+				})
+			}
 		}
 		if srv != nil && auditSvc != nil {
 			srv.SetAuditService(auditSvc)
