@@ -1,0 +1,98 @@
+name: RAG Eval Regression
+
+on:
+  schedule:
+    # 每周一北京时间 02:30（UTC 周日 18:30）
+    - cron: '30 18 * * 0'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "评测模式（auto 按用例默认 / retrieve / chat）"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - retrieve
+          - chat
+      min_pass_rate:
+        description: "最低通过率门禁阈值（百分比）"
+        required: false
+        default: "80"
+        type: string
+      max_drop:
+        description: "相对基线允许最大跌幅（百分点）"
+        required: false
+        default: "3.0"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rag-eval:
+    name: Weekly RAG Quality Regression
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify eval runner and enterprise dataset schema
+        run: python3 -m unittest discover -s scripts/eval -p "test_*.py" -v
+
+      - name: Run live RAG evaluation regression
+        env:
+          INFOHUB_EVAL_BASE_URL: ${{ secrets.INFOHUB_EVAL_BASE_URL }}
+          INFOHUB_EVAL_API_KEY: ${{ secrets.INFOHUB_EVAL_API_KEY }}
+          INFOHUB_OPS_ALERT_URL: ${{ secrets.INFOHUB_OPS_ALERT_URL }}
+          INFOHUB_OPS_TOKEN: ${{ secrets.INFOHUB_OPS_TOKEN }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_MIN_PASS: ${{ inputs.min_pass_rate }}
+          INPUT_MAX_DROP: ${{ inputs.max_drop }}
+        run: |
+          if [[ -z "${INFOHUB_EVAL_BASE_URL}" || -z "${INFOHUB_EVAL_API_KEY}" ]]; then
+            {
+              echo "### ℹ️ 未配置在线评测 Secrets，已完成离线题库与评分引擎校验"
+              echo "如需每周自动回放线上企业知识库评测集，请在仓库 **Settings → Secrets and variables → Actions** 配置："
+              echo "- \`INFOHUB_EVAL_BASE_URL\`：InfoHub 公网地址（如 \`https://www.xzfjs.com:8443\`）"
+              echo "- \`INFOHUB_EVAL_API_KEY\`：只读范围的 Open API Key"
+              echo "- 可选：\`INFOHUB_OPS_ALERT_URL\` 与 \`INFOHUB_OPS_TOKEN\`（退化时自动推送企微运维告警）"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          MODE="${INPUT_MODE:-auto}"
+          MIN_PASS="${INPUT_MIN_PASS:-80}"
+          MAX_DROP="${INPUT_MAX_DROP:-3.0}"
+
+          python3 scripts/eval/run_eval.py \
+            --base-url "${INFOHUB_EVAL_BASE_URL}" \
+            --api-key "${INFOHUB_EVAL_API_KEY}" \
+            --mode "${MODE}" \
+            --min-pass-rate "${MIN_PASS}" \
+            --max-drop "${MAX_DROP}" \
+            --output-json /tmp/rag-eval-report.json \
+            --output-md /tmp/rag-eval-report.md
+
+      - name: Publish RAG eval summary
+        if: always()
+        run: |
+          if [[ -f /tmp/rag-eval-report.md ]]; then
+            cat /tmp/rag-eval-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload RAG eval report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rag-eval-report
+          path: |
+            /tmp/rag-eval-report.json
+            /tmp/rag-eval-report.md
+          retention-days: 30
+          if-no-files-found: ignore

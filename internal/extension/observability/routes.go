@@ -24,7 +24,13 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	grp.POST("/eval/suites/:id/run", h.RunEvalSuite)
 	grp.GET("/eval/runs", h.ListEvalRuns)
 	grp.GET("/eval/runs/:id", h.GetEvalRun)
+	// 第 3.5 步：RAG 质量定时回归策略与退化告警
+	grp.GET("/eval/schedules", h.ListEvalSchedules)
+	grp.PUT("/eval/schedules", h.UpsertEvalSchedule)
+	grp.POST("/eval/schedules/:id/trigger", h.TriggerEvalSchedule)
 	// 第 4 步：老板 ROI 经营看板与部门预算预警
 	grp.GET("/roi-overview", h.ROIOverview)
 	grp.PUT("/dept-budgets", h.UpsertDeptBudget)
+	// 第 5 步：业务运维与数据库健康进阶巡检（慢查询/表容量/连接池/P50-P99/TLS/备份）
+	grp.GET("/ops-health", h.OpsHealth)
 }

@@ -45,6 +45,75 @@
       </t-button>
     </div>
 
+    <!-- 定时自动回归策略卡片 -->
+    <div v-if="selectedSuiteId" class="schedule-card">
+      <div class="schedule-head">
+        <div class="schedule-title">
+          <span>定时自动回归策略</span>
+          <t-tag
+            size="small"
+            variant="light"
+            :theme="scheduleStatusTheme(currentSchedule?.last_status)"
+          >
+            {{ scheduleStatusLabel(currentSchedule?.last_status) }}
+          </t-tag>
+          <span v-if="currentSchedule?.last_run_at" class="muted">
+            上次：{{ fmtTime(currentSchedule.last_run_at) }}
+          </span>
+          <span v-if="currentSchedule?.enabled && currentSchedule?.next_run_at" class="muted">
+            下次：{{ fmtTime(currentSchedule.next_run_at) }}
+          </span>
+        </div>
+        <div class="schedule-actions">
+          <t-button size="small" variant="outline" :loading="savingSchedule" @click="handleSaveSchedule">
+            保存策略
+          </t-button>
+          <t-button
+            v-if="currentSchedule"
+            size="small"
+            theme="primary"
+            variant="outline"
+            :loading="triggeringSchedule"
+            @click="handleTriggerSchedule"
+          >
+            立即演练一次
+          </t-button>
+        </div>
+      </div>
+      <div class="schedule-row">
+        <label class="sched-field">
+          <span>启用定时回归</span>
+          <t-switch v-model="schedForm.enabled" size="small" />
+        </label>
+        <label class="sched-field">
+          <span>回归周期</span>
+          <t-select v-model="schedForm.interval_hours" size="small" style="width: 120px">
+            <t-option :value="24" label="每 24 小时" />
+            <t-option :value="72" label="每 3 天" />
+            <t-option :value="168" label="每周" />
+          </t-select>
+        </label>
+        <label class="sched-field">
+          <span>模式</span>
+          <t-select v-model="schedForm.mode" size="small" style="width: 140px">
+            <t-option value="hybrid" label="混合向量检索" />
+            <t-option value="lexical" label="离线快速词法" />
+          </t-select>
+        </label>
+        <label class="sched-field">
+          <span>通过率红线(%)</span>
+          <t-input-number v-model="schedForm.min_pass_pct" size="small" :min="0" :max="100" :step="5" style="width: 110px" />
+        </label>
+        <label class="sched-field">
+          <span>退化企微告警</span>
+          <t-switch v-model="schedForm.notify_on_regression" size="small" />
+        </label>
+      </div>
+      <div v-if="currentSchedule?.last_summary" class="sched-summary">
+        最近摘要：{{ currentSchedule.last_summary }}
+      </div>
+    </div>
+
     <!-- 最新评测成绩与回归对比 -->
     <template v-if="activeRun">
       <t-alert
@@ -208,24 +277,48 @@ import {
   autoGenerateEvalSuite,
   getEvalRun,
   listEvalRuns,
+  listEvalSchedules,
   listEvalSuites,
   runEvalSuite,
   saveEvalSuite,
+  triggerEvalSchedule,
+  upsertEvalSchedule,
   type EvalCase,
   type EvalMode,
+  type EvalRegressionSchedule,
   type EvalRun,
   type EvalSuite,
 } from '@/extensions/api/observability'
 
 const suites = ref<EvalSuite[]>([])
+const schedules = ref<EvalRegressionSchedule[]>([])
 const selectedSuiteId = ref('')
 const evalMode = ref<EvalMode>('hybrid')
 const loadingSuites = ref(false)
 const generating = ref(false)
 const running = ref(false)
+const savingSchedule = ref(false)
+const triggeringSchedule = ref(false)
 const runTagLabel = ref('')
 const runs = ref<EvalRun[]>([])
 const activeRun = ref<EvalRun | null>(null)
+const schedForm = reactive<{
+  enabled: boolean
+  mode: EvalMode
+  interval_hours: number
+  min_pass_pct: number
+  notify_on_regression: boolean
+}>({
+  enabled: false,
+  mode: 'hybrid',
+  interval_hours: 168,
+  min_pass_pct: 80,
+  notify_on_regression: true,
+})
+
+const currentSchedule = computed(() =>
+  schedules.value.find((s) => s.suite_id === selectedSuiteId.value) || null,
+)
 
 const editorVisible = ref(false)
 const savingSuite = ref(false)
@@ -283,6 +376,91 @@ function fmtTime(iso: string) {
   }
 }
 
+function scheduleStatusTheme(status?: string) {
+  if (status === 'passed') return 'success'
+  if (status === 'regressed' || status === 'error') return 'danger'
+  return 'default'
+}
+
+function scheduleStatusLabel(status?: string) {
+  switch (status) {
+    case 'passed': return '上次通过'
+    case 'regressed': return '检测到退化'
+    case 'error': return '执行异常'
+    default: return '尚未定时执行'
+  }
+}
+
+function syncScheduleForm() {
+  const s = currentSchedule.value
+  if (s) {
+    schedForm.enabled = s.enabled
+    schedForm.mode = s.mode === 'lexical' ? 'lexical' : 'hybrid'
+    schedForm.interval_hours = s.interval_hours || 168
+    schedForm.min_pass_pct = Math.round((s.min_pass_rate ?? 0.8) * 100)
+    schedForm.notify_on_regression = s.notify_on_regression !== false
+  } else {
+    schedForm.enabled = false
+    schedForm.mode = evalMode.value
+    schedForm.interval_hours = 168
+    schedForm.min_pass_pct = 80
+    schedForm.notify_on_regression = true
+  }
+}
+
+async function loadSchedules() {
+  try {
+    schedules.value = await listEvalSchedules()
+  } catch {
+    schedules.value = []
+  }
+  syncScheduleForm()
+}
+
+async function handleSaveSchedule() {
+  if (!selectedSuiteId.value) return
+  savingSchedule.value = true
+  try {
+    const saved = await upsertEvalSchedule({
+      suite_id: selectedSuiteId.value,
+      enabled: schedForm.enabled,
+      mode: schedForm.mode,
+      interval_hours: schedForm.interval_hours,
+      min_pass_rate: Math.max(0, Math.min(1, schedForm.min_pass_pct / 100)),
+      notify_on_regression: schedForm.notify_on_regression,
+    })
+    const idx = schedules.value.findIndex((x) => x.suite_id === saved.suite_id)
+    if (idx >= 0) schedules.value[idx] = saved
+    else schedules.value.unshift(saved)
+    syncScheduleForm()
+    MessagePlugin.success(saved.enabled ? '已保存并启用定时回归策略' : '已保存策略（当前未启用自动触发）')
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '保存定时回归策略失败')
+  } finally {
+    savingSchedule.value = false
+  }
+}
+
+async function handleTriggerSchedule() {
+  if (!currentSchedule.value) return
+  triggeringSchedule.value = true
+  try {
+    const result = await triggerEvalSchedule(currentSchedule.value.id)
+    if (result?.run) activeRun.value = result.run
+    await loadSchedules()
+    runs.value = await listEvalRuns(selectedSuiteId.value)
+    if (result?.regressed) {
+      MessagePlugin.warning('演练完成：检测到指标退化或低于红线，请核查失败明细')
+    } else {
+      MessagePlugin.success('演练完成：回归指标稳定通过')
+    }
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '立即演练失败')
+  } finally {
+    triggeringSchedule.value = false
+  }
+}
+
 async function loadSuites() {
   loadingSuites.value = true
   try {
@@ -290,7 +468,7 @@ async function loadSuites() {
     if (!selectedSuiteId.value && suites.value.length > 0) {
       selectedSuiteId.value = suites.value[0].id
     }
-    await loadRuns()
+    await Promise.all([loadRuns(), loadSchedules()])
   } catch (e: any) {
     MessagePlugin.error(e?.message || '加载评测题库失败')
   } finally {
@@ -312,6 +490,7 @@ async function loadRuns() {
 }
 
 async function onSuiteChange() {
+  syncScheduleForm()
   await loadRuns()
 }
 
@@ -470,6 +649,60 @@ onMounted(loadSuites)
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.schedule-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--td-bg-color-container, #fff);
+  border: 1px solid var(--td-component-stroke, #e7e7e7);
+}
+
+.schedule-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.schedule-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.schedule-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.sched-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--td-text-color-secondary, #666);
+}
+
+.sched-summary {
+  font-size: 12px;
+  color: var(--td-text-color-secondary, #666);
+  padding-top: 6px;
+  border-top: 1px dashed var(--td-component-stroke, #e7e7e7);
 }
 
 .kpi-grid {
