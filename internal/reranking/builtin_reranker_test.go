@@ -121,3 +121,71 @@ func TestBuiltinRerankEnabled_EnvToggle(t *testing.T) {
 		}
 	}
 }
+
+func TestRerankBySignals_AnchorsRRFInflatedLowVectorRefusal(t *testing.T) {
+	candidates := []*types.SearchResult{
+		{
+			ID:             "boundary-rrf-inflated",
+			KnowledgeTitle: "2026年员工差旅与行政规定",
+			Content:        "公司员工日常行政管理与考勤标准说明。",
+			Score:          0.967,
+			VectorScore:    0.49,
+		},
+		{
+			ID:             "true-semantic-hit",
+			KnowledgeTitle: "2026年考勤与班车管理通知",
+			Content:        "总部园区通勤路线与早晚高峰发车安排。",
+			Score:          0.95,
+			VectorScore:    0.72,
+		},
+	}
+
+	got := RerankBySignals("我们公司2099年火星基地分厂的员工班车时刻表和登月补贴标准是什么？", candidates, 2)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(got))
+	}
+	if got[0].ID != "true-semantic-hit" || got[0].Score < 0.90 {
+		t.Fatalf("expected genuine semantic hit ranked #1 with high score, got %s (%.4f)", got[0].ID, got[0].Score)
+	}
+	if got[1].ID != "boundary-rrf-inflated" || got[1].Score >= 0.58 || got[1].Metadata["rrf_anchored"] != "true" {
+		t.Fatalf("expected RRF-inflated low-vector hit anchored < 0.58, got %s score=%.4f meta=%v",
+			got[1].ID, got[1].Score, got[1].Metadata)
+	}
+}
+
+func TestRerankBySignals_AnchorsGenericKeywordOnlyHit(t *testing.T) {
+	candidates := []*types.SearchResult{
+		{
+			ID:             "generic-kw",
+			KnowledgeTitle: "通用会议纪要模板",
+			Content:        "请各位员工按照标准格式填写纪要。",
+			Score:          0.88,
+			VectorScore:    0,
+			MatchType:      types.MatchTypeKeywords,
+		},
+		{
+			ID:             "exact-code-kw",
+			KnowledgeTitle: "WI-QA-012 检验规范",
+			Content:        "文档编号 WI-QA-012 描述进料抽样要求。",
+			Score:          0.82,
+			VectorScore:    0,
+			MatchType:      types.MatchTypeKeywords,
+		},
+	}
+
+	got := RerankBySignals("WI-QA-012 2099年火星基地分厂员工登月补贴标准是什么？", candidates, 2)
+	var generic, exact *types.SearchResult
+	for _, r := range got {
+		if r.ID == "generic-kw" {
+			generic = r
+		} else if r.ID == "exact-code-kw" {
+			exact = r
+		}
+	}
+	if generic == nil || generic.Score > 0.45 || generic.Score >= 0.58 || generic.Metadata["rrf_anchored"] != "true" {
+		t.Fatalf("expected generic keyword-only hit capped <= 0.45, got %+v", generic)
+	}
+	if exact == nil || exact.Score < 0.82 || exact.Metadata["rrf_anchored"] == "true" {
+		t.Fatalf("expected exact code keyword hit preserved without anchoring, got %+v", exact)
+	}
+}

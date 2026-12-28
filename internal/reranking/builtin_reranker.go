@@ -87,24 +87,36 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 		titleLower := strings.ToLower(title)
 		bodyLower := strings.ToLower(title + "\n" + c.Content)
 
+		codeRatio := codeHitRatio(codes, bodyLower)
+		bigramRatio := bigramCoverage(bigrams, bodyLower)
+		// 强词法证据：命中至少一半精确编号/数字，或中文二元分词覆盖率 >= 35%。
+		hasStrongLexicalEvidence := (len(codes) > 0 && codeRatio >= 0.5) || bigramRatio >= 0.35
+		// RRF 语义锚定门禁：防止 BM25 修好后域外泛词提问被纯排名归一化 RRF 虚抬至 ~0.97。
+		rrfAnchored := false
+		if !hasStrongLexicalEvidence {
+			if c.VectorScore > 0 && c.VectorScore < 0.55 && base > c.VectorScore {
+				base = c.VectorScore
+				rrfAnchored = true
+			} else if c.VectorScore == 0 && c.MatchType == types.MatchTypeKeywords && base > 0.45 {
+				base = 0.45
+				rrfAnchored = true
+			}
+		}
+
 		posBoost := 0.0
-		// 防幻觉硬门禁：低分噪声 (< 0.35) 严禁获得任何正向加分。
-		if base >= builtinRerankMinBaseScore {
+		// 防幻觉硬门禁：被 RRF 锚定或低分噪声 (< 0.35) 严禁获得任何正向加分。
+		if !rrfAnchored && base >= builtinRerankMinBaseScore {
 			// 信号 1：标题 / 文件名命中（最高 +0.08）
 			if ratio := tokenHitRatio(queryTokens, titleLower); ratio > 0 {
 				posBoost += builtinRerankTitleWeight * ratio
 			}
 			// 信号 2：文档编号 / 数字 / 日期精确命中（最高 +0.07）
-			if len(codes) > 0 {
-				if ratio := codeHitRatio(codes, bodyLower); ratio > 0 {
-					posBoost += builtinRerankCodeWeight * ratio
-				}
+			if len(codes) > 0 && codeRatio > 0 {
+				posBoost += builtinRerankCodeWeight * codeRatio
 			}
 			// 信号 3：中文二元分词覆盖率（最高 +0.04）
-			if len(bigrams) > 0 {
-				if ratio := bigramCoverage(bigrams, bodyLower); ratio > 0 {
-					posBoost += builtinRerankBigramWeight * ratio
-				}
+			if len(bigrams) > 0 && bigramRatio > 0 {
+				posBoost += builtinRerankBigramWeight * bigramRatio
 			}
 			// 信号 4：FAQ 确定性加权（需基础分 >= 0.48 且至少命中一个有效查询词，+0.06）
 			if base >= builtinRerankFAQMinBaseScore && isFAQResult(c) && anyTokenHit(queryTokens, bodyLower) {
@@ -131,6 +143,9 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 		cp.Metadata["builtin_rerank"] = "signals-v1"
 		cp.Metadata["base_score"] = strconv.FormatFloat(base, 'f', 4, 64)
 		cp.Metadata["signal_boost"] = strconv.FormatFloat(posBoost-penalty, 'f', 4, 64)
+		if rrfAnchored {
+			cp.Metadata["rrf_anchored"] = "true"
+		}
 		scored[i] = scoredItem{idx: i, res: &cp, score: finalScore}
 	}
 

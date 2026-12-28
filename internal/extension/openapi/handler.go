@@ -539,6 +539,7 @@ type retrievedChunk struct {
 	KnowledgeTitle string  `json:"knowledge_title"`
 	KBID           string  `json:"kb_id"`
 	Score          float64 `json:"score"`
+	VectorScore    float64 `json:"vector_score,omitempty"`
 	Content        string  `json:"content"`
 	ChunkIndex     int     `json:"chunk_index"`
 }
@@ -601,6 +602,7 @@ func (h *Handler) Retrieve(c *gin.Context) {
 				KnowledgeTitle: r.KnowledgeTitle,
 				KBID:           r.KnowledgeBaseID,
 				Score:          r.Score,
+				VectorScore:    r.VectorScore,
 				Content:        r.Content,
 				ChunkIndex:     r.ChunkIndex,
 			})
@@ -820,7 +822,7 @@ func convertEventReferences(raw any) []retrievedChunk {
 			}
 			out = append(out, retrievedChunk{
 				ChunkID: r.ID, KnowledgeID: r.KnowledgeID, KnowledgeTitle: r.KnowledgeTitle,
-				KBID: r.KnowledgeBaseID, Score: r.Score, Content: r.Content, ChunkIndex: r.ChunkIndex,
+				KBID: r.KnowledgeBaseID, Score: r.Score, VectorScore: r.VectorScore, Content: r.Content, ChunkIndex: r.ChunkIndex,
 			})
 		}
 	case types.References:
@@ -830,7 +832,7 @@ func convertEventReferences(raw any) []retrievedChunk {
 			}
 			out = append(out, retrievedChunk{
 				ChunkID: r.ID, KnowledgeID: r.KnowledgeID, KnowledgeTitle: r.KnowledgeTitle,
-				KBID: r.KnowledgeBaseID, Score: r.Score, Content: r.Content, ChunkIndex: r.ChunkIndex,
+				KBID: r.KnowledgeBaseID, Score: r.Score, VectorScore: r.VectorScore, Content: r.Content, ChunkIndex: r.ChunkIndex,
 			})
 		}
 	}
