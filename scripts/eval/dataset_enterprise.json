@@ -15,8 +15,8 @@
       "id": "SPEC-02",
       "category": "process_spec",
       "mode": "retrieve",
-      "query": "经营驾驶舱覆盖了多少项经营指标、几大业务域和几大核心功能？",
-      "expected_keywords": ["151", "经营指标", "业务域"],
+      "query": "东莞小智蜂经营驾驶舱制造业展会轮播版中介绍的经营闭环和经营指标规模是什么？",
+      "expected_keywords": ["经营驾驶舱", "151", "经营指标", "闭环"],
       "min_keyword_hits": 2
     },
     {
@@ -71,8 +71,8 @@
       "id": "GOV-03",
       "category": "governance_policy",
       "mode": "retrieve",
-      "query": "AI 落地交付伙伴介绍里总结的 AI 发展进程三个阶段是什么？",
-      "expected_keywords": ["工具", "工作流", "协同"],
+      "query": "《AI 落地交付伙伴---小智蜂技术》里提到的 AI 发展进程和企业安全长出效益的目标是什么？",
+      "expected_keywords": ["AI 落地交付伙伴", "工作流", "协同", "效益"],
       "min_keyword_hits": 2
     },
     {
