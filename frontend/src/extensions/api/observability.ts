@@ -459,3 +459,45 @@ export async function upsertGlossaryTerm(payload: {
 export async function deleteGlossaryTerm(id: string): Promise<void> {
   await del(`/api/v1/ext/observability/glossary/terms/${encodeURIComponent(id)}`)
 }
+
+// 企业微信机器人「消息」MCP 6 天续期提醒
+export interface MCPRenewalReminder {
+  id: string
+  title: string
+  enabled: boolean
+  interval_days: number
+  notify_hour: number
+  target_chat_ids: string
+  webhook_url: string
+  last_authorized_at: string
+  last_reminded_at?: string | null
+  next_remind_at: string
+  updated_at: string
+  sidecar_ready?: boolean
+}
+
+export async function getMCPRenewalReminder(): Promise<MCPRenewalReminder> {
+  const res = await get<Envelope<MCPRenewalReminder>>('/api/v1/ext/observability/reminders/mcp-renewal')
+  return (res as any)?.data
+}
+
+export async function updateMCPRenewalReminder(payload: {
+  enabled: boolean
+  interval_days: number
+  notify_hour: number
+  target_chat_ids: string
+  webhook_url: string
+}): Promise<MCPRenewalReminder> {
+  const res = await put<Envelope<MCPRenewalReminder>>('/api/v1/ext/observability/reminders/mcp-renewal', payload)
+  return (res as any)?.data
+}
+
+export async function resetMCPRenewalReminder(): Promise<MCPRenewalReminder> {
+  const res = await post<Envelope<MCPRenewalReminder>>('/api/v1/ext/observability/reminders/mcp-renewal/reset', {})
+  return (res as any)?.data
+}
+
+export async function testMCPRenewalReminder(): Promise<{ delivered_channels: string[] }> {
+  const res = await post<Envelope<{ delivered_channels: string[] }>>('/api/v1/ext/observability/reminders/mcp-renewal/test', {})
+  return (res as any)?.data
+}

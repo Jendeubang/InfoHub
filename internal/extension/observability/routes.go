@@ -38,4 +38,9 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	grp.PUT("/dept-budgets", h.UpsertDeptBudget)
 	// 第 5 步：业务运维与数据库健康进阶巡检（慢查询/表容量/连接池/P50-P99/TLS/备份）
 	grp.GET("/ops-health", h.OpsHealth)
+	// 企业微信机器人「消息」MCP 6 天续期提醒
+	grp.GET("/reminders/mcp-renewal", h.GetMCPRenewalReminder)
+	grp.PUT("/reminders/mcp-renewal", h.UpdateMCPRenewalReminder)
+	grp.POST("/reminders/mcp-renewal/reset", h.ResetMCPRenewalReminder)
+	grp.POST("/reminders/mcp-renewal/test", h.TestMCPRenewalReminder)
 }

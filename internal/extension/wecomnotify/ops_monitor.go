@@ -43,6 +43,7 @@ type OpsHealthReport struct {
 	ExpiringDocsAlerted int             `json:"expiring_docs_alerted"`
 	OpsAlertsSent       int             `json:"ops_alerts_sent"`
 	TLSCertDaysLeft     *int            `json:"tls_cert_days_left,omitempty"`
+	MCPRenewalAlerted   bool            `json:"mcp_renewal_alerted,omitempty"`
 }
 
 // ReparseDocFunc 由容器装配注入，用于在瞬态网络/ASR故障恢复后触发合规重新解析。
@@ -255,6 +256,12 @@ func (s *Service) CheckOpsHealthOnce(ctx context.Context) OpsHealthReport {
 		} else {
 			logger.Warnf(ctx, "[InfoHub][OpsMonitor] TLS cert probe failed target=%s: %v", tlsAddr, err)
 		}
+	}
+
+	// 4. 巡检企业微信智能机器人「消息」MCP 6 天续期提醒
+	if s.CheckMCPRenewalReminderOnce(ctx, time.Now().UTC()) {
+		report.MCPRenewalAlerted = true
+		report.OpsAlertsSent++
 	}
 
 	return report
