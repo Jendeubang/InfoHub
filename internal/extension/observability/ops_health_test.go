@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,5 +171,56 @@ func TestOpsHealth_TraceSLATenantIsolationAndEndpoint(t *testing.T) {
 	}
 	if resp.Data.Database.Driver != "sqlite" || len(resp.Data.Database.TableStats) == 0 {
 		t.Fatalf("expected sqlite table stats, got %+v", resp.Data.Database)
+	}
+}
+
+func TestMCPRenewalReminderAPI_GetUpdateReset(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(10000))
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	RegisterRoutes(r.Group("/api/v1"), NewHandler(NewStoreWithDB(db)), stubObsGuards{})
+
+	// 1. GET 自动初始化默认 6 天/10 点提醒
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/api/v1/ext/observability/reminders/mcp-renewal", nil))
+	if w1.Code != http.StatusOK {
+		t.Fatalf("GET expected 200, got %d body=%s", w1.Code, w1.Body.String())
+	}
+	var getResp struct {
+		Success bool `json:"success"`
+		Data    struct {
+			IntervalDays int    `json:"interval_days"`
+			NotifyHour   int    `json:"notify_hour"`
+			Enabled      bool   `json:"enabled"`
+			TargetChatID string `json:"target_chat_ids"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w1.Body.Bytes(), &getResp); err != nil || !getResp.Success || getResp.Data.IntervalDays != 6 || getResp.Data.NotifyHour != 10 {
+		t.Fatalf("unexpected GET resp: %s err=%v", w1.Body.String(), err)
+	}
+
+	// 2. PUT 修改接收人与提醒时间
+	body := `{"enabled":true,"interval_days":6,"notify_hour":9,"target_chat_ids":"YeZhenBang","webhook_url":""}`
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPut, "/api/v1/ext/observability/reminders/mcp-renewal", strings.NewReader(body))
+	req2.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK || !strings.Contains(w2.Body.String(), `"target_chat_ids":"YeZhenBang"`) {
+		t.Fatalf("PUT expected 200 with YeZhenBang, got %d body=%s", w2.Code, w2.Body.String())
+	}
+
+	// 3. POST reset 重置倒计时
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, httptest.NewRequest(http.MethodPost, "/api/v1/ext/observability/reminders/mcp-renewal/reset", nil))
+	if w3.Code != http.StatusOK || !strings.Contains(w3.Body.String(), `"success":true`) {
+		t.Fatalf("RESET expected 200, got %d body=%s", w3.Code, w3.Body.String())
 	}
 }

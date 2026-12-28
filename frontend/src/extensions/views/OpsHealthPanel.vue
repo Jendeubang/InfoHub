@@ -162,13 +162,70 @@
         </div>
       </section>
     </div>
+
+    <!-- 企业微信机器人「消息」MCP 6 天续期提醒 -->
+    <section class="ops-section">
+      <div class="ops-section-head">
+        <span>企微机器人「消息」MCP 6 天续期提醒</span>
+        <t-tag size="small" variant="light" :theme="renewalForm.enabled ? 'success' : 'default'">
+          {{ renewalForm.enabled ? `已启用 · 每 ${renewalForm.interval_days} 天` : '已暂停' }}
+        </t-tag>
+      </div>
+      <div class="ops-muted">
+        企业微信官方「消息」MCP 授权每 7 天过期一次；开启后系统会按周期自动推送续期提醒（支持企微成员/群 ID 或永久有效的群机器人 Webhook 兜底）。
+      </div>
+      <div v-if="renewalMeta" class="renewal-meta">
+        <span>下次提醒：<strong>{{ fmtTime(renewalMeta.next_remind_at) }}</strong></span>
+        <span>上次确认授权：{{ fmtTime(renewalMeta.last_authorized_at) }}</span>
+        <span v-if="renewalMeta.last_reminded_at">最近已提醒：{{ fmtTime(renewalMeta.last_reminded_at) }}</span>
+      </div>
+      <div class="renewal-form">
+        <div class="renewal-row">
+          <div class="renewal-field">
+            <label>启用状态</label>
+            <t-switch v-model="renewalForm.enabled" />
+          </div>
+          <div class="renewal-field">
+            <label>提醒周期（天）</label>
+            <t-input-number v-model="renewalForm.interval_days" :min="1" :max="30" size="small" style="width: 110px" />
+          </div>
+          <div class="renewal-field">
+            <label>提醒时刻（北京时间）</label>
+            <t-input-number v-model="renewalForm.notify_hour" :min="0" :max="23" size="small" style="width: 110px" />
+          </div>
+        </div>
+        <div class="renewal-row">
+          <div class="renewal-field grow">
+            <label>接收人企微 UserID / 群 chat_id（逗号分隔，如 YeZhenBang）</label>
+            <t-input v-model="renewalForm.target_chat_ids" size="small" placeholder="例如：YeZhenBang（留空则尝试推送系统管理员或兜底群）" />
+          </div>
+          <div class="renewal-field grow">
+            <label>企微群机器人 Webhook URL（选填，永久有效兜底）</label>
+            <t-input v-model="renewalForm.webhook_url" size="small" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
+          </div>
+        </div>
+        <div class="renewal-actions">
+          <t-button size="small" theme="primary" :loading="renewalSaving" @click="saveRenewal">保存配置</t-button>
+          <t-button size="small" variant="outline" :loading="renewalTesting" @click="testRenewal">发送测试提醒</t-button>
+          <t-button size="small" variant="outline" theme="success" :loading="renewalResetting" @click="resetRenewal">已重新授权（重置 {{ renewalForm.interval_days }} 天）</t-button>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { getOpsHealthOverview, type OpsHealthOverview } from '@/extensions/api/observability'
+import {
+  getMCPRenewalReminder,
+  getOpsHealthOverview,
+  resetMCPRenewalReminder,
+  testMCPRenewalReminder,
+  updateMCPRenewalReminder,
+  type MCPRenewalReminder,
+  type OpsHealthOverview,
+} from '@/extensions/api/observability'
 
 const emit = defineEmits<{
   (e: 'inspect-trace', traceId: string): void
@@ -294,7 +351,84 @@ async function load() {
   }
 }
 
-onMounted(load)
+const renewalMeta = ref<MCPRenewalReminder | null>(null)
+const renewalSaving = ref(false)
+const renewalTesting = ref(false)
+const renewalResetting = ref(false)
+const renewalForm = reactive({
+  enabled: true,
+  interval_days: 6,
+  notify_hour: 10,
+  target_chat_ids: '',
+  webhook_url: '',
+})
+
+function applyRenewalData(data?: MCPRenewalReminder | null) {
+  if (!data) return
+  renewalMeta.value = data
+  renewalForm.enabled = Boolean(data.enabled)
+  renewalForm.interval_days = data.interval_days || 6
+  renewalForm.notify_hour = typeof data.notify_hour === 'number' ? data.notify_hour : 10
+  renewalForm.target_chat_ids = data.target_chat_ids || ''
+  renewalForm.webhook_url = data.webhook_url || ''
+}
+
+async function loadRenewal() {
+  try {
+    applyRenewalData(await getMCPRenewalReminder())
+  } catch {
+    // 非阻塞：巡检主卡片仍正常展示
+  }
+}
+
+async function saveRenewal() {
+  renewalSaving.value = true
+  try {
+    const saved = await updateMCPRenewalReminder({
+      enabled: renewalForm.enabled,
+      interval_days: renewalForm.interval_days,
+      notify_hour: renewalForm.notify_hour,
+      target_chat_ids: renewalForm.target_chat_ids.trim(),
+      webhook_url: renewalForm.webhook_url.trim(),
+    })
+    applyRenewalData(saved)
+    MessagePlugin.success('续期提醒配置已保存')
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '保存续期提醒配置失败')
+  } finally {
+    renewalSaving.value = false
+  }
+}
+
+async function testRenewal() {
+  renewalTesting.value = true
+  try {
+    const res = await testMCPRenewalReminder()
+    MessagePlugin.success(`测试提醒已发出（渠道：${(res?.delivered_channels || []).join('、') || '已投递'}）`)
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '发送测试提醒失败，请确认已保存接收人或群 Webhook')
+  } finally {
+    renewalTesting.value = false
+  }
+}
+
+async function resetRenewal() {
+  renewalResetting.value = true
+  try {
+    const saved = await resetMCPRenewalReminder()
+    applyRenewalData(saved)
+    MessagePlugin.success(`已重置倒计时，将在 ${fmtTime(saved.next_remind_at)} 再次提醒`)
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '重置倒计时失败')
+  } finally {
+    renewalResetting.value = false
+  }
+}
+
+onMounted(() => {
+  load()
+  loadRenewal()
+})
 </script>
 
 <style scoped lang="less">
@@ -417,6 +551,49 @@ onMounted(load)
 
 .drill-cmd code {
   word-break: break-all;
+}
+
+.renewal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+
+.renewal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.renewal-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: flex-end;
+}
+
+.renewal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.renewal-field.grow {
+  flex: 1 1 280px;
+}
+
+.renewal-field label {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+
+.renewal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 @media (max-width: 1180px) {
