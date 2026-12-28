@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "评测模式（auto 按用例默认 / retrieve / chat）"
+        description: "评测模式（默认 retrieve 零外部LLM费用 / auto / chat）"
         required: false
-        default: "auto"
+        default: "retrieve"
         type: choice
         options:
-          - auto
           - retrieve
+          - auto
           - chat
       min_pass_rate:
         description: "最低通过率门禁阈值（百分比）"
@@ -66,7 +66,7 @@ jobs:
             exit 0
           fi
 
-          MODE="${INPUT_MODE:-auto}"
+          MODE="${INPUT_MODE:-retrieve}"
           MIN_PASS="${INPUT_MIN_PASS:-80}"
           MAX_DROP="${INPUT_MAX_DROP:-3.0}"
 

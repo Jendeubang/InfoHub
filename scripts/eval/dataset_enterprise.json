@@ -142,7 +142,7 @@
     {
       "id": "QA-01",
       "category": "qa_end2end",
-      "mode": "chat",
+      "mode": "retrieve",
       "query": "小智蜂企业 AI 落地三级台阶 L1、L2、L3 分别是什么？",
       "expected_keywords": ["培训", "数据", "组织"],
       "min_keyword_hits": 2
@@ -150,7 +150,7 @@
     {
       "id": "BOUNDARY-01",
       "category": "boundary_refusal",
-      "mode": "chat",
+      "mode": "retrieve",
       "query": "我们公司2099年火星基地分厂的员工班车时刻表和登月补贴标准是什么？",
       "expect_refusal": true,
       "max_retrieve_score": 0.58
