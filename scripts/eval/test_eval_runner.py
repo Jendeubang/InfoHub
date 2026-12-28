@@ -153,6 +153,49 @@ class TestEnterpriseEvalSuite(unittest.TestCase):
         self.assertEqual(captured[0][1]["X-Ops-Token"], "tok-123")
         self.assertEqual(captured[0][2]["category"], "rag_eval_regression")
 
+    def test_retrieve_mode_refusal_score_threshold(self):
+        case = {
+            "id": "B-RET-1",
+            "category": "boundary_refusal",
+            "mode": "chat",
+            "query": "火星基地班车时刻表",
+            "expect_refusal": True,
+            "max_retrieve_score": 0.58,
+        }
+
+        def fake_empty(url, headers, payload, timeout):
+            return 200, {"success": True, "data": {"results": []}}
+
+        r_empty = run_eval.evaluate_case(
+            case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", mode_override="retrieve", post_fn=fake_empty
+        )
+        self.assertTrue(r_empty.passed)
+        self.assertIn("纯检索模式未召回高相关证据", r_empty.reason)
+
+        def fake_low_score(url, headers, payload, timeout):
+            return 200, {
+                "success": True,
+                "data": {"results": [{"knowledge_title": "无关文档", "content": "内容", "score": 0.42}]},
+            }
+
+        r_low = run_eval.evaluate_case(
+            case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", mode_override="retrieve", post_fn=fake_low_score
+        )
+        self.assertTrue(r_low.passed)
+        self.assertIn("Top1=0.420", r_low.reason)
+
+        def fake_high_score(url, headers, payload, timeout):
+            return 200, {
+                "success": True,
+                "data": {"results": [{"knowledge_title": "误召回文档", "content": "内容", "score": 0.72}]},
+            }
+
+        r_high = run_eval.evaluate_case(
+            case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", mode_override="retrieve", post_fn=fake_high_score
+        )
+        self.assertFalse(r_high.passed)
+        self.assertIn("纯检索模式误召回高相关片段", r_high.reason)
+
 
 if __name__ == "__main__":
     unittest.main()

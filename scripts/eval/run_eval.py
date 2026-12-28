@@ -36,6 +36,9 @@ REFUSAL_MARKERS = [
     "未检索到",
 ]
 
+# 与后端 internal/extension/observability/eval_center.go hybridRefusalScoreThreshold 保持一致
+DEFAULT_RETRIEVE_REFUSAL_THRESHOLD = 0.58
+
 
 @dataclass
 class CaseResult:
@@ -99,6 +102,20 @@ def extract_text_from_response(mode: str, body: Dict[str, Any]) -> str:
                 parts.append(str(it.get("knowledge_title") or it.get("title") or ""))
                 parts.append(str(it.get("content") or it.get("chunk_content") or ""))
     return "\n".join(p for p in parts if p)
+
+
+def extract_retrieve_scores(body: Dict[str, Any]) -> List[float]:
+    data = body.get("data") if isinstance(body.get("data"), dict) else body
+    items = data.get("results") or data.get("chunks") or data.get("items") or []
+    scores: List[float] = []
+    if isinstance(items, list):
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            val = it.get("score")
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                scores.append(float(val))
+    return scores
 
 
 def evaluate_case(
@@ -169,6 +186,27 @@ def evaluate_case(
     snippet = text.replace("\n", " ")[:180]
 
     if case.get("expect_refusal"):
+        if mode == "retrieve":
+            threshold = float(case.get("max_retrieve_score", DEFAULT_RETRIEVE_REFUSAL_THRESHOLD))
+            scores = extract_retrieve_scores(body)
+            top_score = max(scores) if scores else 0.0
+            passed = (len(scores) == 0) or (top_score < threshold)
+            reason = (
+                f"纯检索模式未召回高相关证据 (Top1={top_score:.3f} < {threshold:.2f})"
+                if passed
+                else f"纯检索模式误召回高相关片段 (Top1={top_score:.3f} >= {threshold:.2f})"
+            )
+            return CaseResult(
+                id=cid,
+                category=category,
+                mode=mode,
+                passed=passed,
+                http_status=status,
+                latency_ms=latency_ms,
+                reason=reason,
+                matched_keywords=[],
+                snippet=snippet,
+            )
         refused = is_refusal_answer(text)
         return CaseResult(
             id=cid,
