@@ -1,7 +1,11 @@
 package middleware
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +42,14 @@ const publicAuthRateLimitMax = 30
 // publicAuthRateLimitCleanupInterval bounds map growth from one-off
 // IPs that never come back.
 const publicAuthRateLimitCleanupInterval = 2 * time.Minute
+
+// 登录与令牌刷新防爆破限流阈值（60s 滑动窗口）
+const (
+	loginIPRateLimitMax      = 20
+	loginAccountRateLimitMax = 10
+	refreshTokenRateLimitMax = 60
+	maxLoginBodyPeekBytes    = 64 * 1024
+)
 
 type ipBucket struct {
 	mu         sync.Mutex
@@ -132,4 +144,74 @@ func PublicAuthRateLimit() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+var (
+	loginIPLimiter      = newIPRateLimiter(publicAuthRateLimitWindow, loginIPRateLimitMax)
+	loginAccountLimiter = newIPRateLimiter(publicAuthRateLimitWindow, loginAccountRateLimitMax)
+	refreshTokenLimiter = newIPRateLimiter(publicAuthRateLimitWindow, refreshTokenRateLimitMax)
+)
+
+// newLoginRateLimit 对登录接口执行「单 IP + 单规范化邮箱」双维度滑动窗口限流。
+// 读取请求体时有 64KB 嗅探上限且无损恢复 c.Request.Body，不影响后续 JSON 绑定。
+func newLoginRateLimit(ipLimiter, accountLimiter *ipRateLimiter) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !ipLimiter.allow(c.ClientIP()) {
+			abortTooManyAuthRequests(c, "too many login attempts; please retry shortly")
+			return
+		}
+
+		if c.Request.Body != nil {
+			body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxLoginBodyPeekBytes+1))
+			if err == nil {
+				if len(body) <= maxLoginBodyPeekBytes {
+					c.Request.Body = io.NopCloser(bytes.NewReader(body))
+					var payload struct {
+						Email string `json:"email"`
+					}
+					if json.Unmarshal(body, &payload) == nil {
+						normalizedEmail := strings.ToLower(strings.TrimSpace(payload.Email))
+						if normalizedEmail != "" && !accountLimiter.allow(normalizedEmail) {
+							abortTooManyAuthRequests(c, "too many login attempts; please retry shortly")
+							return
+						}
+					}
+				} else {
+					c.Request.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), c.Request.Body))
+				}
+			}
+		}
+
+		c.Next()
+	}
+}
+
+// LoginRateLimit 返回用于 POST /auth/login 的双维度防爆破限流中间件。
+func LoginRateLimit() gin.HandlerFunc {
+	return newLoginRateLimit(loginIPLimiter, loginAccountLimiter)
+}
+
+func newRefreshTokenRateLimit(limiter *ipRateLimiter) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !limiter.allow(c.ClientIP()) {
+			abortTooManyAuthRequests(c, "too many token refresh requests; please retry shortly")
+			return
+		}
+		c.Next()
+	}
+}
+
+// RefreshTokenRateLimit 返回用于 POST /auth/refresh 的单 IP 防刷限流中间件。
+func RefreshTokenRateLimit() gin.HandlerFunc {
+	return newRefreshTokenRateLimit(refreshTokenLimiter)
+}
+
+func abortTooManyAuthRequests(c *gin.Context, msg string) {
+	c.Header("Retry-After", "60")
+	c.Error(&apperrors.AppError{
+		Code:     apperrors.ErrTooManyRequests,
+		Message:  msg,
+		HTTPCode: http.StatusTooManyRequests,
+	})
+	c.Abort()
 }

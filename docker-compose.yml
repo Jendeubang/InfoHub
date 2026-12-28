@@ -1,6 +1,12 @@
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${DOCKER_LOG_MAX_SIZE:-20m}"
+    max-file: "${DOCKER_LOG_MAX_FILE:-3}"
+
 services:
   frontend:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-ui:${INFOHUB_VERSION:-0.1.6}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-ui:${INFOHUB_VERSION:-0.1.7}
     # Multi-stage Dockerfile builds dist inside the image (no host npm required).
     # Optional: NPM_REGISTRY=https://registry.npmmirror.com docker compose build frontend
     # VITE_FRONTEND_COMMIT: start_all.sh / make docker-build-frontend inject git;
@@ -35,9 +41,10 @@ services:
     restart: unless-stopped
     mem_limit: ${FRONTEND_MEM_LIMIT:-512m}
     cpus: ${FRONTEND_CPU_LIMIT:-1.0}
+    logging: *default-logging
 
   app:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-app:${INFOHUB_VERSION:-0.1.6}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-app:${INFOHUB_VERSION:-0.1.7}
     build:
       context: .
       dockerfile: docker/Dockerfile.app
@@ -496,13 +503,14 @@ services:
     restart: unless-stopped
     mem_limit: ${APP_MEM_LIMIT:-2g}
     cpus: ${APP_CPU_LIMIT:-2.0}
+    logging: *default-logging
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
   # Sandbox 镜像：仅用于 build/pull，非常驻。Docker 沙箱默认关闭，需
   # WEKNORA_SANDBOX_DOCKER_ENABLED=true 并挂载 docker.sock 后，app 才会按会话创建容器。
   sandbox:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-sandbox:${INFOHUB_VERSION:-0.1.6}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-sandbox:${INFOHUB_VERSION:-0.1.7}
     container_name: WeKnora-sandbox
     build:
       context: .
@@ -651,6 +659,7 @@ services:
     restart: unless-stopped
     mem_limit: ${DOCREADER_MEM_LIMIT:-3g}
     cpus: ${DOCREADER_CPU_LIMIT:-2.0}
+    logging: *default-logging
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -695,6 +704,7 @@ services:
     cpus: ${POSTGRES_CPU_LIMIT:-2.0}
     # 添加停机时的优雅退出时间
     stop_grace_period: 1m
+    logging: *default-logging
 
   redis:
     image: redis:7.0-alpine
@@ -712,6 +722,7 @@ services:
     restart: always
     mem_limit: ${REDIS_MEM_LIMIT:-512m}
     cpus: ${REDIS_CPU_LIMIT:-1.0}
+    logging: *default-logging
     networks:
       - WeKnora-network
 
@@ -1164,7 +1175,7 @@ services:
       - full
 
   asr:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-asr:${INFOHUB_VERSION:-0.1.6}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-asr:${INFOHUB_VERSION:-0.1.7}
     build:
       context: .
       dockerfile: docker/Dockerfile.asr
@@ -1190,12 +1201,13 @@ services:
     restart: unless-stopped
     mem_limit: ${ASR_MEM_LIMIT:-3g}
     cpus: ${ASR_CPU_LIMIT:-2.0}
+    logging: *default-logging
     profiles:
       - asr
       - full
 
   wecom-cli:
-    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-wecom-cli:${INFOHUB_VERSION:-0.1.6}
+    image: ${INFOHUB_IMAGE_PREFIX:-infohub}/infohub-wecom-cli:${INFOHUB_VERSION:-0.1.7}
     build:
       context: .
       dockerfile: docker/Dockerfile.wecom-cli
@@ -1221,6 +1233,7 @@ services:
     restart: unless-stopped
     mem_limit: ${WECOM_SIDECAR_MEM_LIMIT:-512m}
     cpus: ${WECOM_SIDECAR_CPU_LIMIT:-1.0}
+    logging: *default-logging
     profiles:
       - wecom-cli
       - full
@@ -1250,6 +1263,7 @@ services:
     restart: unless-stopped
     mem_limit: ${MCP_MEM_LIMIT:-512m}
     cpus: ${MCP_CPU_LIMIT:-1.0}
+    logging: *default-logging
     profiles:
       - full
 
