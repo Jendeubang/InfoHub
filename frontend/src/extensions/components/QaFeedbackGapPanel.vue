@@ -83,6 +83,15 @@
               沉淀 FAQ
             </t-button>
             <t-button
+              v-if="row.query_text"
+              size="small"
+              variant="text"
+              theme="primary"
+              @click="openEvalCaseModal(row)"
+            >
+              加入评测集
+            </t-button>
+            <t-button
               v-if="row.status === 'open'"
               size="small"
               variant="text"
@@ -99,6 +108,61 @@
               @click="toggleStatus(row, 'open')"
             >
               重开
+            </t-button>
+          </t-space>
+        </template>
+      </t-table>
+    </section>
+
+    <section class="panel">
+      <div class="toolbar">
+        <div>
+          <div class="section-title">企业同义词与术语词典</div>
+          <div class="section-subtitle">
+            在检索前自动对全渠道（Web、OpenAPI、企微 WorkBuddy MCP）执行 BM25 同义词扩展；支持覆盖内置词条
+          </div>
+        </div>
+        <t-space size="small">
+          <t-button size="small" variant="outline" :loading="glossaryLoading" @click="loadGlossary">刷新词典</t-button>
+          <t-button size="small" theme="primary" @click="openGlossaryModal()">新增词条</t-button>
+        </t-space>
+      </div>
+
+      <t-table
+        row-key="id"
+        :data="glossaryTerms"
+        :columns="glossaryColumns"
+        size="small"
+        hover
+        stripe
+        :loading="glossaryLoading"
+        empty="暂无词典记录"
+      >
+        <template #source="{ row }">
+          <t-tag size="small" variant="light" :theme="row.builtin ? 'default' : 'primary'">
+            {{ row.builtin ? '内置' : '自定义' }}
+          </t-tag>
+        </template>
+        <template #aliases="{ row }">
+          <t-space size="small" break-line>
+            <t-tag v-for="alias in row.aliases" :key="alias" size="small" variant="outline">
+              {{ alias }}
+            </t-tag>
+          </t-space>
+        </template>
+        <template #op="{ row }">
+          <t-space size="small">
+            <t-button size="small" variant="text" theme="primary" @click="openGlossaryModal(row)">
+              {{ row.builtin ? '覆盖' : '编辑' }}
+            </t-button>
+            <t-button
+              v-if="!row.builtin"
+              size="small"
+              variant="text"
+              theme="danger"
+              @click="handleDeleteGlossary(row)"
+            >
+              删除
             </t-button>
           </t-space>
         </template>
@@ -138,6 +202,60 @@
         </div>
       </div>
     </t-dialog>
+
+    <t-dialog
+      v-model:visible="evalCaseVisible"
+      header="将盲区提问加入评测集"
+      width="560px"
+      :confirm-btn="{ content: '确认追加', loading: evalCaseSaving }"
+      cancel-btn="取消"
+      @confirm="submitEvalCase"
+    >
+      <div class="resolve-form">
+        <div class="field">
+          <label>目标评测题库</label>
+          <t-select v-model="evalCaseForm.suite_id" placeholder="请选择目标金标准评测集">
+            <t-option v-for="suite in evalSuites" :key="suite.id" :value="suite.id" :label="`${suite.name}（${suite.cases.length} 题）`" />
+          </t-select>
+        </div>
+        <div class="field">
+          <label>评测问题</label>
+          <t-textarea v-model="evalCaseForm.question" :autosize="{ minRows: 2, maxRows: 4 }" />
+        </div>
+        <div class="field">
+          <label>期望命中文档标题（选填）</label>
+          <t-input v-model="evalCaseForm.expected_doc" placeholder="例如：2026差旅报销制度" />
+        </div>
+        <div class="field">
+          <label>期望命中关键词（选填，逗号分隔）</label>
+          <t-input v-model="evalCaseForm.expected_keywords_text" placeholder="例如：600, 120, 住宿上限" />
+        </div>
+      </div>
+    </t-dialog>
+
+    <t-dialog
+      v-model:visible="glossaryVisible"
+      :header="glossaryForm.id && !glossaryForm.builtin ? '编辑同义词词条' : '新增 / 覆盖同义词词条'"
+      width="520px"
+      :confirm-btn="{ content: '保存词条', loading: glossarySaving }"
+      cancel-btn="取消"
+      @confirm="submitGlossaryTerm"
+    >
+      <div class="resolve-form">
+        <div class="field">
+          <label>规范词（受控文档标准表述）</label>
+          <t-input v-model="glossaryForm.canonical" placeholder="例如：经营驾驶舱" />
+        </div>
+        <div class="field">
+          <label>同义词 / 车间俗称 / 口语表达（逗号分隔）</label>
+          <t-textarea
+            v-model="glossaryForm.aliases_text"
+            :autosize="{ minRows: 3, maxRows: 5 }"
+            placeholder="例如：老板看板，ROI看板，决策看板"
+          />
+        </div>
+      </div>
+    </t-dialog>
   </div>
 </template>
 
@@ -145,6 +263,15 @@
 import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listKnowledgeBases } from '@/api/knowledge-base'
+import {
+  appendEvalCase,
+  deleteGlossaryTerm,
+  listEvalSuites,
+  listGlossaryTerms,
+  upsertGlossaryTerm,
+  type EvalSuite,
+  type GlossaryTerm,
+} from '@/extensions/api/observability'
 import {
   FEEDBACK_REASON_OPTIONS,
   listQaFeedbackGaps,
@@ -180,6 +307,27 @@ const resolveForm = reactive({
   answer: '',
 })
 
+const evalSuites = ref<EvalSuite[]>([])
+const evalCaseVisible = ref(false)
+const evalCaseSaving = ref(false)
+const evalCaseForm = reactive({
+  suite_id: '',
+  question: '',
+  expected_doc: '',
+  expected_keywords_text: '',
+})
+
+const glossaryLoading = ref(false)
+const glossaryTerms = ref<GlossaryTerm[]>([])
+const glossaryVisible = ref(false)
+const glossarySaving = ref(false)
+const glossaryForm = reactive({
+  id: '',
+  canonical: '',
+  aliases_text: '',
+  builtin: false,
+})
+
 const columns = [
   { colKey: 'channel', title: '渠道', width: 92 },
   { colKey: 'user_name', title: '反馈人', width: 100, ellipsis: true },
@@ -188,7 +336,14 @@ const columns = [
   { colKey: 'comment', title: '员工纠偏说明', ellipsis: true },
   { colKey: 'status', title: '闭环状态', width: 100 },
   { colKey: 'created_at', title: '提交时间', width: 155 },
-  { colKey: 'op', title: '操作', width: 135 },
+  { colKey: 'op', title: '操作', width: 215 },
+]
+
+const glossaryColumns = [
+  { colKey: 'canonical', title: '规范词', width: 170 },
+  { colKey: 'source', title: '来源', width: 88 },
+  { colKey: 'aliases', title: '同义词 / 俗称扩展', minWidth: 260 },
+  { colKey: 'op', title: '操作', width: 130 },
 ]
 
 const reasonLabel = (val?: string) => {
@@ -267,9 +422,123 @@ const toggleStatus = async (row: QaFeedbackRecord, status: 'open' | 'ignored') =
   }
 }
 
+const loadEvalSuites = async () => {
+  try {
+    evalSuites.value = await listEvalSuites()
+  } catch {
+    evalSuites.value = []
+  }
+}
+
+const openEvalCaseModal = async (row: QaFeedbackRecord) => {
+  if (evalSuites.value.length === 0) {
+    await loadEvalSuites()
+  }
+  if (evalSuites.value.length === 0) {
+    MessagePlugin.warning('暂无评测题库，请先前往「评测中心」创建或自动生成一套题库')
+    return
+  }
+  evalCaseForm.suite_id = evalSuites.value[0]?.id || ''
+  evalCaseForm.question = row.query_text || ''
+  evalCaseForm.expected_doc = ''
+  evalCaseForm.expected_keywords_text = ''
+  evalCaseVisible.value = true
+}
+
+const submitEvalCase = async () => {
+  if (!evalCaseForm.suite_id || !evalCaseForm.question.trim()) {
+    MessagePlugin.warning('请选择目标评测题库并填写评测问题')
+    return
+  }
+  evalCaseSaving.value = true
+  try {
+    const kws = evalCaseForm.expected_keywords_text
+      .split(/[,，、;\n；]/)
+      .map(s => s.trim())
+      .filter(Boolean)
+    const res = await appendEvalCase(evalCaseForm.suite_id, {
+      question: evalCaseForm.question.trim(),
+      expected_doc: evalCaseForm.expected_doc.trim(),
+      expected_keywords: kws,
+      category: 'gap_closure',
+    })
+    evalCaseVisible.value = false
+    if (res?.appended) {
+      MessagePlugin.success('已将该盲区提问追加至评测集，后续回归将自动校验')
+    } else {
+      MessagePlugin.info('该问题已存在于所选评测集中，已自动去重')
+    }
+    await loadEvalSuites()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '追加至评测集失败')
+  } finally {
+    evalCaseSaving.value = false
+  }
+}
+
+const loadGlossary = async () => {
+  glossaryLoading.value = true
+  try {
+    glossaryTerms.value = await listGlossaryTerms()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '加载同义词词典失败')
+  } finally {
+    glossaryLoading.value = false
+  }
+}
+
+const openGlossaryModal = (row?: GlossaryTerm) => {
+  if (row) {
+    glossaryForm.id = row.builtin ? '' : row.id
+    glossaryForm.canonical = row.canonical
+    glossaryForm.aliases_text = (row.aliases || []).join('，')
+    glossaryForm.builtin = row.builtin
+  } else {
+    glossaryForm.id = ''
+    glossaryForm.canonical = ''
+    glossaryForm.aliases_text = ''
+    glossaryForm.builtin = false
+  }
+  glossaryVisible.value = true
+}
+
+const submitGlossaryTerm = async () => {
+  if (!glossaryForm.canonical.trim() || !glossaryForm.aliases_text.trim()) {
+    MessagePlugin.warning('请填写规范词及至少一个同义词/俗称')
+    return
+  }
+  glossarySaving.value = true
+  try {
+    await upsertGlossaryTerm({
+      id: glossaryForm.id || undefined,
+      canonical: glossaryForm.canonical.trim(),
+      aliases_text: glossaryForm.aliases_text.trim(),
+    })
+    glossaryVisible.value = false
+    MessagePlugin.success('词条已保存，检索时将自动生效')
+    await loadGlossary()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '保存词条失败')
+  } finally {
+    glossarySaving.value = false
+  }
+}
+
+const handleDeleteGlossary = async (row: GlossaryTerm) => {
+  try {
+    await deleteGlossaryTerm(row.id)
+    MessagePlugin.success(`已删除词条「${row.canonical}」`)
+    await loadGlossary()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '删除词条失败')
+  }
+}
+
 onMounted(() => {
   load()
   loadKBs()
+  loadEvalSuites()
+  loadGlossary()
 })
 </script>
 
@@ -350,5 +619,17 @@ onMounted(() => {
   font-size: 13px;
   font-weight: 500;
   color: var(--td-text-color-primary);
+}
+
+.section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.section-subtitle {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
 }
 </style>

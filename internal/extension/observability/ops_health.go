@@ -108,6 +108,8 @@ type BackupHealth struct {
 // GovernanceSummary 汇总文档解析失败与 RAG 定时回归状态。
 type GovernanceSummary struct {
 	FailedDocsCount        int        `json:"failed_docs_count"`
+	TotalDocsCount         int        `json:"total_docs_count"`
+	OCRImageDocsCount      int        `json:"ocr_image_docs_count"`
 	ActiveEvalSchedules    int        `json:"active_eval_schedules"`
 	RegressedEvalSchedules int        `json:"regressed_eval_schedules"`
 	LatestEvalPassRate     float64    `json:"latest_eval_pass_rate"`
@@ -562,6 +564,34 @@ func inspectGovernanceSummary(ctx context.Context, db *gorm.DB, tenantID uint64)
 		}
 		_ = q.Count(&failed).Error
 		gs.FailedDocsCount = int(failed)
+
+		var total int64
+		qt := db.WithContext(ctx).Table("knowledges").Where("deleted_at IS NULL")
+		if tenantID > 0 {
+			qt = qt.Where("tenant_id = ?", tenantID)
+		}
+		_ = qt.Count(&total).Error
+		gs.TotalDocsCount = int(total)
+
+		var ocrImages int64
+		hasTitle := db.Migrator().HasColumn("knowledges", "title")
+		hasFileType := db.Migrator().HasColumn("knowledges", "file_type")
+		if hasTitle || hasFileType {
+			qi := db.WithContext(ctx).Table("knowledges").Where("deleted_at IS NULL")
+			if tenantID > 0 {
+				qi = qi.Where("tenant_id = ?", tenantID)
+			}
+			switch {
+			case hasTitle && hasFileType:
+				qi = qi.Where("(title LIKE ? OR LOWER(COALESCE(file_type, '')) IN ('png','jpg','jpeg','webp','image'))", "群聊图片-%")
+			case hasTitle:
+				qi = qi.Where("title LIKE ?", "群聊图片-%")
+			default:
+				qi = qi.Where("LOWER(COALESCE(file_type, '')) IN ('png','jpg','jpeg','webp','image')")
+			}
+			_ = qi.Count(&ocrImages).Error
+		}
+		gs.OCRImageDocsCount = int(ocrImages)
 	}
 	if db.Migrator().HasTable("eval_regression_schedules") {
 		var active int64

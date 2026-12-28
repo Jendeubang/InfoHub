@@ -46,14 +46,16 @@ func TestKeywordsRetrieveScoreFunctionCompatibility(t *testing.T) {
 				KnowledgeBaseIDs: []string{"kb-test"}, KnowledgeIDs: []string{"doc-test"},
 				TagIDs: []string{"tag-test"},
 			}
-			query := `SELECT ` + regexp.QuoteMeta(scoreFunction) + `\(id\) as score,.*` +
-				`FROM "embeddings" WHERE "knowledge_base_id" = \$1.*` +
-				`"knowledge_id" = \$2.*"tag_id" = \$3.*` +
-				`content \|\|\| \$4.*is_enabled IS NULL OR is_enabled = \$5.*` +
-				`ORDER BY "score" DESC LIMIT \$6`
+			query := `SELECT "score","id","content","source_id","source_type","chunk_id","knowledge_id","knowledge_base_id","tag_id" ` +
+				`FROM \(SELECT ` + regexp.QuoteMeta(scoreFunction) + `\(id\) as score,.*` +
+				`FROM "embeddings" WHERE "knowledge_base_id" = \$1 AND "knowledge_id" = \$2 AND content \|\|\| \$3 ` +
+				`ORDER BY "score" DESC LIMIT \$4\) AS bm25_candidates ` +
+				`WHERE \(\(is_enabled IS NULL OR is_enabled = \$5\)\) AND "tag_id" = \$6 ` +
+				`ORDER BY "score" DESC LIMIT \$7`
+			sanitizedQuery := sanitizeParadeDBQuery(params.Query)
 			for range 2 {
 				mock.ExpectQuery(query).
-					WithArgs("kb-test", "doc-test", "tag-test", params.Query, true, 5).
+					WithArgs("kb-test", "doc-test", sanitizedQuery, 100, true, "tag-test", 5).
 					WillReturnRows(sqlmock.NewRows([]string{
 						"id", "chunk_id", "knowledge_id", "knowledge_base_id", "tag_id", "score",
 					}).
@@ -141,16 +143,16 @@ func TestKeywordsRetrieveQueryFailurePreservesResolvedFunction(t *testing.T) {
 	repo, mock := newKeywordTestRepository(t)
 	mock.ExpectQuery(regexp.QuoteMeta(keywordScoreFunctionSQL)).
 		WillReturnRows(sqlmock.NewRows([]string{"score_function"}).AddRow("pgsearch.score"))
-	query := `SELECT pgsearch\.score\(id\) as score,.*FROM "embeddings".*`
+	query := `SELECT "score","id","content",.*FROM \(SELECT pgsearch\.score\(id\) as score,.*FROM "embeddings".*\) AS bm25_candidates.*`
 	cause := errors.New("keyword index unavailable")
-	mock.ExpectQuery(query).WithArgs("关键词测试", true, 5).WillReturnError(cause)
+	mock.ExpectQuery(query).WithArgs("关键词测试", 100, true, 5).WillReturnError(cause)
 	params := types.RetrieveParams{Query: "关键词测试", TopK: 5}
 	results, err := repo.KeywordsRetrieve(context.Background(), params)
 	require.Nil(t, results)
 	require.ErrorIs(t, err, cause)
 
 	// The catalog probe succeeded: retry only the retrieval, not detection.
-	mock.ExpectQuery(query).WithArgs("关键词测试", true, 5).
+	mock.ExpectQuery(query).WithArgs("关键词测试", 100, true, 5).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "score"}))
 	results, err = repo.KeywordsRetrieve(context.Background(), params)
 	require.NoError(t, err)

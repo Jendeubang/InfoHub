@@ -21,9 +21,14 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	grp.POST("/eval/suites", h.SaveEvalSuite)
 	grp.POST("/eval/suites/auto-generate", h.AutoGenerateEvalSuite)
 	grp.DELETE("/eval/suites/:id", h.DeleteEvalSuite)
+	grp.POST("/eval/suites/:id/cases", h.AppendEvalCase)
 	grp.POST("/eval/suites/:id/run", h.RunEvalSuite)
 	grp.GET("/eval/runs", h.ListEvalRuns)
 	grp.GET("/eval/runs/:id", h.GetEvalRun)
+	// 企业同义词与术语词典（全渠道 BM25 扩展）
+	grp.GET("/glossary/terms", h.ListGlossaryTerms)
+	grp.PUT("/glossary/terms", h.UpsertGlossaryTerm)
+	grp.DELETE("/glossary/terms/:id", h.DeleteGlossaryTerm)
 	// 第 3.5 步：RAG 质量定时回归策略与退化告警
 	grp.GET("/eval/schedules", h.ListEvalSchedules)
 	grp.PUT("/eval/schedules", h.UpsertEvalSchedule)

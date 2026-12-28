@@ -395,6 +395,8 @@ export interface BackupHealth {
 
 export interface GovernanceSummary {
   failed_docs_count: number
+  total_docs_count?: number
+  ocr_image_docs_count?: number
   active_eval_schedules: number
   regressed_eval_schedules: number
   latest_eval_pass_rate: number
@@ -415,4 +417,45 @@ export interface OpsHealthOverview {
 export async function getOpsHealthOverview(days = 7): Promise<OpsHealthOverview> {
   const res = await get<Envelope<OpsHealthOverview>>(`/api/v1/ext/observability/ops-health?days=${days}`)
   return (res as any)?.data
+}
+
+// 盲区一键追加金标准评测集
+export async function appendEvalCase(
+  suiteId: string,
+  payload: EvalCase,
+): Promise<{ suite: EvalSuite; appended: boolean }> {
+  const res = await post<Envelope<{ suite: EvalSuite; appended: boolean }>>(
+    `/api/v1/ext/observability/eval/suites/${encodeURIComponent(suiteId)}/cases`,
+    payload,
+  )
+  return (res as any)?.data
+}
+
+// 企业同义词与术语词典（全渠道 BM25 扩展）
+export interface GlossaryTerm {
+  id: string
+  tenant_id: number
+  canonical: string
+  aliases: string[]
+  builtin: boolean
+  updated_at?: string
+}
+
+export async function listGlossaryTerms(): Promise<GlossaryTerm[]> {
+  const res = await get<Envelope<GlossaryTerm[]>>('/api/v1/ext/observability/glossary/terms')
+  return (res as any)?.data || []
+}
+
+export async function upsertGlossaryTerm(payload: {
+  id?: string
+  canonical: string
+  aliases?: string[]
+  aliases_text?: string
+}): Promise<GlossaryTerm> {
+  const res = await put<Envelope<GlossaryTerm>>('/api/v1/ext/observability/glossary/terms', payload)
+  return (res as any)?.data
+}
+
+export async function deleteGlossaryTerm(id: string): Promise<void> {
+  await del(`/api/v1/ext/observability/glossary/terms/${encodeURIComponent(id)}`)
 }

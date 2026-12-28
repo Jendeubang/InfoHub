@@ -4,9 +4,11 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -17,9 +19,11 @@ type EvalHybridSearcher interface {
 
 // Handler 暴露可观测查询接口（按租户严格隔离；系统管理员可查看全局或指定租户）。
 type Handler struct {
-	store    *Store
-	searcher EvalHybridSearcher
-	alertFn  EvalRegressionAlertFunc
+	store      *Store
+	searcher   EvalHybridSearcher
+	alertFn    EvalRegressionAlertFunc
+	glossaryMu sync.Mutex
+	glossary   *glossary.Store
 }
 
 func NewHandler(store *Store) *Handler { return &Handler{store: store} }

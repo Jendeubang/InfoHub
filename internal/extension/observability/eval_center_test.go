@@ -176,3 +176,35 @@ func TestEvalCenter_HybridSemanticMode(t *testing.T) {
 		t.Fatalf("expected persisted hybrid mode, got runs=%+v err=%v", runs, err)
 	}
 }
+
+func TestEvalCenter_AppendCaseIdempotent(t *testing.T) {
+	db := setupEvalTestDB(t)
+	ctx := context.Background()
+	if err := ensureEvalTables(db); err != nil {
+		t.Fatalf("ensureEvalTables: %v", err)
+	}
+	suite, err := saveEvalSuiteDB(ctx, db, 10000, "admin", saveEvalSuiteBody{
+		Name:  "盲区回归题库",
+		Cases: []EvalCase{{ID: "Q01", Question: "报销上限多少？", ExpectedKeywords: []string{"600"}}},
+	})
+	if err != nil {
+		t.Fatalf("save suite: %v", err)
+	}
+
+	// 第一次追加应成功并自动分配 Q02
+	s1, appended, err := appendEvalCaseDB(ctx, db, 10000, suite.ID, "admin", EvalCase{
+		Question:         "一线城市餐饮补贴多少？",
+		ExpectedKeywords: []string{"120"},
+	})
+	if err != nil || !appended || len(s1.Cases) != 2 || s1.Cases[1].ID != "Q02" {
+		t.Fatalf("expected appended Q02, got suite=%+v appended=%v err=%v", s1, appended, err)
+	}
+
+	// 相同问题重复追加应幂等跳过
+	s2, appended2, err := appendEvalCaseDB(ctx, db, 10000, suite.ID, "admin", EvalCase{
+		Question: "  一线城市餐饮补贴多少？ ",
+	})
+	if err != nil || appended2 || len(s2.Cases) != 2 {
+		t.Fatalf("expected idempotent dedupe, got suite=%+v appended=%v err=%v", s2, appended2, err)
+	}
+}

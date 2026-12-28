@@ -76,6 +76,12 @@
           <template v-if="overview?.governance.has_eval_run">
             · 最新通过率 {{ fmtPct(overview.governance.latest_eval_pass_rate) }}
           </template>
+          <template v-if="(overview?.governance.total_docs_count ?? 0) > 0">
+            · 纯图片文档占比 {{ ocrImageRatioText }}
+          </template>
+        </div>
+        <div v-if="ocrImageRatioPct > 30" class="ops-ocr-tip">
+          提示：纯图片 OCR 文档占比较高，建议优先补充原版 .md/.docx/.pptx 文件以提升检索准确率
         </div>
       </div>
     </div>
@@ -233,6 +239,19 @@ const backupStatusLabel = computed(() => {
   }
 })
 
+const ocrImageRatioPct = computed(() => {
+  const total = overview.value?.governance.total_docs_count ?? 0
+  const images = overview.value?.governance.ocr_image_docs_count ?? 0
+  if (total <= 0) return 0
+  return (images / total) * 100
+})
+
+const ocrImageRatioText = computed(() => {
+  const total = overview.value?.governance.total_docs_count ?? 0
+  const images = overview.value?.governance.ocr_image_docs_count ?? 0
+  return `${ocrImageRatioPct.value.toFixed(1)}%（${images}/${total}）`
+})
+
 function fmtPct(v?: number) {
   return `${((v ?? 0) * 100).toFixed(1)}%`
 }
@@ -339,6 +358,13 @@ onMounted(load)
   font-size: 12px;
   color: var(--td-text-color-secondary);
   line-height: 1.45;
+}
+
+.ops-ocr-tip {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #e37318;
+  line-height: 1.4;
 }
 
 .ops-grid-2 {

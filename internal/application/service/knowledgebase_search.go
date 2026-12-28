@@ -6,9 +6,11 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/imageprep"
+	"github.com/Tencent/WeKnora/internal/reranking"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -195,6 +197,20 @@ func (s *knowledgeBaseService) HybridSearch(ctx context.Context,
 
 	recordImageRecallDecision(ctx, "fusion.candidate_selection", "",
 		summarizeImageCandidateCut(chunks, params.MatchCount))
+
+	if reranking.BuiltinRerankEnabled() && len(chunks) > 1 {
+		poolSize := min(max(params.MatchCount*2, 16), len(chunks))
+		pool := chunks[:poolSize]
+		candidates, err := s.processSearchResults(ctx, pool, poolSize, true)
+		if err != nil {
+			return nil, err
+		}
+		reranked := reranking.RerankBySignals(params.QueryText, candidates, params.MatchCount)
+		if params.SkipContextEnrichment || len(reranked) == 0 {
+			return reranked, nil
+		}
+		return s.enrichRerankedResults(ctx, pool, reranked)
+	}
 
 	return s.processSearchResults(ctx, chunks, params.MatchCount, params.SkipContextEnrichment)
 }
@@ -564,7 +580,7 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 		len(docKeywordKBIDs) > 0 {
 		logger.Info(ctx, "Keyword retrieval supported, preparing keyword retrieval parameters")
 		retrieveParams = append(retrieveParams, types.RetrieveParams{
-			Query:                         params.QueryText,
+			Query:                         glossary.BoostKeywords(ctx, params.QueryText),
 			KnowledgeBaseIDs:              docKeywordKBIDs,
 			TopK:                          matchCount,
 			Threshold:                     params.KeywordThreshold,
