@@ -158,8 +158,43 @@ tar -xzf "$remoteTar" -C "`$WORK"
 rm -f "$remoteTar"
 
 NEED_RECREATE=""
+HAS_BAK_BACKEND=""
+HAS_BAK_FRONTEND_DIST=""
+HAS_BAK_FRONTEND_NGINX=""
+
+rollback_deploy() {
+  echo "[WARN] 检测到发布自检失败，开始自动回滚至上一可用版本..."
+  if [ "$doBackendFlag" = "1" ] && [ "`$HAS_BAK_BACKEND" = "1" ] && [ -f "`$APP_DIR/WeKnora.bak" ]; then
+    docker stop WeKnora-app >/dev/null 2>&1 || true
+    mv -f "`$APP_DIR/WeKnora.bak" "`$APP_DIR/WeKnora"
+    docker start WeKnora-app >/dev/null 2>&1 || true
+  fi
+  if [ "$doFrontendFlag" = "1" ]; then
+    if [ "`$HAS_BAK_FRONTEND_DIST" = "1" ] && [ -d "`$APP_DIR/frontend-dist.bak" ]; then
+      rm -rf "`$APP_DIR/frontend-dist"
+      mv "`$APP_DIR/frontend-dist.bak" "`$APP_DIR/frontend-dist"
+    fi
+    if [ "`$HAS_BAK_FRONTEND_NGINX" = "1" ] && [ -d "`$APP_DIR/frontend-nginx.bak" ]; then
+      rm -rf "`$APP_DIR/frontend-nginx"
+      mv "`$APP_DIR/frontend-nginx.bak" "`$APP_DIR/frontend-nginx"
+    fi
+    docker restart WeKnora-frontend >/dev/null 2>&1 || true
+  fi
+  for r_i in `$(seq 1 10); do
+    if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then
+      echo "[ROLLBACK_DONE] 旧版本后端健康检查已恢复"
+      break
+    fi
+    sleep 3
+  done
+  rm -rf "`$WORK" "`$APP_DIR/WeKnora.bak" "`$APP_DIR/frontend-dist.bak" "`$APP_DIR/frontend-nginx.bak"
+}
 
 if [ "$doBackendFlag" = "1" ]; then
+  if [ -f "`$APP_DIR/WeKnora" ]; then
+    cp -a "`$APP_DIR/WeKnora" "`$APP_DIR/WeKnora.bak"
+    HAS_BAK_BACKEND="1"
+  fi
   cp -f "`$WORK/WeKnora" "`$APP_DIR/WeKnora.new"
   chmod 755 "`$APP_DIR/WeKnora.new"
   if docker ps --format '{{.Names}}' | grep -qx 'WeKnora-app'; then
@@ -169,11 +204,21 @@ if [ "$doBackendFlag" = "1" ]; then
 fi
 
 if [ "$doFrontendFlag" = "1" ]; then
+  if [ -d "`$APP_DIR/frontend-dist" ]; then
+    rm -rf "`$APP_DIR/frontend-dist.bak"
+    cp -a "`$APP_DIR/frontend-dist" "`$APP_DIR/frontend-dist.bak"
+    HAS_BAK_FRONTEND_DIST="1"
+  fi
   mkdir -p "`$APP_DIR/frontend-dist"
   find "`$APP_DIR/frontend-dist" -mindepth 1 -delete
   cp -a "`$WORK/dist/." "`$APP_DIR/frontend-dist/"
   chmod -R a+rX "`$APP_DIR/frontend-dist"
   if [ -d "`$WORK/frontend-nginx" ]; then
+    if [ -d "`$APP_DIR/frontend-nginx" ]; then
+      rm -rf "`$APP_DIR/frontend-nginx.bak"
+      cp -a "`$APP_DIR/frontend-nginx" "`$APP_DIR/frontend-nginx.bak"
+      HAS_BAK_FRONTEND_NGINX="1"
+    fi
     mkdir -p "`$APP_DIR/frontend-nginx"
     cp -f "`$WORK/frontend-nginx/"* "`$APP_DIR/frontend-nginx/"
     chmod 644 "`$APP_DIR/frontend-nginx/"*.conf
@@ -274,10 +319,32 @@ else
 fi
 
 rm -rf "`$WORK"
-sleep 5
-echo -n "APP_HEALTH=" && curl -fsS http://127.0.0.1:8080/health && echo ""
-echo -n "HTTPS_8443=" && curl -ks -o /dev/null -w "%{http_code}\n" https://127.0.0.1:8443/
+echo "[INFO] 等待 InfoHub 健康检查..."
+APP_HEALTH=""
+for i in `$(seq 1 15); do
+  if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then
+    APP_HEALTH="`$(curl -fsS http://127.0.0.1:8080/health)"
+    break
+  fi
+  if [ "`$i" -eq 15 ]; then
+    echo "[ERR] 健康检查超时，最近 40 行后端日志："
+    docker logs --tail 40 WeKnora-app || true
+    rollback_deploy
+    exit 1
+  fi
+  sleep 3
+done
+HTTPS_8443="`$(curl -ks -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/ || true)"
+echo "APP_HEALTH=`$APP_HEALTH"
+echo "HTTPS_8443=`$HTTPS_8443"
 df -h / | tail -n 1
+if [ "`$HTTPS_8443" != "200" ]; then
+  echo "[ERR] HTTPS 8443 返回异常: `$HTTPS_8443，最近 40 行前端日志："
+  docker logs --tail 40 WeKnora-frontend || true
+  rollback_deploy
+  exit 1
+fi
+rm -rf "`$APP_DIR/WeKnora.bak" "`$APP_DIR/frontend-dist.bak" "`$APP_DIR/frontend-nginx.bak"
 echo "CLOUD_DEPLOY_SUCCESS"
 "@ -replace "`r`n", "`n"
 

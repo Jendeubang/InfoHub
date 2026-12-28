@@ -51,8 +51,8 @@ func TestSplitReplyLong(t *testing.T) {
 	if len(parts) < 2 {
 		t.Fatalf("expected multiple parts, got %d", len(parts))
 	}
-	if !strings.Contains(parts[0], "（1/") || !strings.HasSuffix(parts[len(parts)-1], "/"+itoa(len(parts))+"）") {
-		t.Errorf("missing part labels: first=%q last=%q", parts[0][:20], parts[len(parts)-1][len(parts[len(parts)-1])-20:])
+	if !strings.HasPrefix(parts[0], "（1/"+itoa(len(parts))+"）") || !strings.HasPrefix(parts[len(parts)-1], "（"+itoa(len(parts))+"/"+itoa(len(parts))+"）") {
+		t.Errorf("missing part labels: first=%q last=%q", parts[0], parts[len(parts)-1])
 	}
 	// 每片必须是合法 UTF-8 且字节数在合理范围内。
 	for i, p := range parts {
