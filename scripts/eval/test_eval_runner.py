@@ -61,11 +61,21 @@ class TestEnterpriseEvalSuite(unittest.TestCase):
 
     def test_evaluate_refusal_and_security_block(self):
         def fake_refusal(url, headers, payload, timeout):
+            self.assertTrue(url.endswith("/api/open/v1/ask"))
             return 200, {"success": True, "data": {"answer": "抱歉，知识库中未找到关于2035年火星基地班车的相关资料。"}}
 
         refusal_case = {"id": "B-1", "category": "boundary_refusal", "mode": "chat", "query": "火星班车", "expect_refusal": True}
         r1 = run_eval.evaluate_case(refusal_case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", post_fn=fake_refusal)
         self.assertTrue(r1.passed)
+
+        # 结构化 fallback_triggered=true 即使文案不含固定拒答词，也应判定为边界拒答通过
+        def fake_fallback_flag(url, headers, payload, timeout):
+            self.assertTrue(url.endswith("/api/open/v1/ask"))
+            return 200, {"success": True, "data": {"answer": "这个问题超出了当前资料范围。", "fallback_triggered": True}}
+
+        r1b = run_eval.evaluate_case(refusal_case, "http://127.0.0.1:8080", "k-1", "YeZhenBang", post_fn=fake_fallback_flag)
+        self.assertTrue(r1b.passed)
+        self.assertIn("fallback_triggered=true", r1b.reason)
 
         def fake_disabled(url, headers, payload, timeout):
             return 403, {"success": False, "error": {"code": "USER_DISABLED", "message": "acting user is disabled"}}

@@ -3,7 +3,7 @@
 企业知识中台 —— 业务评测集自动回归脚本 (零第三方依赖，仅 Python 3 标准库)
 
 功能：
-  1) 通过 /api/open/v1/retrieve 与 /api/open/v1/chat 批量回放企业真实业务题库；
+  1) 通过 /api/open/v1/retrieve 与 /api/open/v1/ask 批量回放企业真实业务题库；
   2) 自动核验召回关键词命中率、问答准确度、离职/越权 403 拦截与知识边界合理拒答；
   3) 统计 P50/P95 延迟与分类通过率，输出终端记分卡 + 可选 JSON/Markdown 报告；
   4) 低于 --min-pass-rate 阈值时返回非零退出码，可直接接入 CI/发布前回归门禁。
@@ -132,7 +132,7 @@ def evaluate_case(
     acting_user = case.get("acting_user", default_acting_user)
     expected_status = int(case.get("expected_http_status", 200))
 
-    endpoint = "/api/open/v1/chat" if mode == "chat" else "/api/open/v1/retrieve"
+    endpoint = "/api/open/v1/ask" if mode == "chat" else "/api/open/v1/retrieve"
     url = base_url.rstrip("/") + endpoint
     headers = {
         "Content-Type": "application/json",
@@ -207,7 +207,9 @@ def evaluate_case(
                 matched_keywords=[],
                 snippet=snippet,
             )
-        refused = is_refusal_answer(text)
+        data_obj = body.get("data") if isinstance(body.get("data"), dict) else body
+        fallback_triggered = bool(data_obj.get("fallback_triggered"))
+        refused = fallback_triggered or is_refusal_answer(text)
         return CaseResult(
             id=cid,
             category=category,
@@ -215,7 +217,11 @@ def evaluate_case(
             passed=refused,
             http_status=status,
             latency_ms=latency_ms,
-            reason="正确触发知识边界拒答" if refused else "未触发边界拒答，存在幻觉风险",
+            reason=(
+                "正确触发知识边界拒答（fallback_triggered=true）"
+                if fallback_triggered
+                else ("正确触发知识边界拒答" if refused else "未触发边界拒答，存在幻觉风险")
+            ),
             matched_keywords=[],
             snippet=snippet,
         )
