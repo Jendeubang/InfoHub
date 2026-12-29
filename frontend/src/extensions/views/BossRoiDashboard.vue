@@ -22,7 +22,12 @@
         <div class="kpi-label">自助解决率 / 盲区闭环率</div>
         <div class="kpi-main ok">{{ fmtPct(data.kpi.self_service_rate) }}</div>
         <div class="kpi-sub">
-          盲区闭环 {{ data.kpi.feedback_resolved }}/{{ data.kpi.feedback_total }}（{{ fmtPct(data.kpi.gap_closure_rate) }}）
+          <template v-if="data.kpi.feedback_total > 0">
+            盲区闭环 {{ data.kpi.feedback_resolved }}/{{ data.kpi.feedback_total }}（{{ fmtPct(data.kpi.gap_closure_rate) }}）
+          </template>
+          <template v-else>
+            暂无待闭环负反馈盲区
+          </template>
         </div>
       </div>
       <div class="kpi-card">
@@ -47,7 +52,7 @@
     <div class="panel">
       <div class="panel-head">
         <span>各部门活跃度与月度 Token 预算预警</span>
-        <span class="sub-hint">本月累计消耗 {{ formatNum(data?.kpi.total_tokens || 0) }} Tokens · 估算成本 ¥ {{ (data?.kpi.total_cost_cny || 0).toFixed(4) }}</span>
+        <span class="sub-hint">本月累计消耗 {{ formatNum(data?.kpi.monthly_tokens ?? data?.kpi.total_tokens ?? 0) }} Tokens · 估算成本 ¥ {{ Number(data?.kpi.monthly_cost_cny ?? data?.kpi.total_cost_cny ?? 0).toFixed(4) }}</span>
       </div>
       <t-table
         row-key="dept_id"
@@ -173,11 +178,11 @@ const deptColumns = [
   { colKey: 'monthly_tokens', title: '本月 Token', width: 120 },
   { colKey: 'monthly_token_limit', title: '月度上限', width: 120 },
   { colKey: 'usage', title: '预算状态', minWidth: 210 },
-  { colKey: 'op', title: '操作', width: 95 },
+  { colKey: 'op', title: '操作', width: 95, fixed: 'right' as const },
 ]
 
-function fmtPct(v: number) {
-  return `${(v * 100).toFixed(1)}%`
+function fmtPct(v?: number) {
+  return `${(Number(v || 0) * 100).toFixed(1)}%`
 }
 
 function formatNum(v: number) {

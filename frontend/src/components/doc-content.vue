@@ -2153,9 +2153,9 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
               @change="handleChunkPageChange" />
           </div>
 
-          <div v-else-if="viewMode === 'preview'">
+          <div v-else-if="viewMode === 'preview'" class="doc-preview-container">
             <DocumentPreview :knowledgeId="details.id" :fileType="details.file_type" :fileName="details.title"
-              :active="viewMode === 'preview'" />
+              :active="viewMode === 'preview'" :sourceMode="true" :fillHeight="true" />
           </div>
         </section>
       </div>
@@ -2178,6 +2178,14 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
 .metadata-empty { color: var(--td-text-color-placeholder); }
 .metadata-actions, .chunk-editor-actions { margin-top: 8px; justify-content: flex-end; }
 .chunk-disabled { opacity: .5; }
+
+.doc-preview-container {
+  height: calc(100vh - 180px);
+  min-height: 520px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 
 .chunk-pagination {
   display: flex;

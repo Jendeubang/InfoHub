@@ -317,6 +317,10 @@ func (s *KnowledgeBaseProfileService) GenerateKnowledgeBaseProfile(
 	if err != nil {
 		return s.persistFailure(ctx, kb, agg, fmt.Errorf("get chat model %s: %w", modelID, err))
 	}
+	if isManagedPlaceholderChatModel(chatModel) {
+		logger.Debugf(ctx, "[KnowledgeBaseProfile] Skip placeholder model %s for KB %s", modelID, kb.ID)
+		return existing, nil
+	}
 
 	generated, err := s.describeAggregate(ctx, chatModel, kb, agg)
 	if err != nil {

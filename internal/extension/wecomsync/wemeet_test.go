@@ -183,6 +183,7 @@ func TestWemeetClient_FetchRecordings_MinutesAndFallback(t *testing.T) {
 		OperatorIDType: 1,
 		APIBase:        srv.URL,
 	})
+	client.skipBaseValidation = true
 
 	testRes, err := client.TestConnection(context.Background())
 	if err != nil {
@@ -295,6 +296,11 @@ func TestWemeetCredential_EncryptionAndSyncIdempotency(t *testing.T) {
 
 	fakeKS := &fakeKnowledge{}
 	svc := NewService(store, fakeKS, NewFixtureProvider())
+	svc.wemeetClientFactory = func(c WemeetCredential) *WemeetClient {
+		cl := NewWemeetClient(c)
+		cl.skipBaseValidation = true
+		return cl
+	}
 
 	cfg := &SyncConfig{
 		ID: "cfg-wemeet-1", TenantID: 1, Name: "全员腾讯会议", SourceType: SourceTypeWemeet,
@@ -563,7 +569,14 @@ func TestWemeetEndToEnd_HTTPAPI_Credential_Sync_KnowledgeAndGovernance(t *testin
 	store := NewStore(db)
 	capKS := &capturingKnowledgeService{db: db}
 	svc := NewService(store, capKS, NewFixtureProvider())
+	svc.skipBaseValidation = true
+	svc.wemeetClientFactory = func(c WemeetCredential) *WemeetClient {
+		cl := NewWemeetClient(c)
+		cl.skipBaseValidation = true
+		return cl
+	}
 	h := NewHandler(svc, store)
+	h.skipBaseValidation = true
 
 	router := gin.New()
 	v1 := router.Group("/api/v1")

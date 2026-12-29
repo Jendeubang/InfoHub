@@ -152,7 +152,10 @@ export default {
         },
         outcome: {
           success: '成功',
-          denied: '拒绝'
+          denied: '拒绝',
+          failed: '失败',
+          failure: '失败',
+          error: '异常'
         },
         action: {
           'system.setting_changed': '系统设置变更',
@@ -577,7 +580,8 @@ export default {
           multimodal: '多模态处理',
           graph: '图谱抽取',
           question: '问题生成',
-          wiki: 'Wiki 处理'
+          wiki: 'Wiki 处理',
+          memory: '长期记忆'
         },
         queueDescriptions: {
           default: '文档解析、手工重解析',
@@ -589,7 +593,8 @@ export default {
           multimodal: '图片 OCR、视觉描述',
           graph: '分块图谱抽取',
           question: '分块问题生成',
-          wiki: '内容生成、索引收尾'
+          wiki: '内容生成、索引收尾',
+          memory: '对话记忆抽取与归档整理'
         },
         errors: {
           generic: '获取队列状态失败'

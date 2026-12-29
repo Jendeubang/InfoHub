@@ -117,8 +117,9 @@ func (s *Server) recordToolTrace(
 	}
 
 	argsBytes, _ := json.Marshal(req.GetArguments())
-	promptTok := estimateTextTokens(string(argsBytes)) + 48
-	completeTok := estimateResultTokens(result)
+	// MCP 检索返回的切片全文是喂给外部大模型的上下文输入，并非服务端生成输出 Token，统一计入 prompt_tokens。
+	promptTok := estimateTextTokens(string(argsBytes)) + estimateResultTokens(result) + 48
+	completeTok := 0
 
 	failed := callErr != nil || (result != nil && result.IsError)
 	status := "completed"

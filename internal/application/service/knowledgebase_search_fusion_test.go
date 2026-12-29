@@ -292,3 +292,22 @@ func TestFuseOrDeduplicate_HybridIgnoresArrivalOrder(t *testing.T) {
 	// builds its own fixtures.
 	require.Equal(t, fuse(false), fuse(true))
 }
+
+func TestFuseOrDeduplicate_HybridPreservesRawVectorScoreForAnchoring(t *testing.T) {
+	t.Parallel()
+
+	got := fuseOrDeduplicate(context.Background(),
+		[][]*types.IndexWithScore{{{ChunkID: "both", Score: 0.42, MatchType: types.MatchTypeEmbedding}}},
+		[][]*types.IndexWithScore{{{ChunkID: "both", Score: 12.5, MatchType: types.MatchTypeKeywords}, {ChunkID: "kw-only", Score: 9.0, MatchType: types.MatchTypeKeywords}}},
+		nil,
+	)
+
+	require.Len(t, got, 2)
+	byID := map[string]*types.IndexWithScore{}
+	for _, h := range got {
+		byID[h.ChunkID] = h
+	}
+	require.InDelta(t, 1.0, byID["both"].Score, 1e-9)
+	require.InDelta(t, 0.42, byID["both"].VectorScore, 1e-9)
+	require.Equal(t, 0.0, byID["kw-only"].VectorScore)
+}

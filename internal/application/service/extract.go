@@ -340,6 +340,11 @@ func (s *ChunkExtractService) Handle(ctx context.Context, t *asynq.Task) error {
 		handleErr = err
 		return err
 	}
+	if isManagedPlaceholderChatModel(chatModel) {
+		logger.Debugf(ctx, "[Extract] Skip graph extraction for placeholder model %s", p.ModelID)
+		graphOut["skipped"] = "placeholder_model"
+		return nil
+	}
 
 	template := &types.PromptTemplateStructured{
 		Description: types.AppendCustomPromptInstructions(
@@ -567,6 +572,10 @@ func (s *DataTableSummaryService) prepareResources(
 	if err != nil {
 		logger.Errorf(ctx, "failed to get chat model: %v", err)
 		return nil, err
+	}
+	if isManagedPlaceholderChatModel(chatModel) {
+		logger.Debugf(ctx, "[TableSummary] Skip table summary for placeholder model %s", payload.SummaryModel)
+		return nil, nil
 	}
 
 	// 获取嵌入模型（用于向量化）

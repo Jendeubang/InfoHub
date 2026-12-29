@@ -1,19 +1,20 @@
 <template>
   <div class="egress-audit">
-    <div class="audit-hero" :class="`hero-${audit?.overall_status || 'pass'}`">
+    <t-alert v-if="loadError" theme="error" :message="`全链路零出网自检加载失败：${loadError}`" style="margin-bottom: 4px" />
+    <div class="audit-hero" :class="`hero-${audit ? audit.overall_status : (loadError ? 'fail' : 'loading')}`">
       <div class="hero-main">
         <div class="hero-badge">
           <t-tag
-            :theme="statusTheme(audit?.overall_status || 'pass')"
+            :theme="audit ? statusTheme(audit.overall_status) : (loadError ? 'danger' : 'default')"
             variant="dark"
             size="medium"
           >
-            {{ overallLabel(audit?.overall_status) }}
+            {{ audit ? overallLabel(audit.overall_status) : (loadError ? '自检失败（未完成核验）' : '正在执行自检...') }}
           </t-tag>
           <span v-if="audit" class="hero-time">巡检时间：{{ formatTime(audit.checked_at) }}</span>
         </div>
         <div class="hero-title">
-          {{ overallHeadline(audit?.overall_status) }}
+          {{ audit ? overallHeadline(audit.overall_status) : (loadError ? '无法获取合规巡检结果，请勿视为合规通过，请重试或检查后端日志' : '正在逐项核验 8 个 AI 与生态同步链路...') }}
         </div>
         <div class="hero-sub">
           覆盖云端出网总闸、对话 LLM、文档向量化 Embedding、重排 Rerank、语音/视觉 ASR/VLM、外部 MCP 工具、乐享同步涉密闸门与群聊防串密 8 个环节。
@@ -73,7 +74,7 @@
             涉及项：{{ row.affected_items.join('；') }}
           </div>
           <div v-if="row.remediation" class="cell-remediation">
-            建议：{{ row.remediation }}
+            {{ formatRemediation(row.remediation) }}
           </div>
         </template>
       </t-table>
@@ -127,6 +128,7 @@ const props = defineProps<{
 }>()
 
 const loading = ref(false)
+const loadError = ref('')
 const audit = ref<EgressAuditResult | null>(null)
 const loadedOnce = ref(false)
 
@@ -187,6 +189,12 @@ function sensitivityTheme(lv: string) {
   return 'primary'
 }
 
+function formatRemediation(text: string) {
+  const t = String(text || '').trim()
+  if (!t) return ''
+  return /^建议[：:\s]/.test(t) || t.startsWith('建议') ? t : `建议：${t}`
+}
+
 function formatTime(iso: string) {
   if (!iso) return ''
   try {
@@ -198,10 +206,13 @@ function formatTime(iso: string) {
 
 async function loadAudit() {
   loading.value = true
+  loadError.value = ''
   try {
     audit.value = await getEgressAudit()
   } catch (e: any) {
-    MessagePlugin.error(e?.message || '全链路零出网自检失败')
+    audit.value = null
+    loadError.value = e?.message || '全链路零出网自检失败'
+    MessagePlugin.error(loadError.value)
   } finally {
     loading.value = false
   }
@@ -224,7 +235,7 @@ function exportReport() {
     '| :--- | :--- | :--- | :--- | :--- |',
   ]
   for (const it of a.items) {
-    const extra = [it.detail, it.affected_items?.length ? `涉及：${it.affected_items.join('、')}` : '', it.remediation ? `建议：${it.remediation}` : '']
+    const extra = [it.detail, it.affected_items?.length ? `涉及：${it.affected_items.join('、')}` : '', it.remediation ? formatRemediation(it.remediation) : '']
       .filter(Boolean)
       .join('；')
       .replace(/\|/g, '/')
@@ -290,6 +301,11 @@ onMounted(() => {
 .audit-hero.hero-fail {
   border-color: #f5c9c6;
   background: linear-gradient(135deg, #fff5f5 0%, #ffffff 100%);
+}
+
+.audit-hero.hero-loading {
+  border-color: var(--td-component-border, #e5e7eb);
+  background: var(--td-bg-color-container, #ffffff);
 }
 
 .hero-badge {

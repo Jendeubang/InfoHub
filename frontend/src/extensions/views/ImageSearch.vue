@@ -155,7 +155,7 @@ function chunkTypeLabel(type: string) {
 </script>
 
 <style scoped>
-.image-search-page { padding: 24px; }
+.image-search-page { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 24px; }
 .section-header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 20px; }
 .section-header h2 { font-size: 22px; margin: 0; }
 .section-desc { color: var(--td-text-color-secondary); font-size: 13px; }

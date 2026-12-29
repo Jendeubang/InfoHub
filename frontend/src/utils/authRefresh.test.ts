@@ -511,3 +511,19 @@ test('chat stream wires the shared retry and keeps the abort controller', () => 
   assert.match(source, /streamAbort/)
   assert.doesNotMatch(source, /forceReloginRedirect/)
 })
+
+test('trySilentRefresh debounces repeated calls after failure within cooldown window', async () => {
+  installBrowser('/')
+  let calls = 0
+  const failingRefresh = async () => {
+    calls += 1
+    return { success: false, message: 'unauthorized' }
+  }
+  assert.equal(await trySilentRefresh(failingRefresh), null)
+  assert.equal(await trySilentRefresh(failingRefresh), null)
+  assert.equal(calls, 1)
+  // reset / logout clears cooldown immediately
+  resetAuthRefreshStateForTests()
+  assert.equal(await trySilentRefresh(failingRefresh), null)
+  assert.equal(calls, 2)
+})

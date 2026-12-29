@@ -242,7 +242,7 @@ const traceColumns = [
   { colKey: 'completion_tokens', title: '输出', width: 75 },
   { colKey: 'error_count', title: '错误', width: 65 },
   { colKey: 'started_at', title: '开始时间', width: 175, ellipsis: true, cell: (_h: any, { row }: any) => formatDateTime(row.started_at) },
-  { colKey: 'op', title: '操作', width: 90 },
+  { colKey: 'op', title: '操作', width: 90, fixed: 'right' as const },
 ]
 const eventColumns = [
   { colKey: 'index', title: '#', width: 60 },

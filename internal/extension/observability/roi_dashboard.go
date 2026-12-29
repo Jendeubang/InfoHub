@@ -68,6 +68,8 @@ type ROIKPIs struct {
 	LexiangSyncedDocs    int     `json:"lexiang_synced_docs"`
 	TotalTokens          int64   `json:"total_tokens"`
 	TotalCostCNY         float64 `json:"total_cost_cny"`
+	MonthlyTokens        int64   `json:"monthly_tokens"`
+	MonthlyCostCNY       float64 `json:"monthly_cost_cny"`
 	LatestEvalPassRate   float64 `json:"latest_eval_pass_rate"`
 	LatestEvalRecallRate float64 `json:"latest_eval_recall_rate"`
 	HasEvalRun           bool    `json:"has_eval_run"`
@@ -250,7 +252,25 @@ func buildROIOverviewDB(ctx context.Context, db *gorm.DB, tid uint64, days int) 
 			if uid != "" {
 				activeUserSet[uid] = true
 			}
-			if !r.StartedAt.Before(monthStart) && uid != "" {
+		}
+
+		// 独立按自然月起点统计月度预算消耗，彻底解耦 days 筛选窗口（避免月末切 days=7 截断月预算告警）。
+		var mrows []struct {
+			UserID           string  `gorm:"column:user_id"`
+			PromptTokens     int64   `gorm:"column:prompt_tokens"`
+			CompletionTokens int64   `gorm:"column:completion_tokens"`
+			CostCNY          float64 `gorm:"column:cost_cny"`
+		}
+		_ = db.WithContext(ctx).Table("observability_traces").
+			Where("tenant_id = ? AND started_at >= ?", tid, monthStart).
+			Select("user_id, prompt_tokens, completion_tokens, cost_cny").
+			Scan(&mrows).Error
+		for _, r := range mrows {
+			toks := r.PromptTokens + r.CompletionTokens
+			kpi.MonthlyTokens += toks
+			kpi.MonthlyCostCNY += r.CostCNY
+			uid := strings.TrimSpace(r.UserID)
+			if uid != "" {
 				userMonthTokens[uid] += toks
 				userMonthCost[uid] += r.CostCNY
 				userMonthQuestions[uid]++
@@ -259,6 +279,7 @@ func buildROIOverviewDB(ctx context.Context, db *gorm.DB, tid uint64, days int) 
 	}
 	kpi.ActiveUsers = len(activeUserSet)
 	kpi.TotalCostCNY = math.Round(kpi.TotalCostCNY*10000) / 10000
+	kpi.MonthlyCostCNY = math.Round(kpi.MonthlyCostCNY*10000) / 10000
 
 	// 2. 反馈盲区与自助解决率
 	negativeCount := 0
@@ -282,7 +303,7 @@ func buildROIOverviewDB(ctx context.Context, db *gorm.DB, tid uint64, days int) 
 				negativeCount++
 				kpi.FeedbackTotal++
 			}
-			isClosed := f.Status == "resolved" || f.Status == "closed" || f.Status == "resolved_faq" || f.Status == "ignored"
+			isClosed := f.Status == "resolved" || f.Status == "closed" || f.Status == "resolved_faq"
 			if isNeg {
 				if isClosed {
 					kpi.FeedbackResolved++
@@ -320,7 +341,10 @@ func buildROIOverviewDB(ctx context.Context, db *gorm.DB, tid uint64, days int) 
 			KnowledgeID string `gorm:"column:knowledge_id"`
 			OwnerName   string `gorm:"column:owner_name"`
 		}
-		_ = db.WithContext(ctx).Table("doc_owner_assignments").Select("knowledge_id, owner_name").Scan(&orows).Error
+		_ = db.WithContext(ctx).Table("doc_owner_assignments").
+			Where("tenant_id = ?", tid).
+			Select("knowledge_id, owner_name").
+			Scan(&orows).Error
 		for _, o := range orows {
 			ownerMap[o.KnowledgeID] = strings.TrimSpace(o.OwnerName)
 		}
@@ -493,6 +517,7 @@ func buildROIOverviewDB(ctx context.Context, db *gorm.DB, tid uint64, days int) 
 			}
 		}
 
+		matchedUIDs := make(map[string]bool)
 		for _, d := range depts {
 			members := deptMembers[d.DeptID]
 			stat := DeptBudgetStat{
@@ -512,6 +537,7 @@ func buildROIOverviewDB(ctx context.Context, db *gorm.DB, tid uint64, days int) 
 						continue
 					}
 					seenUID[k] = true
+					matchedUIDs[k] = true
 					if q := userMonthQuestions[k]; q > 0 {
 						stat.Questions += q
 						stat.MonthlyTokens += userMonthTokens[k]
@@ -530,6 +556,25 @@ func buildROIOverviewDB(ctx context.Context, db *gorm.DB, tid uint64, days int) 
 			}
 			stat.BudgetStatus, stat.UsagePercent = computeBudgetStatus(stat.MonthlyTokens, stat.MonthlyTokenLimit, stat.MonthlyCostCNY, stat.MonthlyCostLimitCNY)
 			deptStats = append(deptStats, stat)
+		}
+
+		// 兜底汇总未归属任何企微部门的活跃账号（如本地管理员、未绑定企微或 MCP 默认账号），保持当月口径对齐。
+		var unmapped DeptBudgetStat
+		for uid, q := range userMonthQuestions {
+			if q <= 0 || matchedUIDs[uid] {
+				continue
+			}
+			unmapped.ActiveAskers++
+			unmapped.Questions += q
+			unmapped.MonthlyTokens += userMonthTokens[uid]
+			unmapped.MonthlyCostCNY += userMonthCost[uid]
+		}
+		if unmapped.Questions > 0 {
+			unmapped.DeptID = 0
+			unmapped.DeptName = "未归属部门（本地/MCP）"
+			unmapped.MonthlyCostCNY = math.Round(unmapped.MonthlyCostCNY*10000) / 10000
+			unmapped.BudgetStatus = "unlimited"
+			deptStats = append(deptStats, unmapped)
 		}
 		sort.SliceStable(deptStats, func(i, j int) bool {
 			if deptStats[i].Questions != deptStats[j].Questions {

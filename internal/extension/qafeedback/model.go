@@ -8,6 +8,7 @@ const (
 	RatingDown = "down"
 
 	StatusOpen        = "open"
+	StatusPositive    = "positive"
 	StatusResolvedFAQ = "resolved_faq"
 	StatusIgnored     = "ignored"
 

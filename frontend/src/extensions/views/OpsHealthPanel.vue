@@ -38,7 +38,7 @@
         <div class="ops-card-label">数据库健康（{{ overview?.database.driver || '-' }}）</div>
         <div class="ops-card-value">{{ fmtBytes(overview?.database.db_size_bytes) }}</div>
         <div v-if="overview?.database.driver === 'postgres'" class="ops-card-sub">
-          连接 {{ overview.database.active_connections }}/{{ overview.database.max_connections }}（活跃，总占 {{ overview.database.connection_usage_pct.toFixed(1) }}%）· 缓存命中 {{ fmtPct(overview.database.cache_hit_ratio) }}
+          连接 {{ overview.database.active_connections }}/{{ overview.database.max_connections }}（活跃，总占 {{ Number(overview.database.connection_usage_pct || 0).toFixed(1) }}%）· 缓存命中 {{ fmtPct(overview.database.cache_hit_ratio) }}
         </div>
         <div v-else class="ops-card-sub">当前为 SQLite 模式，连接池与慢查询统计仅 PostgreSQL 可用</div>
       </div>
@@ -143,7 +143,7 @@
           stripe
           empty="当前无慢查询，数据库响应良好"
         >
-          <template #duration_sec="{ row }">{{ row.duration_sec.toFixed(2) }} s</template>
+          <template #duration_sec="{ row }">{{ Number(row.duration_sec || 0).toFixed(2) }} s</template>
         </t-table>
       </section>
 
@@ -196,8 +196,8 @@
         </div>
         <div class="renewal-row">
           <div class="renewal-field grow">
-            <label>接收人企微 UserID / 群 chat_id（逗号分隔，如 YeZhenBang）</label>
-            <t-input v-model="renewalForm.target_chat_ids" size="small" placeholder="例如：YeZhenBang（留空则尝试推送系统管理员或兜底群）" />
+            <label>接收人企微 UserID / 群 chat_id（逗号分隔，如 zhangsan）</label>
+            <t-input v-model="renewalForm.target_chat_ids" size="small" placeholder="例如：zhangsan（留空则尝试推送系统管理员或兜底群）" />
           </div>
           <div class="renewal-field grow">
             <label>企微群机器人 Webhook URL（选填，永久有效兜底）</label>
@@ -306,7 +306,7 @@ const ocrImageRatioPct = computed(() => {
 const ocrImageRatioText = computed(() => {
   const total = overview.value?.governance.total_docs_count ?? 0
   const images = overview.value?.governance.ocr_image_docs_count ?? 0
-  return `${ocrImageRatioPct.value.toFixed(1)}%（${images}/${total}）`
+  return `${Number(ocrImageRatioPct.value || 0).toFixed(1)}%（${images}/${total}）`
 })
 
 function fmtPct(v?: number) {

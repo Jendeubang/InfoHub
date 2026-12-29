@@ -1611,13 +1611,32 @@ func (s *userService) RefreshToken(
 	if err != nil {
 		return "", "", err
 	}
+	if user == nil {
+		return "", "", errors.New("user not found")
+	}
 	if !user.IsEnabled() {
 		return "", "", errors.New("account is disabled")
 	}
 
-	// Revoke old refresh token
-	tokenRecord.IsRevoked = true
-	_ = s.tokenRepo.UpdateToken(ctx, tokenRecord)
+	// Atomically revoke old refresh token to prevent concurrent replay races.
+	type atomicTokenRevoker interface {
+		RevokeTokenIfActive(ctx context.Context, id string) (bool, error)
+	}
+	if revoker, ok := s.tokenRepo.(atomicTokenRevoker); ok && tokenRecord.ID != "" {
+		revoked, revErr := revoker.RevokeTokenIfActive(ctx, tokenRecord.ID)
+		if revErr != nil {
+			return "", "", fmt.Errorf("revoke refresh token: %w", revErr)
+		}
+		if !revoked {
+			_ = s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+			return "", "", errors.New("refresh token is revoked")
+		}
+	} else {
+		tokenRecord.IsRevoked = true
+		if revErr := s.tokenRepo.UpdateToken(ctx, tokenRecord); revErr != nil {
+			return "", "", fmt.Errorf("revoke refresh token: %w", revErr)
+		}
+	}
 
 	// Generate new tokens
 	return s.GenerateTokens(ctx, user)

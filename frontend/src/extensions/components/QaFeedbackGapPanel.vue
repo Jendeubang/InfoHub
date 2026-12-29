@@ -7,7 +7,7 @@
       </div>
       <div class="stat-card">
         <div class="stat-label">问答满意度</div>
-        <div class="stat-value">{{ summary.satisfaction_rate.toFixed(1) }}%</div>
+        <div class="stat-value">{{ Number(summary.satisfaction_rate || 0).toFixed(1) }}%</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">待补齐知识盲区</div>
@@ -30,6 +30,7 @@
           <t-select v-model="statusFilter" size="small" style="width: 130px" @change="load">
             <t-option value="all" label="全部状态" />
             <t-option value="open" label="待处理盲区" />
+            <t-option value="positive" label="已认可" />
             <t-option value="resolved_faq" label="已沉淀 FAQ" />
             <t-option value="ignored" label="已忽略" />
           </t-select>
@@ -56,6 +57,15 @@
             {{ row.channel === 'wecom' ? '企业微信' : row.channel === 'openapi' ? 'OpenAPI' : 'Web 端' }}
           </t-tag>
         </template>
+        <template #rating="{ row }">
+          <t-tag
+            size="small"
+            variant="light"
+            :theme="row.rating === 'up' ? 'success' : 'warning'"
+          >
+            {{ row.rating === 'up' ? '点赞' : '点踩' }}
+          </t-tag>
+        </template>
         <template #reason_category="{ row }">
           <span>{{ reasonLabel(row.reason_category) }}</span>
         </template>
@@ -63,9 +73,9 @@
           <t-tag
             size="small"
             variant="light"
-            :theme="row.status === 'resolved_faq' ? 'success' : row.status === 'open' ? 'warning' : 'default'"
+            :theme="row.status === 'resolved_faq' || row.status === 'positive' ? 'success' : row.status === 'open' ? 'warning' : 'default'"
           >
-            {{ row.status === 'resolved_faq' ? '已沉淀 FAQ' : row.status === 'open' ? '待补齐' : '已忽略' }}
+            {{ row.status === 'resolved_faq' ? '已沉淀 FAQ' : row.status === 'positive' ? '已认可' : row.status === 'open' ? '待补齐' : '已忽略' }}
           </t-tag>
         </template>
         <template #created_at="{ row }">
@@ -330,13 +340,14 @@ const glossaryForm = reactive({
 
 const columns = [
   { colKey: 'channel', title: '渠道', width: 92 },
+  { colKey: 'rating', title: '评价类型', width: 84 },
   { colKey: 'user_name', title: '反馈人', width: 100, ellipsis: true },
   { colKey: 'query_text', title: '用户提问', width: 200, ellipsis: true },
   { colKey: 'reason_category', title: '问题分类', width: 130 },
   { colKey: 'comment', title: '员工纠偏说明', ellipsis: true },
   { colKey: 'status', title: '闭环状态', width: 100 },
   { colKey: 'created_at', title: '提交时间', width: 155 },
-  { colKey: 'op', title: '操作', width: 215 },
+  { colKey: 'op', title: '操作', width: 215, fixed: 'right' as const },
 ]
 
 const glossaryColumns = [

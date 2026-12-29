@@ -125,6 +125,23 @@ func (h *Handler) BatchAssignOwner(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	if tenantID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+		return
+	}
+	if h.repo.db.Migrator().HasTable("knowledges") {
+		var ownedCnt int64
+		if err := h.repo.db.WithContext(ctx).Table("knowledges").
+			Where("tenant_id = ? AND id IN ?", tenantID, ids).
+			Count(&ownedCnt).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+			return
+		}
+		if int(ownedCnt) != len(ids) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "存在不属于当前租户的文档，拒绝批量指派"})
+			return
+		}
+	}
 	ownerUID, ownerName := resolveOwnerDisplayName(ctx, h.repo.db, body.OwnerWecomUserID, body.OwnerName)
 	actor, _ := types.UserIDFromContext(ctx)
 
@@ -174,6 +191,10 @@ func (h *Handler) AssignFolderOwner(c *gin.Context) {
 		return
 	}
 	kbID := strings.TrimSpace(body.KBID)
+	if tenantID == 0 || !verifyKBOwnedByTenant(ctx, h.repo.db, tenantID, kbID) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "知识库不存在或无权操作"})
+		return
+	}
 	folderPath := types.NormalizeKnowledgeFolderPath(body.FolderPath)
 	includeSub := true
 	if body.IncludeSubfolders != nil {
@@ -213,15 +234,17 @@ func (h *Handler) AssignFolderOwner(c *gin.Context) {
 	err := h.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 1. 保存或清除文件夹默认 Owner 规则
 		if ownerUID == "" {
-			if e := tx.Table("doc_folder_owners").Where("kb_id = ? AND folder_path = ?", kbID, folderPath).Delete(nil).Error; e != nil {
+			if e := tx.Table("doc_folder_owners").Where("tenant_id = ? AND kb_id = ? AND folder_path = ?", tenantID, kbID, folderPath).Delete(nil).Error; e != nil {
 				return e
 			}
 		} else {
 			var cnt int64
-			_ = tx.Table("doc_folder_owners").Where("kb_id = ? AND folder_path = ?", kbID, folderPath).Count(&cnt).Error
+			if e := tx.Table("doc_folder_owners").Where("tenant_id = ? AND kb_id = ? AND folder_path = ?", tenantID, kbID, folderPath).Count(&cnt).Error; e != nil {
+				return e
+			}
 			if cnt > 0 {
 				if e := tx.Table("doc_folder_owners").
-					Where("kb_id = ? AND folder_path = ?", kbID, folderPath).
+					Where("tenant_id = ? AND kb_id = ? AND folder_path = ?", tenantID, kbID, folderPath).
 					Updates(map[string]any{
 						"tenant_id":          tenantID,
 						"owner_wecom_userid": ownerUID,
@@ -297,7 +320,7 @@ func (h *Handler) ListFolderOwners(c *gin.Context) {
 
 	q := h.repo.db.WithContext(ctx).Table("doc_folder_owners")
 	if tenantID > 0 {
-		q = q.Where("tenant_id = ? OR tenant_id = 0", tenantID)
+		q = q.Where("tenant_id = ?", tenantID)
 	}
 	if kbID != "" {
 		q = q.Where("kb_id = ?", kbID)
@@ -313,7 +336,11 @@ func (h *Handler) ListFolderOwners(c *gin.Context) {
 			ID   string `gorm:"column:id"`
 			Name string `gorm:"column:name"`
 		}
-		_ = h.repo.db.WithContext(ctx).Table("knowledge_bases").Select("id, name").Scan(&kbRows).Error
+		kbQ := h.repo.db.WithContext(ctx).Table("knowledge_bases").Select("id, name")
+		if tenantID > 0 {
+			kbQ = kbQ.Where("tenant_id = ?", tenantID)
+		}
+		_ = kbQ.Scan(&kbRows).Error
 		kbNames := make(map[string]string, len(kbRows))
 		for _, k := range kbRows {
 			kbNames[k.ID] = k.Name
@@ -430,6 +457,23 @@ func (h *Handler) AssignOwner(c *gin.Context) {
 		return
 	}
 
+	if tenantID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+		return
+	}
+	if h.repo.db.Migrator().HasTable("knowledges") {
+		var ownedCnt int64
+		if err := h.repo.db.WithContext(ctx).Table("knowledges").
+			Where("tenant_id = ? AND id = ?", tenantID, knowledgeID).
+			Count(&ownedCnt).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+			return
+		}
+		if ownedCnt == 0 {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "文档不存在或无权操作"})
+			return
+		}
+	}
 	ownerUID := strings.TrimSpace(body.OwnerWecomUserID)
 	ownerName := strings.TrimSpace(body.OwnerName)
 	if ownerUID != "" && ownerName == "" && h.repo.db.Migrator().HasTable("wecom_user") {
@@ -461,12 +505,15 @@ func upsertDocOwnerDB(ctx context.Context, db *gorm.DB, tenantID uint64, knowled
 	}
 	now := time.Now().UTC()
 	var cnt int64
-	_ = db.WithContext(ctx).Table("doc_owner_assignments").Where("knowledge_id = ?", knowledgeID).Count(&cnt).Error
+	if err := db.WithContext(ctx).Table("doc_owner_assignments").
+		Where("tenant_id = ? AND knowledge_id = ?", tenantID, knowledgeID).
+		Count(&cnt).Error; err != nil {
+		return err
+	}
 	if cnt > 0 {
 		return db.WithContext(ctx).Table("doc_owner_assignments").
-			Where("knowledge_id = ?", knowledgeID).
+			Where("tenant_id = ? AND knowledge_id = ?", tenantID, knowledgeID).
 			Updates(map[string]any{
-				"tenant_id":          tenantID,
 				"owner_wecom_userid": ownerUID,
 				"owner_name":         ownerName,
 				"updated_by":         actor,

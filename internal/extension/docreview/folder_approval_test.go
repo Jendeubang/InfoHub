@@ -374,3 +374,63 @@ func TestFolderThreeTierPermissionsSameDepartment(t *testing.T) {
 		t.Fatalf("expected batch approve 2 succeeded, got %d %s", okW.Code, okW.Body.String())
 	}
 }
+
+func TestFolderApprovalBlocksSelfApprovalAndCrossTenant(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupFolderApprovalTestDB(t)
+	SetGlobalFolderApprovalDB(db)
+	defer SetGlobalFolderApprovalDB(nil)
+
+	repo := NewRepository(db)
+	h := NewHandler(repo)
+
+	r := gin.New()
+	r.POST("/approvals/:id/decide", func(c *gin.Context) {
+		uid := c.GetHeader("X-Test-User")
+		tid := uint64(1)
+		if c.GetHeader("X-Test-Tenant") == "2" {
+			tid = 2
+		}
+		ctx := context.WithValue(context.Background(), types.TenantIDContextKey, tid)
+		ctx = context.WithValue(ctx, types.UserIDContextKey, uid)
+		c.Request = c.Request.WithContext(ctx)
+		h.DecideApproval(c)
+	})
+
+	// 1. 生成一条由 user-emp 提交的待审批工单
+	if err := ensureFolderGovTables(db); err != nil {
+		t.Fatalf("ensure tables: %v", err)
+	}
+	db.Exec(`INSERT INTO kb_folder_managers (kb_id, folder_path, tenant_id, manager_ids_json, manager_names_json, editor_ids_json, editor_names_json, require_upload_review, require_delete_review, updated_by, updated_at) VALUES ('kb-1', '制度', 1, '["zhangsan"]', '["张三"]', '[]', '[]', 1, 1, 'admin', CURRENT_TIMESTAMP)`)
+	doc := &types.Knowledge{ID: "doc-self-1", TenantID: 1, KnowledgeBaseID: "kb-1", Title: "self.pdf", FolderPath: "制度"}
+	db.Exec(`INSERT INTO knowledges (id, tenant_id, knowledge_base_id, title, file_name, folder_path) VALUES ('doc-self-1', 1, 'kb-1', 'self.pdf', 'self.pdf', '制度')`)
+	ap, pending, err := EnforceFolderUploadApproval(testCtxWithUser("user-emp", false), db, doc)
+	if err != nil || !pending || ap == nil {
+		t.Fatalf("expected pending approval, got ap=%v pending=%v err=%v", ap, pending, err)
+	}
+
+	// 2. 跨租户（tenant=2）试图审批 tenant=1 的工单必须返回 403/404
+	decideBody, _ := json.Marshal(map[string]any{"decision": "approve"})
+	crossReq := httptest.NewRequest(http.MethodPost, "/approvals/"+ap.ID+"/decide", bytes.NewReader(decideBody))
+	crossReq.Header.Set("Content-Type", "application/json")
+	crossReq.Header.Set("X-Test-User", "user-mgr")
+	crossReq.Header.Set("X-Test-Tenant", "2")
+	crossW := httptest.NewRecorder()
+	r.ServeHTTP(crossW, crossReq)
+	if crossW.Code != http.StatusForbidden && crossW.Code != http.StatusNotFound {
+		t.Fatalf("expected cross-tenant decide rejected (403/404), got %d %s", crossW.Code, crossW.Body.String())
+	}
+
+	// 3. 发起人自己（即便被设成负责人）也严禁自审通过
+	if err := db.Exec(`INSERT INTO doc_change_approvals (id, tenant_id, kb_id, kb_name, folder_path, knowledge_id, doc_title, action_type, status, requested_by, requester_name, reason, reviewer_ids_json, reviewer_names_json, created_at) VALUES ('ap-self-mgr', 1, 'kb-1', '研发制度库', '制度', 'doc-self-1', 'self.pdf', 'upload', 'pending', 'user-mgr', '张三', 'test', '["zhangsan"]', '["张三"]', CURRENT_TIMESTAMP)`).Error; err != nil {
+		t.Fatalf("create self approval: %v", err)
+	}
+	selfReq := httptest.NewRequest(http.MethodPost, "/approvals/ap-self-mgr/decide", bytes.NewReader(decideBody))
+	selfReq.Header.Set("Content-Type", "application/json")
+	selfReq.Header.Set("X-Test-User", "user-mgr")
+	selfW := httptest.NewRecorder()
+	r.ServeHTTP(selfW, selfReq)
+	if selfW.Code != http.StatusForbidden {
+		t.Fatalf("expected self-approval blocked with 403, got %d %s", selfW.Code, selfW.Body.String())
+	}
+}

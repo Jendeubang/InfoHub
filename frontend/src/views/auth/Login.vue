@@ -1162,8 +1162,16 @@ onMounted(async () => {
   .header-logo-text {
     font-size: 18px;
     font-weight: 700;
-    color: var(--td-text-color-primary, #1a1a1a);
+    color: #ffffff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
     white-space: nowrap;
+  }
+
+  @media (max-width: 1024px) {
+    .header-logo-text {
+      color: var(--td-text-color-primary, #1a1a1a);
+      text-shadow: none;
+    }
   }
 }
 

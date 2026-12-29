@@ -611,9 +611,10 @@ onMounted(async () => {
 .audit-console { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 20px; }
 .audit-header h2 { margin: 0 0 12px; font-size: 20px; }
 .audit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 12px; }
-.audit-filters { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.audit-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
 .audit-filters > :deep(.t-input),
 .audit-filters > :deep(.t-select) { width: 180px; }
+.audit-filters > :deep(.t-date-picker) { width: 165px; min-width: 150px; flex-shrink: 0; }
 .audit-filters .date-sep { color: var(--td-text-color-secondary); font-size: 13px; }
 .audit-filters .search-btn { background: #00b42a; border-color: #00b42a; }
 .audit-filters .search-btn:hover { background: #23c343; border-color: #23c343; }

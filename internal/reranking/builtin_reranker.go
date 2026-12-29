@@ -70,9 +70,12 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 		res   *types.SearchResult
 		score float64
 	}
-	scored := make([]scoredItem, len(candidates))
+	scored := make([]scoredItem, 0, len(candidates))
 
 	for i, c := range candidates {
+		if c == nil {
+			continue
+		}
 		cp := *c
 		if c.Metadata != nil {
 			cp.Metadata = maps.Clone(c.Metadata)
@@ -146,7 +149,7 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 		if rrfAnchored {
 			cp.Metadata["rrf_anchored"] = "true"
 		}
-		scored[i] = scoredItem{idx: i, res: &cp, score: finalScore}
+		scored = append(scored, scoredItem{idx: i, res: &cp, score: finalScore})
 	}
 
 	sort.SliceStable(scored, func(i, j int) bool {
@@ -156,6 +159,9 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 		return scored[i].idx < scored[j].idx
 	})
 
+	if limit > len(scored) {
+		limit = len(scored)
+	}
 	out := make([]*types.SearchResult, limit)
 	for i := 0; i < limit; i++ {
 		out[i] = scored[i].res

@@ -260,11 +260,24 @@ func TestMCPModernHeadersPreflight(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("preflight status: %d", w.Code)
 	}
+	if w.Header().Get("Access-Control-Allow-Credentials") == "true" {
+		t.Fatalf("MCP preflight must not allow credentials with wildcard origin")
+	}
 	allowed := strings.ToLower(w.Header().Get("Access-Control-Allow-Headers"))
 	for _, name := range []string{"authorization", "content-type", "mcp-protocol-version", "mcp-method", "mcp-name"} {
 		if !strings.Contains(","+allowed+",", ","+name+",") {
 			t.Errorf("preflight does not allow %s", name)
 		}
+	}
+
+	// 普通 API 路径严禁对非白名单第三方 Origin 开放跨域预检。
+	apiReq := httptest.NewRequest(http.MethodOptions, "/api/v1/system/info", nil)
+	apiReq.Header.Set("Origin", "https://evil.example")
+	apiReq.Header.Set("Access-Control-Request-Method", "GET")
+	apiW := httptest.NewRecorder()
+	r.ServeHTTP(apiW, apiReq)
+	if apiW.Code != http.StatusForbidden {
+		t.Fatalf("expected API preflight from untrusted origin to be 403, got %d", apiW.Code)
 	}
 }
 

@@ -5,7 +5,7 @@
         <div class="section-header__main">
           <div class="section-header__titlewrap">
             <h2>{{ $t('settings.sandbox.title') }}</h2>
-            <t-popup placement="bottom-left" trigger="hover" show-arrow :overlay-inner-style="{ maxWidth: 'min(380px, calc(100vw - 64px))' }">
+            <t-popup placement="bottom-left" trigger="hover" show-arrow :overlay-inner-style="{ maxWidth: 'min(380px, calc(100vw - 64px))', background: 'var(--td-bg-color-container)', color: 'var(--td-text-color-primary)', border: '1px solid var(--td-component-border)', boxShadow: 'var(--td-shadow-2)', padding: '12px 14px', borderRadius: '8px', opacity: 1 }">
               <button type="button" class="hint-trigger"
                 :aria-label="$t('settings.sandbox.pageHintTitle')">
                 <t-icon name="help-circle" size="16px" />

@@ -785,15 +785,7 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 		return
 	}
 
-	if err := h.imService.DeleteChannelsByAgent(id, tenantID); err != nil {
-		logger.ErrorWithFields(ctx, err, map[string]interface{}{
-			"agent_id": id,
-		})
-		c.Error(errors.NewInternalServerError("Failed to delete agent IM channels"))
-		return
-	}
-
-	// Delete the agent
+	// 先删 Agent 本体（校验存在性与内置不可删），成功后再清理关联 IM 渠道，防止失败或内置 Agent 被误断连。
 	err := h.service.DeleteAgent(ctx, id)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
@@ -812,6 +804,14 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 			_ = c.Error(errors.NewInternalServerError("Failed to delete agent"))
 		}
 		return
+	}
+
+	if h.imService != nil {
+		if imErr := h.imService.DeleteChannelsByAgent(id, tenantID); imErr != nil {
+			logger.ErrorWithFields(ctx, imErr, map[string]interface{}{
+				"agent_id": id,
+			})
+		}
 	}
 
 	logger.Infof(ctx, "Custom agent deleted successfully, ID: %s", secutils.SanitizeForLog(id))

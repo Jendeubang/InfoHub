@@ -69,7 +69,7 @@
               <span>{{ formatPeriodKey(row.period_type, row.period_key) }}</span>
             </template>
             <template #group_name="{ row }">
-              <span>{{ row.group_name || row.chat_id }}</span>
+              <span>{{ formatGroupDisplay(row.group_name, row.chat_id) }}</span>
             </template>
             <template #target_kb_id="{ row }">
               <span>{{ kbNameMap.get(row.target_kb_id) || row.target_kb_id }}</span>
@@ -281,9 +281,12 @@
     <t-dialog
       v-model:visible="groupModalVisible"
       :header="editingGroup ? '编辑群沉淀策略' : '新增群沉淀策略'"
+      top="5vh"
+      width="640px"
       :confirm-btn="{ content: '保存策略', loading: savingGroup }"
       @confirm="saveGroup"
     >
+      <div class="group-form-scroll">
       <t-form :data="groupForm" label-width="110px">
         <t-form-item label="企微群 ID" required>
           <t-input v-model="groupForm.chat_id" :disabled="editingGroup" placeholder="例如 wrXXXXXXXX" />
@@ -342,11 +345,13 @@
           <t-switch v-model="groupForm.auto_save_files" />
         </t-form-item>
       </t-form>
+      </div>
     </t-dialog>
 
     <t-dialog
       v-model:visible="previewVisible"
       :header="previewTitle"
+      top="6vh"
       width="720px"
       :footer="false"
     >
@@ -475,7 +480,7 @@ const archiveColumns = computed(() => [
   { colKey: 'source_count', title: '覆盖消息', width: 90, cell: 'source_count' },
   { colKey: 'parse_status', title: '解析状态', width: 100, cell: 'parse_status' },
   { colKey: 'updated_at', title: '最后更新', width: 165, cell: 'updated_at' },
-  { colKey: 'op', title: '操作', width: 145, cell: 'op' },
+  { colKey: 'op', title: '操作', width: 145, cell: 'op', fixed: 'right' as const },
 ])
 
 const groupColumns = computed(() => [
@@ -488,7 +493,7 @@ const groupColumns = computed(() => [
   { colKey: 'summary_window_minutes', title: '窗口(分)', width: 85 },
   { colKey: 'enabled', title: '状态', width: 85, cell: 'enabled' },
   { colKey: 'auto_save', title: '自动转存', width: 120, cell: 'auto_save' },
-  { colKey: 'op', title: '操作', width: 260, cell: 'op' },
+  { colKey: 'op', title: '操作', width: 260, cell: 'op', fixed: 'right' as const },
 ])
 
 function onSelectChange(value: string[]) {
@@ -624,8 +629,16 @@ async function retryArchiveParse(row: PeriodArchive) {
   }
 }
 
+function formatGroupDisplay(groupName?: string, chatId?: string) {
+  const name = (groupName || '').trim()
+  if (name) return name
+  const id = (chatId || '').trim()
+  if (!id) return '未命名企微群'
+  return `未命名企微群（${id.length > 10 ? id.slice(0, 10) + '…' : id}）`
+}
+
 function openArchivePreview(row: PeriodArchive) {
-  previewTitle.value = `${periodLabel(row.period_type)} · ${row.group_name || row.chat_id}（${formatPeriodKey(row.period_type, row.period_key)}）`
+  previewTitle.value = `${periodLabel(row.period_type)} · ${formatGroupDisplay(row.group_name, row.chat_id)}（${formatPeriodKey(row.period_type, row.period_key)}）`
   previewContent.value = row.summary_markdown || '（无正文内容）'
   previewVisible.value = true
 }
@@ -817,7 +830,7 @@ async function triggerSummarize(row: GroupCaptureConfig) {
   try {
     const res = await summarizeGroup(row.chat_id)
     if (res) {
-      MessagePlugin.success(`已为群「${row.group_name || row.chat_id}」生成窗口总结`)
+      MessagePlugin.success(`已为群「${formatGroupDisplay(row.group_name, row.chat_id)}」生成窗口总结`)
       activeTab.value = 'candidates'
       await loadCandidates()
     } else {
@@ -857,6 +870,7 @@ onMounted(refreshAll)
 .asr { color: var(--td-text-color-secondary); font-size: 12px; }
 .reason-hint { color: var(--td-warning-color); font-size: 12px; }
 .modal-tip { margin: 4px 0 12px; }
+.group-form-scroll { max-height: 66vh; overflow-y: auto; padding-right: 8px; }
 .archive-preview {
   white-space: pre-wrap;
   word-break: break-word;

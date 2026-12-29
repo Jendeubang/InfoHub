@@ -35,7 +35,7 @@
               <span class="user-management__name">{{ row.username }}
                 <span v-if="row.id === authStore.currentUserId" class="user-management__self">{{ t('common.me') }}</span>
               </span>
-              <span class="user-management__email">{{ row.email }}</span>
+              <span class="user-management__email">{{ formatDisplayEmail(row.email) }}</span>
             </div>
           </template>
           <template #status="{ row }">
@@ -160,6 +160,12 @@ function clearSearchTimer() {
     clearTimeout(searchTimer)
     searchTimer = undefined
   }
+}
+function formatDisplayEmail(email?: string) {
+  const mail = (email || '').trim()
+  if (!mail) return ''
+  if (/^wecom\+.*@local\.invalid$/i.test(mail)) return '企微同步账号'
+  return mail
 }
 function formatDate(value: string) {
   const date = new Date(value)

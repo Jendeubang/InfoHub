@@ -24,13 +24,17 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 	grp := r.Group("/ext/doc", g.Contributor())
 	{
 		grp.GET("/ledger", h.Ledger)
-		grp.PUT("/folder-managers", h.UpsertFolderManager)
-		grp.DELETE("/folder-managers", h.DeleteFolderManager)
 		grp.GET("/folder-owners", h.ListFolderOwners)
-		grp.POST("/owners/batch", h.BatchAssignOwner)
-		grp.POST("/owners/by-folder", h.AssignFolderOwner)
 		grp.GET("/:knowledge_id", h.Get)
 		grp.POST("/:knowledge_id/transition", h.Transition)
-		grp.PUT("/:knowledge_id/owner", h.AssignOwner)
+	}
+	// 文件夹管理员与文档 Owner 规则写操作收归管理员，防止普通协作者篡改/清空审批防线。
+	agrp := r.Group("/ext/doc", g.Admin())
+	{
+		agrp.PUT("/folder-managers", h.UpsertFolderManager)
+		agrp.DELETE("/folder-managers", h.DeleteFolderManager)
+		agrp.POST("/owners/batch", h.BatchAssignOwner)
+		agrp.POST("/owners/by-folder", h.AssignFolderOwner)
+		agrp.PUT("/:knowledge_id/owner", h.AssignOwner)
 	}
 }

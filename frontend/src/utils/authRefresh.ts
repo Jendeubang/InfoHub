@@ -26,6 +26,8 @@ type AuthSession = {
 
 let sessionGeneration = 0
 let activeRefresh: { session: AuthSession; promise: Promise<string> } | null = null
+let silentRefreshFailedAt = 0
+const SILENT_REFRESH_RETRY_COOLDOWN_MS = 3000
 
 export class AuthSessionChangedError extends Error {
   constructor() {
@@ -38,6 +40,7 @@ export class AuthSessionChangedError extends Error {
 export function invalidateAuthRefresh() {
   sessionGeneration += 1
   activeRefresh = null
+  silentRefreshFailedAt = 0
 }
 
 function sameSession(a: AuthSession, b: AuthSession): boolean {
@@ -137,17 +140,30 @@ export async function trySilentRefresh(
 ): Promise<string | null> {
   if (isEmbedPage() || isExplicitlyLoggedOut()) return null
   const existing = getAccessToken()
-  if (existing) return existing
+  if (existing) {
+    silentRefreshFailedAt = 0
+    return existing
+  }
+  if (silentRefreshFailedAt > 0 && Date.now() - silentRefreshFailedAt < SILENT_REFRESH_RETRY_COOLDOWN_MS) {
+    return null
+  }
   if (silentRefreshInflight) return silentRefreshInflight
   const generation = sessionGeneration
   silentRefreshInflight = (async () => {
     try {
       const response = await refresh('')
       if (generation !== sessionGeneration) return null
-      if (!response?.success || !response.data?.token) return null
+      if (!response?.success || !response.data?.token) {
+        silentRefreshFailedAt = Date.now()
+        return null
+      }
+      silentRefreshFailedAt = 0
       setAccessToken(response.data.token)
       return response.data.token
     } catch {
+      if (generation === sessionGeneration) {
+        silentRefreshFailedAt = Date.now()
+      }
       return null
     } finally {
       silentRefreshInflight = null
@@ -277,5 +293,6 @@ export async function runStreamWithAuthRetry<T>(options: {
 export function resetAuthRefreshStateForTests() {
   invalidateAuthRefresh()
   silentRefreshInflight = null
+  silentRefreshFailedAt = 0
   resetAccessTokenForTests()
 }

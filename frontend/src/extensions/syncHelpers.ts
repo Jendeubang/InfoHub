@@ -188,7 +188,9 @@ export function validateMappingForm(
   runtimeMode?: RuntimeMode | null,
 ): MappingFormErrors {
   const errors: MappingFormErrors = {}
-  if (!form.kb_id?.trim()) errors.kb_id = 'sync.form.requiredKb'
+  // 既有固定目标映射（仅含 mapping_id 而未绑定单一 kb_id）免除 kb_id 必填，避免编辑时误拦截。
+  const isLegacyFixedTarget = Boolean(form.mapping_id?.trim()) && !form.kb_id?.trim()
+  if (!form.kb_id?.trim() && !isLegacyFixedTarget) errors.kb_id = 'sync.form.requiredKb'
   if (!form.source_type || !VALID_SOURCE_TYPES.includes(form.source_type)) {
     errors.source_type = 'sync.form.requiredSourceType'
   }

@@ -198,7 +198,7 @@ func (s *knowledgeBaseService) HybridSearch(ctx context.Context,
 	recordImageRecallDecision(ctx, "fusion.candidate_selection", "",
 		summarizeImageCandidateCut(chunks, params.MatchCount))
 
-	if reranking.BuiltinRerankEnabled() && len(chunks) > 1 {
+	if reranking.BuiltinRerankEnabled() && len(chunks) > 0 {
 		poolSize := min(max(params.MatchCount*2, 16), len(chunks))
 		pool := chunks[:poolSize]
 		candidates, err := s.processSearchResults(ctx, pool, poolSize, true)

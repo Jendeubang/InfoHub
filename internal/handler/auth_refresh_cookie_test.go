@@ -68,6 +68,11 @@ func TestAuthRefreshTokenHttpOnlyCookieLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("login failed: %d %s", w.Code, w.Body.String())
 	}
+	var loginBody map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &loginBody)
+	if _, leaked := loginBody["refresh_token"]; leaked {
+		t.Fatalf("browser login JSON must not leak refresh_token, got %v", loginBody)
+	}
 	ck := findCookie(w.Result().Cookies(), RefreshTokenCookieName)
 	if ck == nil {
 		t.Fatalf("expected %s Set-Cookie header on login", RefreshTokenCookieName)
@@ -94,6 +99,9 @@ func TestAuthRefreshTokenHttpOnlyCookieLifecycle(t *testing.T) {
 	if refBody["access_token"] != "access-refreshed-2" {
 		t.Fatalf("unexpected refresh body: %v", refBody)
 	}
+	if _, leaked := refBody["refresh_token"]; leaked {
+		t.Fatalf("browser cookie refresh JSON must not leak refresh_token, got %v", refBody)
+	}
 	ck2 := findCookie(w.Result().Cookies(), RefreshTokenCookieName)
 	if ck2 == nil || ck2.Value != "refresh-refreshed-2" || !ck2.HttpOnly {
 		t.Fatalf("expected rotated HttpOnly refresh cookie, got %+v", ck2)
@@ -106,6 +114,11 @@ func TestAuthRefreshTokenHttpOnlyCookieLifecycle(t *testing.T) {
 	r.ServeHTTP(w, legacyReq)
 	if w.Code != http.StatusOK || svc.lastRefreshInput != "legacy-rt" {
 		t.Fatalf("legacy body refresh failed: code=%d input=%q", w.Code, svc.lastRefreshInput)
+	}
+	var legacyBody map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &legacyBody)
+	if legacyBody["refresh_token"] != "refresh-refreshed-2" {
+		t.Fatalf("legacy body refresh should keep backward-compat refresh_token, got %v", legacyBody)
 	}
 
 	// 4. Logout 应清除刷新令牌 Cookie（MaxAge < 0）

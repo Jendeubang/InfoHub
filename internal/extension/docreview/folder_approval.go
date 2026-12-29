@@ -1014,6 +1014,26 @@ func approvalFromDBRow(r docChangeApprovalDBRow, canReview, isAdminProxy bool) D
 
 // ---------------- HTTP Handlers ----------------
 
+// verifyKBOwnedByTenant 确认目标知识库属于当前租户，杜绝跨租户规则覆写/删除。
+func verifyKBOwnedByTenant(ctx context.Context, db *gorm.DB, tenantID uint64, kbID string) bool {
+	if db == nil || strings.TrimSpace(kbID) == "" || tenantID == 0 {
+		return false
+	}
+	if !db.Migrator().HasTable("knowledge_bases") {
+		return false
+	}
+	q := db.WithContext(ctx).Table("knowledge_bases").
+		Where("id = ? AND tenant_id = ?", kbID, tenantID)
+	if db.Migrator().HasColumn("knowledge_bases", "deleted_at") {
+		q = q.Where("deleted_at IS NULL")
+	}
+	var cnt int64
+	if err := q.Count(&cnt).Error; err != nil {
+		return false
+	}
+	return cnt > 0
+}
+
 // ListFolderManagers 处理 GET /api/v1/ext/doc/folder-managers?kb_id=...
 func (h *Handler) ListFolderManagers(c *gin.Context) {
 	if h.repo == nil || h.repo.db == nil {
@@ -1030,7 +1050,7 @@ func (h *Handler) ListFolderManagers(c *gin.Context) {
 
 	q := h.repo.db.WithContext(ctx).Table("kb_folder_managers")
 	if tenantID > 0 {
-		q = q.Where("tenant_id = ? OR tenant_id = 0", tenantID)
+		q = q.Where("tenant_id = ?", tenantID)
 	}
 	if kbID != "" {
 		q = q.Where("kb_id = ?", kbID)
@@ -1047,7 +1067,11 @@ func (h *Handler) ListFolderManagers(c *gin.Context) {
 			ID   string `gorm:"column:id"`
 			Name string `gorm:"column:name"`
 		}
-		_ = h.repo.db.WithContext(ctx).Table("knowledge_bases").Select("id, name").Scan(&kbRows).Error
+		kbQ := h.repo.db.WithContext(ctx).Table("knowledge_bases").Select("id, name")
+		if tenantID > 0 {
+			kbQ = kbQ.Where("tenant_id = ?", tenantID)
+		}
+		_ = kbQ.Scan(&kbRows).Error
 		for _, k := range kbRows {
 			kbNames[k.ID] = k.Name
 		}
@@ -1118,6 +1142,10 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 	kbID := strings.TrimSpace(body.KBID)
 	folderPath := types.NormalizeKnowledgeFolderPath(body.FolderPath)
 	tenantID, _ := types.TenantIDFromContext(ctx)
+	if tenantID == 0 || !verifyKBOwnedByTenant(ctx, h.repo.db, tenantID, kbID) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "知识库不存在或无权操作"})
+		return
+	}
 	actorID := currentActorID(ctx)
 
 	managerIDs := dedupeTrimIDs(body.ManagerIDs)
@@ -1137,7 +1165,7 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 	// 若管理员与可编辑成员均清空，等同取消该目录规则
 	if len(managerIDs) == 0 && len(editorIDs) == 0 {
 		if err := h.repo.db.WithContext(ctx).Table("kb_folder_managers").
-			Where("kb_id = ? AND folder_path = ?", kbID, folderPath).
+			Where("tenant_id = ? AND kb_id = ? AND folder_path = ?", tenantID, kbID, folderPath).
 			Delete(nil).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 			return
@@ -1162,12 +1190,15 @@ func (h *Handler) UpsertFolderManager(c *gin.Context) {
 	now := time.Now().UTC()
 
 	var cnt int64
-	_ = h.repo.db.WithContext(ctx).Table("kb_folder_managers").
-		Where("kb_id = ? AND folder_path = ?", kbID, folderPath).Count(&cnt).Error
+	if err := h.repo.db.WithContext(ctx).Table("kb_folder_managers").
+		Where("tenant_id = ? AND kb_id = ? AND folder_path = ?", tenantID, kbID, folderPath).Count(&cnt).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	var err error
 	if cnt > 0 {
 		err = h.repo.db.WithContext(ctx).Table("kb_folder_managers").
-			Where("kb_id = ? AND folder_path = ?", kbID, folderPath).
+			Where("tenant_id = ? AND kb_id = ? AND folder_path = ?", tenantID, kbID, folderPath).
 			Updates(map[string]any{
 				"tenant_id":             tenantID,
 				"manager_ids_json":      encodeStringSlice(managerIDs),
@@ -1243,8 +1274,13 @@ func (h *Handler) DeleteFolderManager(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	if tenantID == 0 || !verifyKBOwnedByTenant(ctx, h.repo.db, tenantID, kbID) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "知识库不存在或无权操作"})
+		return
+	}
 	if err := h.repo.db.WithContext(ctx).Table("kb_folder_managers").
-		Where("kb_id = ? AND folder_path = ?", kbID, folderPath).
+		Where("tenant_id = ? AND kb_id = ? AND folder_path = ?", tenantID, kbID, folderPath).
 		Delete(nil).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
@@ -1273,7 +1309,7 @@ func (h *Handler) ListApprovals(c *gin.Context) {
 
 	q := h.repo.db.WithContext(ctx).Table("doc_change_approvals")
 	if tenantID > 0 {
-		q = q.Where("tenant_id = ? OR tenant_id = 0", tenantID)
+		q = q.Where("tenant_id = ?", tenantID)
 	}
 	if status != "" && status != "all" {
 		q = q.Where("status = ?", status)
@@ -1293,7 +1329,7 @@ func (h *Handler) ListApprovals(c *gin.Context) {
 	var pendingCount int64
 	pcq := h.repo.db.WithContext(ctx).Table("doc_change_approvals").Where("status = ?", ApprovalStatusPending)
 	if tenantID > 0 {
-		pcq = pcq.Where("tenant_id = ? OR tenant_id = 0", tenantID)
+		pcq = pcq.Where("tenant_id = ?", tenantID)
 	}
 	_ = pcq.Count(&pendingCount).Error
 
@@ -1350,9 +1386,13 @@ func (h *Handler) processApprovalDecision(
 	reviewerName string,
 	isAdmin bool,
 ) (*DocChangeApproval, string, int, string) {
+	tenantID, _ := types.TenantIDFromContext(ctx)
 	var row docChangeApprovalDBRow
-	if err := h.repo.db.WithContext(ctx).Table("doc_change_approvals").
-		Where("id = ?", approvalID).Limit(1).Scan(&row).Error; err != nil {
+	rowQ := h.repo.db.WithContext(ctx).Table("doc_change_approvals").Where("id = ?", approvalID)
+	if tenantID > 0 {
+		rowQ = rowQ.Where("tenant_id = ?", tenantID)
+	}
+	if err := rowQ.Limit(1).Scan(&row).Error; err != nil {
 		return nil, "", http.StatusInternalServerError, err.Error()
 	}
 	if row.ID == "" {
@@ -1360,6 +1400,10 @@ func (h *Handler) processApprovalDecision(
 	}
 	if row.Status != ApprovalStatusPending {
 		return nil, "", http.StatusBadRequest, "该审核单已处理，无需重复操作"
+	}
+	// 严禁申请人自批自己的历史工单（即使后续被提权为负责人/管理员）
+	if strings.TrimSpace(row.RequestedBy) != "" && identities[strings.TrimSpace(row.RequestedBy)] {
+		return nil, "", http.StatusForbidden, "禁止自批：申请人本人不能审核自己提交的工单"
 	}
 
 	reviewerIDs := decodeStringSlice(row.ReviewerIDsJSON)
@@ -1374,13 +1418,33 @@ func (h *Handler) processApprovalDecision(
 		newStatus = ApprovalStatusRejected
 	}
 
+	// 原子抢占工单状态（pending -> approved/rejected），杜绝并发双击或批量重放导致重复删除。
+	claimQ := h.repo.db.WithContext(ctx).Table("doc_change_approvals").
+		Where("id = ? AND status = ?", approvalID, ApprovalStatusPending)
+	if tenantID > 0 {
+		claimQ = claimQ.Where("tenant_id = ?", tenantID)
+	}
+	claimRes := claimQ.Updates(map[string]any{
+		"status":         newStatus,
+		"reviewed_by":    actorID,
+		"reviewer_name":  reviewerName,
+		"review_comment": comment,
+		"reviewed_at":    now,
+	})
+	if claimRes.Error != nil {
+		return nil, "", http.StatusInternalServerError, claimRes.Error.Error()
+	}
+	if claimRes.RowsAffected == 0 {
+		return nil, "", http.StatusBadRequest, "该审核单已处理，无需重复操作"
+	}
+
 	var execErr error
 	switch row.ActionType {
 	case ApprovalActionUpload:
 		if decision == "approve" {
 			if h.repo.db.Migrator().HasTable("doc_lifecycle") {
 				execErr = h.repo.db.WithContext(ctx).Table("doc_lifecycle").
-					Where("knowledge_id = ?", row.KnowledgeID).
+					Where("knowledge_id = ? AND tenant_id = ?", row.KnowledgeID, row.TenantID).
 					Updates(map[string]any{
 						"status":       StatusPublished,
 						"reviewed_by":  actorID,
@@ -1402,21 +1466,19 @@ func (h *Handler) processApprovalDecision(
 	}
 
 	if execErr != nil {
+		// 副作用执行失败时回滚工单状态，便于管理员修正问题后重试。
+		_ = h.repo.db.WithContext(ctx).Table("doc_change_approvals").
+			Where("id = ?", approvalID).
+			Updates(map[string]any{
+				"status":         ApprovalStatusPending,
+				"reviewed_by":    "",
+				"reviewer_name":  "",
+				"review_comment": "",
+				"reviewed_at":    nil,
+			}).Error
 		logger.Errorf(ctx, "[FolderApproval] execute decision failed: id=%s action=%s decision=%s err=%v",
 			approvalID, row.ActionType, decision, execErr)
 		return nil, "", http.StatusInternalServerError, "执行审核动作失败: " + execErr.Error()
-	}
-
-	if err := h.repo.db.WithContext(ctx).Table("doc_change_approvals").
-		Where("id = ?", approvalID).
-		Updates(map[string]any{
-			"status":         newStatus,
-			"reviewed_by":    actorID,
-			"reviewer_name":  reviewerName,
-			"review_comment": comment,
-			"reviewed_at":    now,
-		}).Error; err != nil {
-		return nil, "", http.StatusInternalServerError, err.Error()
 	}
 
 	chataudit.EmitEvent(ctx, types.AuditAction(fmt.Sprintf("doc.folder_approval.%s.%s", row.ActionType, decision)),

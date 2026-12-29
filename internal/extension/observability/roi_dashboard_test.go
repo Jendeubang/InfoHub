@@ -92,3 +92,63 @@ func TestROIOverviewAndDeptBudgets(t *testing.T) {
 		t.Fatalf("expected only open negative gap f1 in recentGaps, got %+v", resp2.RecentGaps)
 	}
 }
+
+func TestROIOverview_MonthlyDecoupledUnmappedAndIgnoredAndOwnerTenant(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	for _, s := range []string{
+		`CREATE TABLE observability_traces (id TEXT PRIMARY KEY, tenant_id INTEGER, user_id TEXT, session_id TEXT DEFAULT '', started_at DATETIME, ended_at DATETIME, duration_ms INTEGER DEFAULT 0, events TEXT DEFAULT '[]', models TEXT DEFAULT '[]', kb_ids TEXT DEFAULT '[]', prompt_tokens INTEGER, completion_tokens INTEGER, cost_cny REAL, error_count INTEGER DEFAULT 0, status TEXT, created_at DATETIME, updated_at DATETIME);`,
+		`CREATE TABLE qa_feedback_records (id TEXT PRIMARY KEY, tenant_id INTEGER, query_text TEXT, user_name TEXT, rating TEXT, status TEXT, created_at DATETIME);`,
+		`CREATE TABLE knowledges (id TEXT PRIMARY KEY, tenant_id INTEGER, title TEXT, file_name TEXT, deleted_at DATETIME);`,
+		`CREATE TABLE doc_owner_assignments (knowledge_id TEXT PRIMARY KEY, tenant_id INTEGER, owner_wecom_userid TEXT, owner_name TEXT);`,
+		`CREATE TABLE wecom_department (dept_id INTEGER PRIMARY KEY, name TEXT);`,
+		`CREATE TABLE wecom_user (id TEXT PRIMARY KEY, userid TEXT, name TEXT, status TEXT, local_user_id TEXT, deleted_at DATETIME);`,
+		`CREATE TABLE user_dept_map (user_id TEXT, dept_id INTEGER);`,
+	} {
+		if err := db.Exec(s).Error; err != nil {
+			t.Fatalf("schema: %v", err)
+		}
+	}
+	now := time.Now()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	// 构造一条本月内但超过 7 天的 trace（若当月前 7 天内，仍使用 monthStart 验证不丢且覆盖未归属部门）。
+	earlyThisMonth := monthStart.Add(10 * time.Minute)
+	if now.Sub(earlyThisMonth) < 8*24*time.Hour {
+		earlyThisMonth = now.Add(-1 * time.Hour)
+	}
+	db.Exec(`INSERT INTO wecom_department VALUES (2, '技术开发部')`)
+	db.Exec(`INSERT INTO wecom_user VALUES ('u1','dev1','张开发','active','local-1',NULL)`)
+	db.Exec(`INSERT INTO user_dept_map VALUES ('u1',2)`)
+	// 1. 技术部月初消耗 + 2. 未归属部门本地管理员消耗
+	db.Exec(`INSERT INTO observability_traces (id, tenant_id, user_id, prompt_tokens, completion_tokens, cost_cny, status, started_at) VALUES ('t-early',10000,'local-1',5000,1000,0.05,'completed',?),('t-local',10000,'admin-local',300,200,0.01,'completed',?)`, earlyThisMonth, now)
+	// ignored 负反馈不应计入已解决分子
+	db.Exec(`INSERT INTO qa_feedback_records VALUES ('f-ign',10000,'误报问题','张开发','down','ignored',?),('f-res',10000,'已解决','张开发','down','resolved_faq',?)`, now, now)
+	// 跨租户 owner 记录不应泄漏到 tenant=10000
+	db.Exec(`INSERT INTO knowledges VALUES ('k1',10000,'本租户文档','a.md',NULL)`)
+	db.Exec(`INSERT INTO doc_owner_assignments VALUES ('k1',20000,'other-u','他租户Owner')`)
+
+	resp, err := buildROIOverviewDB(context.Background(), db, 10000, 7)
+	if err != nil {
+		t.Fatalf("buildROIOverviewDB: %v", err)
+	}
+	if resp.KPI.MonthlyTokens != 6500 {
+		t.Fatalf("expected MonthlyTokens=6500 independent of 7d window, got %d", resp.KPI.MonthlyTokens)
+	}
+	if resp.KPI.FeedbackTotal != 2 || resp.KPI.FeedbackResolved != 1 || resp.KPI.GapClosureRate != 0.5 {
+		t.Fatalf("ignored feedback must not count as resolved, got %+v", resp.KPI)
+	}
+	if resp.KPI.UnownedDocs != 1 {
+		t.Fatalf("cross-tenant owner assignment must not mask unowned doc, got UnownedDocs=%d", resp.KPI.UnownedDocs)
+	}
+	var foundUnmapped bool
+	for _, ds := range resp.DeptStats {
+		if ds.DeptID == 0 && ds.Questions == 1 && ds.MonthlyTokens == 500 {
+			foundUnmapped = true
+		}
+	}
+	if !foundUnmapped {
+		t.Fatalf("expected unmapped dept fallback row for admin-local, got %+v", resp.DeptStats)
+	}
+}

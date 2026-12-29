@@ -105,6 +105,13 @@ func TestFeedbackLifecycleAndResolveFAQ(t *testing.T) {
 	if wUp.Code != http.StatusOK {
 		t.Fatalf("submit up failed: %d %s", wUp.Code, wUp.Body.String())
 	}
+	var upResp struct {
+		Data FeedbackRecord `json:"data"`
+	}
+	_ = json.Unmarshal(wUp.Body.Bytes(), &upResp)
+	if upResp.Data.Status != StatusPositive {
+		t.Fatalf("expected positive status for upvote, got %+v", upResp.Data)
+	}
 
 	wDown := postJSON("/api/v1/ext/qa-feedback", SubmitRequest{
 		SessionID: "sess-1", MessageID: "m-a1", Rating: "down",

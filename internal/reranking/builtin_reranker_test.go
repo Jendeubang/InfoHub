@@ -189,3 +189,23 @@ func TestRerankBySignals_AnchorsGenericKeywordOnlyHit(t *testing.T) {
 		t.Fatalf("expected exact code keyword hit preserved without anchoring, got %+v", exact)
 	}
 }
+
+func TestRerankBySignals_SingleLowVectorHitStillAnchoredAndSkipsNil(t *testing.T) {
+	got := RerankBySignals("我们公司2099年火星基地员工登月补贴标准是什么？", []*types.SearchResult{
+		nil,
+		{
+			ID:             "single-hit",
+			KnowledgeTitle: "员工考勤规定",
+			Content:        "总部员工日常上下班打卡制度说明。",
+			Score:          0.98,
+			VectorScore:    0.44,
+			MatchType:      types.MatchTypeEmbedding,
+		},
+	}, 5)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 non-nil result, got %d", len(got))
+	}
+	if got[0].Score >= 0.58 || got[0].Metadata["rrf_anchored"] != "true" {
+		t.Fatalf("expected single low-vector hit anchored < 0.58, got score=%.4f meta=%v", got[0].Score, got[0].Metadata)
+	}
+}

@@ -353,14 +353,12 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
-  // 进入受保护业务页面前按需合并完整中文语言包（未登录 /login 仅加载轻量认证包）
-  await ensureFullLocaleMessages()
-
   // 检查用户认证状态
   if (to.meta.requiresAuth !== false) {
     if (!authStore.isLoggedIn) {
       const restored = await hydrateSessionFromToken(authStore)
       if (restored) {
+        await ensureFullLocaleMessages()
         next(
           !authStore.hasValidTenant && to.meta.requiresTenant !== false
             ? '/onboarding/workspace'
@@ -377,6 +375,7 @@ router.beforeEach(async (to, from, next) => {
           if (response.success) {
             persistLoginResponse(authStore, response)
             authStore.setLiteMode(true)
+            await ensureFullLocaleMessages()
             next(to.fullPath)
             return
           }
@@ -388,6 +387,9 @@ router.beforeEach(async (to, from, next) => {
       return
     }
   }
+
+  // 进入受保护业务页面前按需合并完整中文语言包（未登录访客不预加载全量包）
+  await ensureFullLocaleMessages()
 
   if (to.meta.requiresTenant !== false && !authStore.hasValidTenant) {
     next('/onboarding/workspace')

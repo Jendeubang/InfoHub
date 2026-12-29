@@ -54,7 +54,7 @@ func (s *Store) UpsertFeedback(ctx context.Context, rec *FeedbackRecord) (*Feedb
 	// 若未携带完整提问/回答正文，尝试从 messages 表回填最近一轮问答。
 	if (strings.TrimSpace(rec.QueryText) == "" || strings.TrimSpace(rec.AnswerText) == "") &&
 		(strings.TrimSpace(rec.MessageID) != "" || strings.TrimSpace(rec.SessionID) != "") {
-		qText, aText, msgID := s.hydrateQAFromMessages(ctx, rec.SessionID, rec.MessageID)
+		qText, aText, msgID := s.hydrateQAFromMessages(ctx, rec.TenantID, strings.TrimSpace(rec.UserID), rec.SessionID, rec.MessageID)
 		if strings.TrimSpace(rec.QueryText) == "" {
 			rec.QueryText = qText
 		}
@@ -85,7 +85,7 @@ func (s *Store) UpsertFeedback(ctx context.Context, rec *FeedbackRecord) (*Feedb
 			if rec.Rating == RatingDown && existing.Status != StatusResolvedFAQ {
 				existing.Status = StatusOpen
 			} else if rec.Rating == RatingUp && existing.Status == StatusOpen {
-				existing.Status = StatusIgnored
+				existing.Status = StatusPositive
 			}
 			existing.UpdatedAt = now
 			if uErr := s.db.WithContext(ctx).Save(&existing).Error; uErr != nil {
@@ -101,7 +101,7 @@ func (s *Store) UpsertFeedback(ctx context.Context, rec *FeedbackRecord) (*Feedb
 	if rec.Rating == RatingDown {
 		rec.Status = StatusOpen
 	} else {
-		rec.Status = StatusIgnored
+		rec.Status = StatusPositive
 	}
 	rec.CreatedAt = now
 	rec.UpdatedAt = now
@@ -343,9 +343,26 @@ func (s *Store) ValidateKBOwnership(ctx context.Context, tenantID uint64, kbID s
 	return nil
 }
 
-func (s *Store) hydrateQAFromMessages(ctx context.Context, sessionID, messageID string) (string, string, string) {
+func (s *Store) hydrateQAFromMessages(ctx context.Context, tenantID uint64, userID, sessionID, messageID string) (string, string, string) {
 	if !s.db.Migrator().HasTable("messages") {
 		return "", "", messageID
+	}
+	hasSessions := s.db.Migrator().HasTable("sessions")
+	hasSessionUserID := hasSessions && s.db.Migrator().HasColumn("sessions", "user_id")
+	scopedMsgQuery := func() *gorm.DB {
+		q := s.db.WithContext(ctx).Table("messages m").
+			Select("m.id, m.session_id, m.request_id, m.role, m.content, m.created_at").
+			Where("m.deleted_at IS NULL")
+		if hasSessions {
+			q = q.Joins("JOIN sessions s ON s.id = m.session_id").
+				Where("s.tenant_id = ? AND s.deleted_at IS NULL", tenantID)
+			if userID != "" && hasSessionUserID {
+				q = q.Where("(s.user_id = '' OR s.user_id = ?)", userID)
+			}
+		} else if s.db.Migrator().HasColumn("messages", "tenant_id") {
+			q = q.Where("m.tenant_id = ?", tenantID)
+		}
+		return q
 	}
 	type msgRow struct {
 		ID        string    `gorm:"column:id"`
@@ -359,9 +376,8 @@ func (s *Store) hydrateQAFromMessages(ctx context.Context, sessionID, messageID 
 	var assistantMsg msgRow
 	foundAssistant := false
 	if messageID != "" {
-		if err := s.db.WithContext(ctx).Table("messages").
-			Select("id, session_id, request_id, role, content, created_at").
-			Where("id = ? AND deleted_at IS NULL", messageID).
+		if err := scopedMsgQuery().
+			Where("m.id = ?", messageID).
 			First(&assistantMsg).Error; err == nil {
 			foundAssistant = true
 			if sessionID == "" {
@@ -370,10 +386,9 @@ func (s *Store) hydrateQAFromMessages(ctx context.Context, sessionID, messageID 
 		}
 	}
 	if !foundAssistant && sessionID != "" {
-		if err := s.db.WithContext(ctx).Table("messages").
-			Select("id, session_id, request_id, role, content, created_at").
-			Where("session_id = ? AND role = ? AND deleted_at IS NULL", sessionID, "assistant").
-			Order("created_at DESC").
+		if err := scopedMsgQuery().
+			Where("m.session_id = ? AND m.role = ?", sessionID, "assistant").
+			Order("m.created_at DESC").
 			First(&assistantMsg).Error; err == nil {
 			foundAssistant = true
 		}
@@ -384,17 +399,15 @@ func (s *Store) hydrateQAFromMessages(ctx context.Context, sessionID, messageID 
 
 	var userMsg msgRow
 	if assistantMsg.RequestID != "" {
-		_ = s.db.WithContext(ctx).Table("messages").
-			Select("id, session_id, request_id, role, content, created_at").
-			Where("request_id = ? AND role = ? AND deleted_at IS NULL", assistantMsg.RequestID, "user").
-			Order("created_at ASC").
+		_ = scopedMsgQuery().
+			Where("m.session_id = ? AND m.request_id = ? AND m.role = ?", assistantMsg.SessionID, assistantMsg.RequestID, "user").
+			Order("m.created_at ASC").
 			First(&userMsg).Error
 	}
 	if userMsg.Content == "" && sessionID != "" {
-		_ = s.db.WithContext(ctx).Table("messages").
-			Select("id, session_id, request_id, role, content, created_at").
-			Where("session_id = ? AND role = ? AND created_at <= ? AND deleted_at IS NULL", sessionID, "user", assistantMsg.CreatedAt).
-			Order("created_at DESC").
+		_ = scopedMsgQuery().
+			Where("m.session_id = ? AND m.role = ? AND m.created_at <= ?", sessionID, "user", assistantMsg.CreatedAt).
+			Order("m.created_at DESC").
 			First(&userMsg).Error
 	}
 	return strings.TrimSpace(userMsg.Content), strings.TrimSpace(assistantMsg.Content), assistantMsg.ID

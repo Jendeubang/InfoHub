@@ -170,11 +170,28 @@ func (h *Handler) UpsertGroup(c *gin.Context) {
 		}
 	}
 	actor, _ := types.UserIDFromContext(ctx)
+	targetKBID := strings.TrimSpace(body.TargetKBID)
+	if targetKBID != "" && h.store != nil && h.store.db != nil && h.store.db.Migrator().HasTable("knowledge_bases") {
+		var kbCnt int64
+		kbQ := h.store.db.WithContext(ctx).Table("knowledge_bases").
+			Where("id = ? AND tenant_id = ?", targetKBID, tenantID)
+		if h.store.db.Migrator().HasColumn("knowledge_bases", "deleted_at") {
+			kbQ = kbQ.Where("deleted_at IS NULL")
+		}
+		if err := kbQ.Count(&kbCnt).Error; err != nil {
+			writeError(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if kbCnt == 0 {
+			writeError(c, http.StatusForbidden, "target knowledge base not found in current tenant")
+			return
+		}
+	}
 	cfg := &GroupConfig{
 		ChatID:               strings.TrimSpace(body.ChatID),
 		TenantID:             tenantID,
 		GroupName:            strings.TrimSpace(body.GroupName),
-		TargetKBID:           strings.TrimSpace(body.TargetKBID),
+		TargetKBID:           targetKBID,
 		SensitivityLevel:     lv,
 		CaptureMode:          mode,
 		PublishMode:          pub,
@@ -186,6 +203,10 @@ func (h *Handler) UpsertGroup(c *gin.Context) {
 		UpdatedBy:            actor,
 	}
 	if err := h.store.UpsertGroupConfig(ctx, cfg); err != nil {
+		if strings.Contains(err.Error(), "forbidden") {
+			writeError(c, http.StatusForbidden, err.Error())
+			return
+		}
 		writeError(c, http.StatusInternalServerError, err.Error())
 		return
 	}

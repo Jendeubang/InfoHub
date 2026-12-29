@@ -19,6 +19,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 const (
@@ -163,10 +165,11 @@ func BuildOpsHealthOverview(ctx context.Context, db *gorm.DB, tenantID uint64, d
 	if days <= 0 {
 		days = opsHealthDefaultDays
 	}
+	includeGlobal := tenantID == 0 || types.IsSystemAdminFromContext(ctx)
 	return OpsHealthOverview{
 		GeneratedAt: time.Now().UTC(),
 		TraceSLA:    computeTraceSLA(ctx, db, tenantID, days),
-		Database:    inspectDatabaseHealth(ctx, db),
+		Database:    inspectDatabaseHealth(ctx, db, tenantID, includeGlobal),
 		TLS:         inspectTLSHealthCached(ctx, resolveConfiguredTLSAddr()),
 		Backup:      inspectBackupHealth(os.Getenv("INFOHUB_BACKUP_DIR")),
 		Governance:  inspectGovernanceSummary(ctx, db, tenantID),
@@ -259,21 +262,23 @@ func percentileInt64(sorted []int64, pct float64) int64 {
 
 // 固定白名单核心业务表静态统计 SQL（严禁动态拼接表名到 Raw/Exec）。
 var coreTableStaticSpecs = []struct {
-	name  string
-	label string
-	sql   string
+	name         string
+	label        string
+	sql          string
+	tenantSQL    string
+	hasTenantCol bool
 }{
-	{"knowledges", "知识库文档", "SELECT COUNT(*) FROM knowledges"},
-	{"chunks", "文档切片", "SELECT COUNT(*) FROM chunks"},
-	{"embeddings", "向量索引", "SELECT COUNT(*) FROM embeddings"},
-	{"observability_traces", "问答链路 Trace", "SELECT COUNT(*) FROM observability_traces"},
-	{"qa_feedbacks", "问答反馈与盲区", "SELECT COUNT(*) FROM qa_feedbacks"},
-	{"chat_capture_messages", "群聊沉淀消息", "SELECT COUNT(*) FROM chat_capture_messages"},
-	{"eval_benchmark_runs", "RAG 评测跑批", "SELECT COUNT(*) FROM eval_benchmark_runs"},
-	{"audit_logs", "安全审计日志", "SELECT COUNT(*) FROM audit_logs"},
+	{"knowledges", "知识库文档", "SELECT COUNT(*) FROM knowledges", "SELECT COUNT(*) FROM knowledges WHERE tenant_id = ?", true},
+	{"chunks", "文档切片", "SELECT COUNT(*) FROM chunks", "SELECT COUNT(*) FROM chunks WHERE tenant_id = ?", true},
+	{"embeddings", "向量索引", "SELECT COUNT(*) FROM embeddings", "", false},
+	{"observability_traces", "问答链路 Trace", "SELECT COUNT(*) FROM observability_traces", "SELECT COUNT(*) FROM observability_traces WHERE tenant_id = ?", true},
+	{"qa_feedback_records", "问答反馈与盲区", "SELECT COUNT(*) FROM qa_feedback_records", "SELECT COUNT(*) FROM qa_feedback_records WHERE tenant_id = ?", true},
+	{"chat_capture_candidates", "群聊沉淀候选", "SELECT COUNT(*) FROM chat_capture_candidates", "SELECT COUNT(*) FROM chat_capture_candidates WHERE tenant_id = ?", true},
+	{"eval_benchmark_runs", "RAG 评测跑批", "SELECT COUNT(*) FROM eval_benchmark_runs", "SELECT COUNT(*) FROM eval_benchmark_runs WHERE tenant_id = ?", true},
+	{"audit_logs", "安全审计日志", "SELECT COUNT(*) FROM audit_logs", "SELECT COUNT(*) FROM audit_logs WHERE tenant_id = ?", true},
 }
 
-func inspectDatabaseHealth(ctx context.Context, db *gorm.DB) DatabaseHealth {
+func inspectDatabaseHealth(ctx context.Context, db *gorm.DB, tenantID uint64, includeGlobal bool) DatabaseHealth {
 	h := DatabaseHealth{
 		Driver:      "unknown",
 		SlowQueries: []SlowQueryItem{},
@@ -285,7 +290,7 @@ func inspectDatabaseHealth(ctx context.Context, db *gorm.DB) DatabaseHealth {
 	h.Driver = db.Dialector.Name()
 
 	pgSizes := map[string]int64{}
-	if h.Driver == "postgres" {
+	if h.Driver == "postgres" && includeGlobal {
 		_ = db.WithContext(ctx).Raw("SELECT pg_database_size(current_database())").Scan(&h.DBSizeBytes).Error
 
 		var maxConnsStr string
@@ -319,6 +324,7 @@ func inspectDatabaseHealth(ctx context.Context, db *gorm.DB) DatabaseHealth {
 			h.CacheHitRatio = cacheRatio
 		}
 
+		// 仅系统管理员可见全库活跃慢查询 SQL 原文，避免普通租户管理员窥探他租户查询。
 		var slowRows []struct {
 			PID         int     `gorm:"column:pid"`
 			State       string  `gorm:"column:state"`
@@ -343,7 +349,7 @@ func inspectDatabaseHealth(ctx context.Context, db *gorm.DB) DatabaseHealth {
 			TotalBytes int64  `gorm:"column:total_bytes"`
 		}
 		if err := db.WithContext(ctx).Raw(
-			"SELECT relname, pg_total_relation_size(relid) AS total_bytes FROM pg_catalog.pg_statio_user_tables WHERE relname IN ('knowledges','chunks','embeddings','observability_traces','qa_feedbacks','chat_capture_messages','eval_benchmark_runs','audit_logs')",
+			"SELECT relname, pg_total_relation_size(relid) AS total_bytes FROM pg_catalog.pg_statio_user_tables WHERE relname IN ('knowledges','chunks','embeddings','observability_traces','qa_feedback_records','chat_capture_candidates','eval_benchmark_runs','audit_logs')",
 		).Scan(&sizeRows).Error; err == nil {
 			for _, sr := range sizeRows {
 				pgSizes[sr.RelName] = sr.TotalBytes
@@ -356,7 +362,14 @@ func inspectDatabaseHealth(ctx context.Context, db *gorm.DB) DatabaseHealth {
 			continue
 		}
 		var cnt int64
-		_ = db.WithContext(ctx).Raw(spec.sql).Scan(&cnt).Error
+		if includeGlobal {
+			_ = db.WithContext(ctx).Raw(spec.sql).Scan(&cnt).Error
+		} else {
+			if !spec.hasTenantCol || !db.Migrator().HasColumn(spec.name, "tenant_id") {
+				continue
+			}
+			_ = db.WithContext(ctx).Raw(spec.tenantSQL, tenantID).Scan(&cnt).Error
+		}
 		h.TableStats = append(h.TableStats, TableStatItem{
 			TableName:  spec.name,
 			Label:      spec.label,
@@ -473,7 +486,7 @@ func ProbeTLSHealth(ctx context.Context, target string, insecureSkipVerify bool)
 func inspectBackupHealth(backupDir string) BackupHealth {
 	dir := strings.TrimSpace(backupDir)
 	if dir == "" {
-		dir = "/var/backups/weknora"
+		dir = "/var/backups/infohub"
 	}
 	drillCmd := fmt.Sprintf("./scripts/restore_all.sh --backup-dir %s/<snapshot> --drill-only", dir)
 	entries, err := os.ReadDir(dir)

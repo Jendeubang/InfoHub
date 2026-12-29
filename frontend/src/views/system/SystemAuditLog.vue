@@ -79,7 +79,7 @@
             </template>
             <template #outcome="{ row }">
               <t-tag :theme="auditOutcomeTheme(row.outcome)" size="small" variant="light">
-                {{ t('system.globalSettings.audit.outcome.' + row.outcome) }}
+                {{ te('system.globalSettings.audit.outcome.' + row.outcome) ? t('system.globalSettings.audit.outcome.' + row.outcome) : (row.outcome || '—') }}
               </t-tag>
             </template>
           </t-table>
@@ -635,6 +635,7 @@ onUnmounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+  padding-right: 40px;
 }
 
 .audit-page-header h2 {

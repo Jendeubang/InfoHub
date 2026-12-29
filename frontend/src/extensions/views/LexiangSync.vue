@@ -206,6 +206,7 @@
       v-model:visible="formVisible"
       :header="t('sync.form.title')"
       size="680px"
+      :closeBtn="true"
       :footer="false"
     >
       <div class="drawer-body">
@@ -215,18 +216,24 @@
         <t-alert theme="warning" :message="t('sync.attachmentRisk')" class="sync-alert" />
 
         <t-form :data="form" label-width="130px" class="sync-form">
-          <t-form-item :label="t('sync.mappings.kb')" :required="true" :help="formErrors.kb_id ? t(formErrors.kb_id) : ''">
-            <t-select
-              v-if="kbSelectOptions.length"
-              v-model="form.kb_id"
-              filterable
-              clearable
-              placeholder="选择「公开」或「内部普通」知识库（涉密库已自动禁选）"
-              :options="kbSelectOptions"
-              @change="onSelectKB"
-            />
-            <t-input v-else v-model="form.kb_id" :placeholder="t('sync.form.kbPlaceholder')" />
-            <span class="muted small">{{ t('sync.form.kbHint') }}</span>
+          <t-form-item :label="t('sync.mappings.kb')" :required="!(form.mapping_id && !form.kb_id)" :help="formErrors.kb_id ? t(formErrors.kb_id) : ''">
+            <template v-if="form.mapping_id && !form.kb_id">
+              <t-input :model-value="form.kb_name || form.mapping_id" readonly />
+              <span class="muted small">当前为既有固定目标映射（未绑定单一知识库），已保留原映射标识。</span>
+            </template>
+            <template v-else>
+              <t-select
+                v-if="kbSelectOptions.length"
+                v-model="form.kb_id"
+                filterable
+                clearable
+                placeholder="选择「公开」或「内部普通」知识库（涉密库已自动禁选）"
+                :options="kbSelectOptions"
+                @change="onSelectKB"
+              />
+              <t-input v-else v-model="form.kb_id" :placeholder="t('sync.form.kbPlaceholder')" />
+              <span class="muted small">{{ t('sync.form.kbHint') }}</span>
+            </template>
           </t-form-item>
           <t-form-item :label="t('sync.mappings.sourceType')" :required="true">
             <t-select v-model="form.source_type" :placeholder="t('sync.form.sourcePlaceholder')">
@@ -311,6 +318,7 @@
       v-model:visible="provisionVisible"
       header="一键在乐享创建同名文件夹并开启自动同步"
       size="560px"
+      :closeBtn="true"
       :footer="false"
     >
       <div class="drawer-body">
@@ -353,7 +361,7 @@
     </t-drawer>
 
     <!-- blocked decide 抽屉：选择 allow/deny + 理由，再二次确认 -->
-    <t-drawer v-model:visible="decideVisible" :header="t('sync.jobs.decide')" size="420px">
+    <t-drawer v-model:visible="decideVisible" :header="t('sync.jobs.decide')" size="420px" :closeBtn="true">
       <div class="drawer-body">
         <t-radio-group v-model="decideChoice">
           <t-radio value="allow">{{ t('sync.jobs.decideAllow') }}</t-radio>
@@ -371,6 +379,7 @@
       v-model:visible="detailVisible"
       :header="t('sync.detail.title')"
       size="760px"
+      :closeBtn="true"
       :footer="false"
     >
       <div v-if="selectedJob" class="detail-body">
@@ -835,7 +844,7 @@ function openForm(row?: SyncMapping) {
         confirmed_at: row.sync_confirmed_at || '',
         basis: row.sync_confirm_basis || '',
         cl02_signed: row.cl02_signed === true,
-        second_confirm: false,
+        second_confirm: row.sync_confirmed === true,
       },
     }
   } else {
@@ -1029,7 +1038,7 @@ defineExpose({
 </script>
 
 <style scoped>
-.lexiang-sync-page { padding: 20px 24px; }
+.lexiang-sync-page { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 20px 24px; }
 .sync-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .sync-heading h2 { margin: 0 0 4px; font-size: var(--app-text-3xl); font-weight: 600; }
 .sync-desc, .muted { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }

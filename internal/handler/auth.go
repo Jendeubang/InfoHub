@@ -285,7 +285,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	response, err := h.userService.Login(ctx, &req)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to login user: %v", err)
-		chataudit.EmitEvent(ctx, types.AuditActionUserLoginFailed, "user", "", map[string]any{
+		auditCtx := ctx
+		if email != "" {
+			if existingUID, _ := types.UserIDFromContext(auditCtx); existingUID == "" {
+				auditCtx = context.WithValue(auditCtx, types.UserIDContextKey, email)
+			}
+		}
+		chataudit.EmitEvent(auditCtx, types.AuditActionUserLoginFailed, "user", "", map[string]any{
 			"email": email, "client_ip": c.ClientIP(), "reason": err.Error(),
 		})
 		appErr := errors.NewUnauthorizedError("Login failed").WithDetails(err.Error())
@@ -296,7 +302,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	// Check if login was successful
 	if !response.Success {
 		logger.Warnf(ctx, "Login failed: %s", response.Message)
-		chataudit.EmitEvent(ctx, types.AuditActionUserLoginFailed, "user", "", map[string]any{
+		auditCtx := ctx
+		if email != "" {
+			if existingUID, _ := types.UserIDFromContext(auditCtx); existingUID == "" {
+				auditCtx = context.WithValue(auditCtx, types.UserIDContextKey, email)
+			}
+		}
+		chataudit.EmitEvent(auditCtx, types.AuditActionUserLoginFailed, "user", "", map[string]any{
 			"email": email, "client_ip": c.ClientIP(), "reason": response.Message,
 		})
 		c.JSON(http.StatusUnauthorized, dto.NewAuthLoginResponse(response))
@@ -305,16 +317,27 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	// User is already in the correct format from service
 	userID := ""
+	auditCtx := ctx
 	if response.User != nil {
 		userID = response.User.ID
+		if userID != "" {
+			auditCtx = context.WithValue(auditCtx, types.UserIDContextKey, userID)
+		}
+		if response.User.TenantID > 0 {
+			auditCtx = context.WithValue(auditCtx, types.TenantIDContextKey, response.User.TenantID)
+		}
 	}
-	chataudit.EmitEvent(ctx, types.AuditActionUserLogin, "user", userID, map[string]any{
+	chataudit.EmitEvent(auditCtx, types.AuditActionUserLogin, "user", userID, map[string]any{
 		"email": email, "client_ip": c.ClientIP(),
 	})
 
 	logger.Infof(ctx, "User logged in successfully, email: %s", email)
 	SetRefreshTokenCookie(c, response.RefreshToken)
-	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(response))
+	loginResp := dto.NewAuthLoginResponse(response)
+	if !shouldExposeRefreshTokenInBody(c, false) && loginResp != nil {
+		loginResp.RefreshToken = ""
+	}
+	c.JSON(http.StatusOK, loginResp)
 }
 
 // GetOIDCAuthorizationURL godoc
@@ -466,8 +489,10 @@ func (h *AuthHandler) OIDCRedirectCallback(c *gin.Context) {
 		return
 	}
 	// One-time use: clear the binding cookie as soon as it is checked.
-	c.SetCookie(oidcNonceCookieName, "", -1, "/", "", false, true)
-	c.SetCookie(oidcPKCECookieName, "", -1, "/", "", false, true)
+	cookieSecure := isHTTPSRequest(c)
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(oidcNonceCookieName, "", -1, "/", "", cookieSecure, true)
+	c.SetCookie(oidcPKCECookieName, "", -1, "/", "", cookieSecure, true)
 
 	code := strings.TrimSpace(c.Query("code"))
 	if code == "" {
@@ -501,7 +526,12 @@ func (h *AuthHandler) OIDCRedirectCallback(c *gin.Context) {
 }
 
 func encodeOIDCCallbackPayload(resp *types.OIDCCallbackResponse) (string, error) {
-	payload, err := json.Marshal(dto.NewAuthOIDCCallbackResponse(resp))
+	safeResp := dto.NewAuthOIDCCallbackResponse(resp)
+	if safeResp != nil {
+		// OIDC 回调仅面向浏览器；refresh_token 已写入 HttpOnly Cookie，严禁出现在 URL fragment 中。
+		safeResp.RefreshToken = ""
+	}
+	payload, err := json.Marshal(safeResp)
 	if err != nil {
 		return "", err
 	}
@@ -633,11 +663,18 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	}
 
 	incomingRefreshToken := ReadRefreshTokenCookie(c)
+	usedLegacyBodyToken := false
 	if incomingRefreshToken == "" {
 		incomingRefreshToken = strings.TrimSpace(req.RefreshToken)
+		if incomingRefreshToken != "" {
+			usedLegacyBodyToken = true
+		}
 	}
 	if incomingRefreshToken == "" {
 		incomingRefreshToken = strings.TrimSpace(req.RefreshTokenSnake)
+		if incomingRefreshToken != "" {
+			usedLegacyBodyToken = true
+		}
 	}
 	if incomingRefreshToken == "" {
 		logger.Error(ctx, "Missing refresh token in cookie and request body")
@@ -658,12 +695,15 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 
 	SetRefreshTokenCookie(c, newRefreshToken)
 	logger.Info(ctx, "Token refreshed successfully")
-	c.JSON(http.StatusOK, gin.H{
-		"success":       true,
-		"message":       "Token refreshed successfully",
-		"access_token":  accessToken,
-		"refresh_token": newRefreshToken,
-	})
+	respBody := gin.H{
+		"success":      true,
+		"message":      "Token refreshed successfully",
+		"access_token": accessToken,
+	}
+	if shouldExposeRefreshTokenInBody(c, usedLegacyBodyToken) {
+		respBody["refresh_token"] = newRefreshToken
+	}
+	c.JSON(http.StatusOK, respBody)
 }
 
 // GetCurrentUser godoc
@@ -1025,7 +1065,11 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 	}
 
 	SetRefreshTokenCookie(c, resp.RefreshToken)
-	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(resp))
+	switchResp := dto.NewAuthLoginResponse(resp)
+	if !shouldExposeRefreshTokenInBody(c, strings.TrimSpace(req.RefreshToken) != "") && switchResp != nil {
+		switchResp.RefreshToken = ""
+	}
+	c.JSON(http.StatusOK, switchResp)
 }
 
 // @Summary      自动初始化（Lite 桌面版）
@@ -1097,7 +1141,7 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 
 	logger.Info(ctx, "Auto-setup: completed successfully")
 	SetRefreshTokenCookie(c, refreshToken)
-	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(&types.LoginResponse{
+	autoResp := dto.NewAuthLoginResponse(&types.LoginResponse{
 		Success:      true,
 		Message:      "Auto-setup successful",
 		User:         user,
@@ -1109,7 +1153,11 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 		}},
 		Token:        accessToken,
 		RefreshToken: refreshToken,
-	}))
+	})
+	if !shouldExposeRefreshTokenInBody(c, false) && autoResp != nil {
+		autoResp.RefreshToken = ""
+	}
+	c.JSON(http.StatusOK, autoResp)
 }
 
 // tenantNameOrEmpty returns t.Name when t is non-nil, "" otherwise.
