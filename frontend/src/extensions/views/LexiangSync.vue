@@ -4,6 +4,17 @@
       <div class="sync-heading">
         <h2>{{ t('sync.title') }}</h2>
         <span class="sync-desc">{{ t('sync.desc') }}</span>
+        <div class="feature-pills">
+          <t-tooltip content="「公开 / 内部普通」知识库自动同步至乐享；「内部敏感 / 核心机密」知识库与涉密文档硬拦截锁定在本地。">
+            <t-tag size="small" variant="light-outline" theme="success" class="feature-pill">涉密库本地锁定</t-tag>
+          </t-tooltip>
+          <t-tooltip content="重复同步自动覆盖乐享同名目标页，不会产生重复副本。">
+            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">同名覆盖更新</t-tag>
+          </t-tooltip>
+          <t-tooltip content="涉密与受控内容不外发至乐享，员工问答时自动按部门与白名单权限隔离。">
+            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">按部门权限检索</t-tag>
+          </t-tooltip>
+        </div>
       </div>
       <div class="sync-header-actions">
         <span class="runtime-badge" :class="isReal ? 'is-real' : 'is-fake'">
@@ -16,15 +27,9 @@
       </div>
     </header>
 
-    <t-alert
-      theme="info"
-      message="双轨密级分流策略：「公开 / 内部普通」知识库绑定乐享空间后自动同步至 WorkBuddy 内置乐享知识库；「内部敏感 / 核心机密」知识库与涉密文档将由系统硬拦截锁定在本地 PG，请通过 WorkBuddy MCP 按员工部门权限检索。"
-      class="sync-alert"
-    />
     <t-alert v-if="!isReal && runtimeMode" theme="warning" :message="t('sync.testModeBanner')" class="sync-alert" />
     <t-alert v-if="cl02Risk" theme="error" :message="t('sync.cl02Risk')" class="sync-alert" />
     <t-alert v-if="attachmentRisk" theme="warning" :message="t('sync.attachmentRisk')" class="sync-alert" />
-    <t-alert theme="info" :message="t('sync.overwriteTip')" class="sync-alert" />
 
     <t-tabs v-model="activeTab" class="sync-tabs">
       <!-- 映射配置 -->
@@ -1051,6 +1056,8 @@ defineExpose({
 .runtime-badge small { font-size: var(--app-text-2xs); opacity: .8; }
 .sync-header-actions { display: flex; align-items: center; gap: 12px; }
 .sync-alert { margin-bottom: 10px; }
+.feature-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.feature-pill { cursor: help; }
 .sync-tabs :deep(.t-tabs__content) { padding-top: 12px; }
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .poll-hint { color: var(--td-text-color-placeholder); font-size: var(--app-text-sm); }
