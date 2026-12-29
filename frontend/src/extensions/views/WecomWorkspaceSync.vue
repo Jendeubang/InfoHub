@@ -4,15 +4,17 @@
       <div>
         <h2>会议与微盘同步（企微会议 / 腾讯会议 / 微盘）</h2>
         <p>自动增量同步企业微信会议纪要、独立版腾讯会议（商业版/企业版）云录制与智能纪要，以及企微微盘文档至指定知识库。</p>
-        <div class="feature-pills">
+        <div class="feature-meta">
           <t-tooltip content="重复拉取同一场会议纪要或未修改的微盘文件时自动跳过，避免知识库出现重复文档。">
-            <t-tag size="small" variant="light-outline" theme="success" class="feature-pill">增量自动去重</t-tag>
+            <span class="feature-meta-item is-highlight"><i class="meta-dot" />增量自动去重</span>
           </t-tooltip>
+          <span class="meta-sep" aria-hidden="true">·</span>
           <t-tooltip content="同步入库时自动打标数据密级与归口部门，严格受部门权限与访问守卫保护。">
-            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">密级与部门归口</t-tag>
+            <span class="feature-meta-item">密级与部门归口</span>
           </t-tooltip>
+          <span class="meta-sep" aria-hidden="true">·</span>
           <t-tooltip content="标记为敏感/机密的同步文档永久锁定内网本地推理与向量化，不外发公网大模型。">
-            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">敏感内容本地推理</t-tag>
+            <span class="feature-meta-item">敏感内容本地推理</span>
           </t-tooltip>
         </div>
       </div>
@@ -638,8 +640,12 @@ useAssistantPageContext(() => ({
 .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .page-header h2 { margin: 0; font-size: 22px; }
 .page-header p { margin: 6px 0 0; color: var(--td-text-color-secondary); }
-.feature-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.feature-pill { cursor: help; }
+.feature-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--td-text-color-placeholder); }
+.feature-meta-item { display: inline-flex; align-items: center; gap: 5px; cursor: help; border-bottom: 1px dashed transparent; transition: color 0.15s ease, border-color 0.15s ease; }
+.feature-meta-item:hover { color: var(--td-text-color-primary); border-bottom-color: var(--td-border-level-2-color); }
+.feature-meta-item.is-highlight { color: var(--td-text-color-secondary); }
+.meta-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--td-success-color); flex-shrink: 0; }
+.meta-sep { color: var(--td-border-level-2-color); user-select: none; }
 .panel { margin-bottom: 16px; }
 .sync-status-cell { display: flex; flex-direction: column; gap: 2px; }
 .sub-text { color: var(--td-text-color-secondary); font-size: 12px; }

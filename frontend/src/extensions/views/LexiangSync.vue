@@ -4,15 +4,17 @@
       <div class="sync-heading">
         <h2>{{ t('sync.title') }}</h2>
         <span class="sync-desc">{{ t('sync.desc') }}</span>
-        <div class="feature-pills">
+        <div class="feature-meta">
           <t-tooltip content="「公开 / 内部普通」知识库自动同步至乐享；「内部敏感 / 核心机密」知识库与涉密文档硬拦截锁定在本地。">
-            <t-tag size="small" variant="light-outline" theme="success" class="feature-pill">涉密库本地锁定</t-tag>
+            <span class="feature-meta-item is-highlight"><i class="meta-dot" />涉密库本地锁定</span>
           </t-tooltip>
+          <span class="meta-sep" aria-hidden="true">·</span>
           <t-tooltip content="重复同步自动覆盖乐享同名目标页，不会产生重复副本。">
-            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">同名覆盖更新</t-tag>
+            <span class="feature-meta-item">同名覆盖更新</span>
           </t-tooltip>
+          <span class="meta-sep" aria-hidden="true">·</span>
           <t-tooltip content="涉密与受控内容不外发至乐享，员工问答时自动按部门与白名单权限隔离。">
-            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">按部门权限检索</t-tag>
+            <span class="feature-meta-item">按部门权限检索</span>
           </t-tooltip>
         </div>
       </div>
@@ -1056,8 +1058,12 @@ defineExpose({
 .runtime-badge small { font-size: var(--app-text-2xs); opacity: .8; }
 .sync-header-actions { display: flex; align-items: center; gap: 12px; }
 .sync-alert { margin-bottom: 10px; }
-.feature-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.feature-pill { cursor: help; }
+.feature-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--td-text-color-placeholder); }
+.feature-meta-item { display: inline-flex; align-items: center; gap: 5px; cursor: help; border-bottom: 1px dashed transparent; transition: color 0.15s ease, border-color 0.15s ease; }
+.feature-meta-item:hover { color: var(--td-text-color-primary); border-bottom-color: var(--td-border-level-2-color); }
+.feature-meta-item.is-highlight { color: var(--td-text-color-secondary); }
+.meta-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--td-success-color); flex-shrink: 0; }
+.meta-sep { color: var(--td-border-level-2-color); user-select: none; }
 .sync-tabs :deep(.t-tabs__content) { padding-top: 12px; }
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .poll-hint { color: var(--td-text-color-placeholder); font-size: var(--app-text-sm); }

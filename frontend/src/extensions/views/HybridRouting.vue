@@ -5,16 +5,7 @@
       <span class="section-desc">「部门授权」管谁能看；「数据密级」管能不能发给云端大模型——标注「仅限本地AI」的资料绝不出企业内网。</span>
     </div>
 
-    <t-alert
-      :theme="cloudEffective ? 'warning' : 'success'"
-      :message="cloudEffective
-        ? '当前云端大模型已开启：仅「公开」「内部普通」资料可使用云端 AI，所有「内部敏感」「核心机密」资料永久锁定内网本地模型。'
-        : (cloudEnvUnlocked
-          ? '服务器云端通道已允许，但下方应用开关处于关闭状态——当前全部问答均仅走内网本地模型。'
-          : '服务器处于纯本地安全模式（HYBRID_CLOUD_EGRESS_ENABLED 未开启）——当前全部问答强制仅走内网本地模型，绝不出内网。')"
-    />
-
-    <t-tabs v-model="activeTab" style="margin-top: 16px">
+    <t-tabs v-model="activeTab">
       <t-tab-panel value="audit" label="全链路零出网自检">
         <EgressAuditPanel :active="activeTab === 'audit'" />
       </t-tab-panel>
@@ -164,7 +155,6 @@ const activeTab = ref('audit')
 const loading = ref(false)
 const saving = ref(false)
 const cloudEnvUnlocked = ref(false)
-const cloudEffective = ref(false)
 const models = ref<HybridModelSummary[]>([])
 
 const form = reactive({
@@ -234,7 +224,6 @@ async function loadAll() {
       form.cloud_whitelist_domains = cfgRes.config.cloud_whitelist_domains || ''
     }
     cloudEnvUnlocked.value = Boolean(cfgRes?.cloud_env_unlocked)
-    cloudEffective.value = Boolean(cfgRes?.cloud_effective)
     models.value = cfgRes?.models || []
 
     const modelMap = new Map<string, HybridModelSummary>()

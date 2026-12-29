@@ -1,17 +1,15 @@
 <template>
   <div class="audit-console">
     <header class="audit-header">
-      <h2>{{ t('menu.auditConsole') }}</h2>
-      <t-alert
-        theme="info"
-        message="记录系统内所有用户的关键操作与 AI 问答审计日志，数据由系统写入，不可修改，仅系统管理员与审计员可查看。"
-      />
+      <div class="audit-heading">
+        <h2>{{ t('menu.auditConsole') }}</h2>
+        <p class="audit-desc">记录关键操作与 AI 问答审计日志，由系统自动写入且不可篡改，仅管理员与审计员可查看。</p>
+      </div>
+      <div class="audit-actions">
+        <t-button theme="default" size="small" :loading="loading" @click="load(true)">刷新</t-button>
+        <t-button theme="primary" size="small" :loading="exporting" @click="openApprovalModal">双人复核审批 / 导出</t-button>
+      </div>
     </header>
-
-    <div class="audit-actions">
-      <t-button theme="default" size="small" :loading="loading" @click="load(true)">刷新</t-button>
-      <t-button theme="primary" size="small" :loading="exporting" @click="openApprovalModal">双人复核审批 / 导出</t-button>
-    </div>
 
     <section class="audit-filters">
       <t-input v-model="keyword" placeholder="输入操作内容" clearable @enter="load(true)" />
@@ -609,8 +607,10 @@ onMounted(async () => {
 
 <style scoped>
 .audit-console { flex: 1; min-height: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 20px; }
-.audit-header h2 { margin: 0 0 12px; font-size: 20px; }
-.audit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 12px; }
+.audit-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
+.audit-heading h2 { margin: 0 0 4px; font-size: 20px; }
+.audit-desc { margin: 0; color: var(--td-text-color-secondary); font-size: 13px; line-height: 1.5; }
+.audit-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .audit-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
 .audit-filters > :deep(.t-input),
 .audit-filters > :deep(.t-select) { width: 180px; }

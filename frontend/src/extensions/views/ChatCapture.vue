@@ -4,15 +4,17 @@
       <div>
         <h2>群聊知识沉淀</h2>
         <p>自动沉淀白名单企微群的文字与语音转写内容，支持「总结纪要 / 逐条沉淀 / 双模式」及按群密级路由。</p>
-        <div class="feature-pills">
+        <div class="feature-meta">
           <t-tooltip content="标为「内部敏感 / 核心机密」的群聊总结强制走内网本地模型，原始对话不出内网。">
-            <t-tag size="small" variant="light-outline" theme="success" class="feature-pill">涉密群本地 AI</t-tag>
+            <span class="feature-meta-item is-highlight"><i class="meta-dot" />涉密群本地 AI</span>
           </t-tooltip>
+          <span class="meta-sep" aria-hidden="true">·</span>
           <t-tooltip content="群内语音消息自动经内网本地语音识别转写为文字，并与文字消息一并归档可检索。">
-            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">语音自动转写</t-tag>
+            <span class="feature-meta-item">语音自动转写</span>
           </t-tooltip>
+          <span class="meta-sep" aria-hidden="true">·</span>
           <t-tooltip content="开启「总结纪要 + 免审核自动沉淀」后，自动维护日报/周报/月报三级唯一归档，增量覆盖无碎片。">
-            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">日/周/月报自动合并</t-tag>
+            <span class="feature-meta-item">日/周/月报自动合并</span>
           </t-tooltip>
         </div>
       </div>
@@ -866,8 +868,12 @@ onMounted(refreshAll)
 .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .page-header h2 { margin: 0; font-size: 22px; }
 .page-header p { margin: 6px 0 0; color: var(--td-text-color-secondary); }
-.feature-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.feature-pill { cursor: help; }
+.feature-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--td-text-color-placeholder); }
+.feature-meta-item { display: inline-flex; align-items: center; gap: 5px; cursor: help; border-bottom: 1px dashed transparent; transition: color 0.15s ease, border-color 0.15s ease; }
+.feature-meta-item:hover { color: var(--td-text-color-primary); border-bottom-color: var(--td-border-level-2-color); }
+.feature-meta-item.is-highlight { color: var(--td-text-color-secondary); }
+.meta-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--td-success-color); flex-shrink: 0; }
+.meta-sep { color: var(--td-border-level-2-color); user-select: none; }
 .panel { margin-bottom: 16px; }
 .review-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .filter { width: 130px; }
