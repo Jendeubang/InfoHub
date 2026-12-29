@@ -2,6 +2,8 @@ package router
 
 import (
 	"context"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -198,6 +200,12 @@ func NewRouter(params RouterParams) *gin.Engine {
 		MaxAge:           12 * time.Hour,
 	})
 	r.Use(func(c *gin.Context) {
+		// 浏览器向同源站点发起 POST/PUT/DELETE 等请求时会自动携带 Origin 头，
+		// 先识别同源请求直接放行，避免反代场景下被 CORS 白名单误拦为 403。
+		if origin := c.GetHeader("Origin"); origin != "" && isSameOriginRequest(c, origin) {
+			c.Next()
+			return
+		}
 		if strings.HasPrefix(c.Request.URL.Path, "/mcp/") {
 			mcpCORS(c)
 			return
@@ -600,4 +608,65 @@ func isAllowedCORSOrigin(origin string, allowed map[string]struct{}) bool {
 		}
 	}
 	return o == "http://localhost" || o == "https://localhost" || o == "http://127.0.0.1" || o == "https://127.0.0.1"
+}
+
+func normalizeOriginHostPort(scheme, rawHost string) (host, port string, hasPort bool) {
+	h := strings.ToLower(strings.TrimSpace(rawHost))
+	if h == "" {
+		return "", "", false
+	}
+	if parsedHost, parsedPort, err := net.SplitHostPort(h); err == nil {
+		host = strings.Trim(parsedHost, "[]")
+		port = parsedPort
+		hasPort = port != ""
+	} else {
+		host = strings.Trim(h, "[]")
+	}
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+		hasPort = false
+	}
+	return host, port, hasPort
+}
+
+func isSameOriginRequest(c *gin.Context, origin string) bool {
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return false
+	}
+	originHost, originPort, _ := normalizeOriginHostPort(scheme, u.Host)
+	if originHost == "" {
+		return false
+	}
+
+	candidates := []string{c.Request.Host}
+	if xfh := strings.TrimSpace(c.GetHeader("X-Forwarded-Host")); xfh != "" {
+		for _, part := range strings.Split(xfh, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				candidates = append(candidates, p)
+				break
+			}
+		}
+	}
+	for _, cand := range candidates {
+		candHost, candPort, candHasPort := normalizeOriginHostPort(scheme, cand)
+		if candHost == "" {
+			continue
+		}
+		if candHasPort {
+			if originHost == candHost && originPort == candPort {
+				return true
+			}
+			continue
+		}
+		// 兼容外层宿主机 Nginx 以 $host 省略非标端口（如 :8443）的反代场景：严格要求主机名全等。
+		if originHost == candHost {
+			return true
+		}
+	}
+	return false
 }

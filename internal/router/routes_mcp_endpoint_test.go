@@ -281,6 +281,47 @@ func TestMCPModernHeadersPreflight(t *testing.T) {
 	}
 }
 
+func TestSameOriginPostAllowedAndCrossOriginRejected(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("LOCAL_STORAGE_BASE_DIR", t.TempDir())
+	r := NewRouter(RouterParams{
+		Config: &config.Config{Tenant: &config.TenantConfig{}}, SystemHandler: &handler.SystemHandler{},
+	})
+
+	cases := []struct {
+		name           string
+		origin         string
+		host           string
+		xfHost         string
+		wantForbidden  bool
+	}{
+		{"same origin exact host:port", "https://www.xzfjs.com:8443", "www.xzfjs.com:8443", "", false},
+		{"same origin proxy omitted port", "https://www.xzfjs.com:8443", "www.xzfjs.com", "", false},
+		{"same origin via x-forwarded-host", "https://www.xzfjs.com:8443", "app:8080", "www.xzfjs.com:8443", false},
+		{"cross origin evil host", "https://evil.example", "www.xzfjs.com:8443", "", true},
+		{"cross origin suffix spoof", "https://www.xzfjs.com.evil.example", "www.xzfjs.com", "", true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+			req.Host = tc.host
+			req.Header.Set("Origin", tc.origin)
+			if tc.xfHost != "" {
+				req.Header.Set("X-Forwarded-Host", tc.xfHost)
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if tc.wantForbidden && w.Code != http.StatusForbidden {
+				t.Fatalf("expected 403 for cross-origin request, got %d", w.Code)
+			}
+			if !tc.wantForbidden && w.Code == http.StatusForbidden {
+				t.Fatalf("expected same-origin request allowed (not 403), got 403")
+			}
+		})
+	}
+}
+
 // TestMCPEndpointRoutesDeclareValidAPIKeyPolicies guards the startup
 // self-check for the MCP endpoint management routes: every declared API-key
 // policy must resolve to a registered route.
