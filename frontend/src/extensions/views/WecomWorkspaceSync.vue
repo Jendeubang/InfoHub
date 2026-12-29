@@ -4,16 +4,23 @@
       <div>
         <h2>会议与微盘同步（企微会议 / 腾讯会议 / 微盘）</h2>
         <p>自动增量同步企业微信会议纪要、独立版腾讯会议（商业版/企业版）云录制与智能纪要，以及企微微盘文档至指定知识库。</p>
+        <div class="feature-pills">
+          <t-tooltip content="重复拉取同一场会议纪要或未修改的微盘文件时自动跳过，避免知识库出现重复文档。">
+            <t-tag size="small" variant="light-outline" theme="success" class="feature-pill">增量自动去重</t-tag>
+          </t-tooltip>
+          <t-tooltip content="同步入库时自动打标数据密级与归口部门，严格受部门权限与访问守卫保护。">
+            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">密级与部门归口</t-tag>
+          </t-tooltip>
+          <t-tooltip content="标记为敏感/机密的同步文档永久锁定内网本地推理与向量化，不外发公网大模型。">
+            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">敏感内容本地推理</t-tag>
+          </t-tooltip>
+        </div>
       </div>
       <t-space>
         <t-button theme="default" @click="refreshAll">刷新</t-button>
         <t-button theme="primary" @click="openModal()">新建同步策略</t-button>
       </t-space>
     </header>
-
-    <t-alert theme="info" class="banner">
-      所有拉取内容按外部主键 + 内容哈希自动幂等去重；入库时强制写入内容密级与归口部门，确保敏感数据仅走本地推理且严格受部门权限守卫保护。
-    </t-alert>
 
     <t-tabs v-model="activeTab">
       <t-tab-panel value="configs" label="同步策略配置">
@@ -631,7 +638,8 @@ useAssistantPageContext(() => ({
 .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .page-header h2 { margin: 0; font-size: 22px; }
 .page-header p { margin: 6px 0 0; color: var(--td-text-color-secondary); }
-.banner { margin: 16px 0; }
+.feature-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.feature-pill { cursor: help; }
 .panel { margin-bottom: 16px; }
 .sync-status-cell { display: flex; flex-direction: column; gap: 2px; }
 .sub-text { color: var(--td-text-color-secondary); font-size: 12px; }

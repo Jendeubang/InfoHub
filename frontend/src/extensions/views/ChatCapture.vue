@@ -4,13 +4,20 @@
       <div>
         <h2>群聊知识沉淀</h2>
         <p>自动沉淀白名单企微群的文字与语音转写内容，支持「总结纪要 / 逐条沉淀 / 双模式」及按群密级路由。</p>
+        <div class="feature-pills">
+          <t-tooltip content="标为「内部敏感 / 核心机密」的群聊总结强制走内网本地模型，原始对话不出内网。">
+            <t-tag size="small" variant="light-outline" theme="success" class="feature-pill">涉密群本地 AI</t-tag>
+          </t-tooltip>
+          <t-tooltip content="群内语音消息自动经内网本地语音识别转写为文字，并与文字消息一并归档可检索。">
+            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">语音自动转写</t-tag>
+          </t-tooltip>
+          <t-tooltip content="开启「总结纪要 + 免审核自动沉淀」后，自动维护日报/周报/月报三级唯一归档，增量覆盖无碎片。">
+            <t-tag size="small" variant="light-outline" theme="default" class="feature-pill">日/周/月报自动合并</t-tag>
+          </t-tooltip>
+        </div>
       </div>
       <t-button theme="default" @click="refreshAll">刷新数据</t-button>
     </header>
-
-    <t-alert theme="info" class="compliance-alert">
-      标为「内部敏感 / 核心机密」的群总结自动强制走内网本地 AI；语音消息经本地 Whisper ASR 转写后与文字一并沉淀。配置「总结纪要 + 免审核自动沉淀」后，系统自动维护「日报 / 周报 / 月报」三级唯一文档（同日/同周/同月增量自动替换更新、无碎片），可直接向知识库提问「这周/这个月群里发生了什么」。
-    </t-alert>
 
     <t-tabs v-model="activeTab">
       <t-tab-panel value="archives" label="日/周/月自动归档">
@@ -859,7 +866,8 @@ onMounted(refreshAll)
 .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .page-header h2 { margin: 0; font-size: 22px; }
 .page-header p { margin: 6px 0 0; color: var(--td-text-color-secondary); }
-.compliance-alert { margin: 16px 0; }
+.feature-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.feature-pill { cursor: help; }
 .panel { margin-bottom: 16px; }
 .review-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .filter { width: 130px; }
