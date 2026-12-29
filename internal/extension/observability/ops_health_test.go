@@ -172,6 +172,29 @@ func TestOpsHealth_TraceSLATenantIsolationAndEndpoint(t *testing.T) {
 	if resp.Data.Database.Driver != "sqlite" || len(resp.Data.Database.TableStats) == 0 {
 		t.Fatalf("expected sqlite table stats, got %+v", resp.Data.Database)
 	}
+	// 非系统管理员视角只能看到本租户行（不得包含租户 20000 的 t-other）
+	for _, ts := range resp.Data.Database.TableStats {
+		if ts.TableName == "observability_traces" && ts.RowCount != 5 {
+			t.Fatalf("expected tenant-scoped trace count 5, got %d", ts.RowCount)
+		}
+	}
+}
+
+func TestCoreTableStaticSpecsUseRealTableNames(t *testing.T) {
+	found := map[string]bool{}
+	for _, spec := range coreTableStaticSpecs {
+		found[spec.name] = true
+	}
+	for _, want := range []string{"qa_feedback_records", "chat_capture_candidates"} {
+		if !found[want] {
+			t.Fatalf("missing corrected table name %q in coreTableStaticSpecs", want)
+		}
+	}
+	for _, bad := range []string{"qa_feedbacks", "chat_capture_messages"} {
+		if found[bad] {
+			t.Fatalf("stale wrong table name %q still present in coreTableStaticSpecs", bad)
+		}
+	}
 }
 
 func TestMCPRenewalReminderAPI_GetUpdateReset(t *testing.T) {

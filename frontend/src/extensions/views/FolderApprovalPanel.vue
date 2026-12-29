@@ -416,7 +416,7 @@ const approvalColumns = [
   { colKey: 'reviewers', title: '指定负责人', width: 150 },
   { colKey: 'status', title: '审核状态', width: 150 },
   { colKey: 'created_at', title: '申请时间', width: 145 },
-  { colKey: 'op', title: '操作', width: 180 },
+  { colKey: 'op', title: '操作', width: 180, fixed: 'right' as const },
 ]
 
 const loadingRules = ref(false)
@@ -445,7 +445,7 @@ const managerColumns = [
   { colKey: 'managers', title: '文件夹管理员（免审+审核）', minWidth: 165 },
   { colKey: 'editors', title: '授权可编辑成员（需审核）', minWidth: 165 },
   { colKey: 'gates', title: '审核范围', width: 165 },
-  { colKey: 'op', title: '操作', width: 115 },
+  { colKey: 'op', title: '操作', width: 115, fixed: 'right' as const },
 ]
 
 function flattenFolders(nodes: KnowledgeFolderNode[] | undefined, acc: string[] = []): string[] {

@@ -487,7 +487,7 @@ func auditASRVLMChain(cfg *RoutingConfig, cloudEffective bool, models []*types.M
 		remoteMedia = append(remoteMedia, "ASR_BASE_URL="+maskEndpointHost(asrBase))
 	}
 	if len(remoteMedia) == 0 {
-		detail := "语音转写默认走内网 WeKnora-asr 容器，未检测到公网 VLM / ASR 模型外发配置。"
+		detail := "语音转写默认走内网 InfoHub-asr 容器，未检测到公网 VLM / ASR 模型外发配置。"
 		if len(localMedia) > 0 {
 			detail = fmt.Sprintf("内网本地多模态/语音模型：%s；未检测到公网外发配置。", strings.Join(localMedia, "、"))
 		}
@@ -511,7 +511,7 @@ func auditASRVLMChain(cfg *RoutingConfig, cloudEffective bool, models []*types.M
 		Status:        status,
 		Summary:       fmt.Sprintf("检测到 %d 个公网多模态/语音配置", len(remoteMedia)),
 		Detail:        "如对涉密扫描件/语音启用云端 VLM/ASR，原始图像或音频可能出内网。",
-		Remediation:   "涉密文档建议关闭知识库 VLM 或改绑内网本地视觉/语音模型（如 qwen3-vl / WeKnora-asr）。",
+		Remediation:   "涉密文档建议关闭知识库 VLM 或改绑内网本地视觉/语音模型（如 qwen3-vl / InfoHub-asr）。",
 		AffectedItems: remoteMedia,
 	}
 }

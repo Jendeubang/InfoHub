@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -92,6 +93,37 @@ type WemeetTestResult struct {
 	Message         string `json:"message"`
 }
 
+// ValidateWemeetAPIBase 严格限制腾讯会议 api_base 只能指向官方 HTTPS 域名或显式白名单，防范 SSRF。
+func ValidateWemeetAPIBase(raw string) error {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return nil
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("无效的腾讯会议 API 地址")
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("腾讯会议 API 地址必须使用 https 协议")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("腾讯会议 API 地址不允许携带凭证、查询参数或锚点")
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if net.ParseIP(host) != nil {
+		return fmt.Errorf("腾讯会议 API 地址不允许使用 IP 地址")
+	}
+	if host == "api.meeting.qq.com" || strings.HasSuffix(host, ".meeting.qq.com") {
+		return nil
+	}
+	for _, extra := range strings.Split(os.Getenv("WEMEET_ALLOWED_HOSTS"), ",") {
+		if h := strings.ToLower(strings.TrimSpace(extra)); h != "" && host == h {
+			return nil
+		}
+	}
+	return fmt.Errorf("腾讯会议 API 域名不在官方白名单内: %s", host)
+}
+
 // EffectiveAPIBase 返回去除尾斜杠的 API 地址。
 func (c WemeetCredential) EffectiveAPIBase() string {
 	b := strings.TrimRight(strings.TrimSpace(c.APIBase), "/")
@@ -160,16 +192,22 @@ func SignWemeetRequest(secretKey, secretID, method, requestURI, body, nonce, tim
 
 // WemeetClient 封装腾讯会议商业版/企业版 REST API 客户端。
 type WemeetClient struct {
-	cred   WemeetCredential
-	client *http.Client
-	nowFn  func() time.Time
+	cred               WemeetCredential
+	client             *http.Client
+	nowFn              func() time.Time
+	skipBaseValidation bool
 }
 
 func NewWemeetClient(cred WemeetCredential) *WemeetClient {
 	return &WemeetClient{
-		cred:   cred,
-		client: &http.Client{Timeout: 45 * time.Second},
-		nowFn:  time.Now,
+		cred: cred,
+		client: &http.Client{
+			Timeout: 45 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return errors.New("腾讯会议客户端禁止跨地址重定向")
+			},
+		},
+		nowFn: time.Now,
 	}
 }
 
@@ -192,6 +230,11 @@ type wemeetAPIError struct {
 func (c *WemeetClient) doGET(ctx context.Context, requestURI string, out any) error {
 	if !c.cred.IsReady() {
 		return errors.New("腾讯会议凭证未配置完整（需要 AppId、SecretId、SecretKey）")
+	}
+	if !c.skipBaseValidation {
+		if err := ValidateWemeetAPIBase(c.cred.EffectiveAPIBase()); err != nil {
+			return err
+		}
 	}
 	fullURL := c.cred.EffectiveAPIBase() + requestURI
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)

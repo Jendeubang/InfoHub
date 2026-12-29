@@ -54,8 +54,8 @@ func TestMCPTelemetryRecordsROITraceAndSkipsMetadataTools(t *testing.T) {
 	if tr.UserID != "user-ye-001" || tr.TenantID != 10000 || tr.Status != "completed" {
 		t.Fatalf("unexpected trace attribution: %+v", tr)
 	}
-	if tr.PromptTok <= 0 || tr.CompleteTok <= 0 {
-		t.Fatalf("expected non-zero estimated tokens, got prompt=%d complete=%d", tr.PromptTok, tr.CompleteTok)
+	if tr.PromptTok <= 0 || tr.CompleteTok != 0 {
+		t.Fatalf("expected MCP retrieval tokens counted as prompt_tokens with complete=0, got prompt=%d complete=%d", tr.PromptTok, tr.CompleteTok)
 	}
 	if len(tr.KBIDs) != 1 || tr.KBIDs[0] != "kb-public" {
 		t.Fatalf("expected kb-public in trace KBIDs, got %+v", tr.KBIDs)

@@ -115,7 +115,7 @@
             <t-option value="dept" :label="t('docGovernance.dept')" />
             <t-option value="whitelist" :label="t('docGovernance.whitelist')" />
           </t-select>
-          <t-button theme="primary" size="small" :disabled="!authKb" @click="saveVisibility">{{ t("docGovernance.save") }}</t-button>
+          <t-button theme="primary" size="small" :disabled="!authKb || visibilityLoadError" @click="saveVisibility">{{ t("docGovernance.save") }}</t-button>
           <t-button
             v-if="authStore.isSystemAdmin"
             variant="outline"
@@ -384,6 +384,7 @@
     <t-drawer
       v-model:visible="previewVisible"
       size="820px"
+      :closeBtn="true"
       :footer="false"
       destroy-on-close
       @close="closeDocPreview"
@@ -525,7 +526,7 @@ const ledgerColumns = computed(() => [
   { colKey: 'owner', title: '知识 Owner', width: 145 },
   { colKey: 'effective_from', title: t('docGovernance.effective'), width: 105 },
   { colKey: 'effective_to', title: t('docGovernance.expiry'), width: 105 },
-  { colKey: 'op', title: t('docGovernance.op'), width: 85 },
+  { colKey: 'op', title: t('docGovernance.op'), width: 85, fixed: 'right' as const },
 ])
 
 const ownerModalVisible = ref(false)
@@ -1067,8 +1068,11 @@ function removeWhitelistEntry(key: string) {
   whitelistRows.value = whitelistRows.value.filter(r => r.key !== key)
 }
 
+const visibilityLoadError = ref(false)
+
 async function loadVisibility() {
   if (!authKb.value) return
+  visibilityLoadError.value = false
   try {
     const [v, g, w] = await Promise.all([
       getVisibility(authKb.value), listGrants(authKb.value), listWhitelist(authKb.value),
@@ -1081,10 +1085,10 @@ async function loadVisibility() {
       subject_id: e.subject_id,
       label: whitelistLabel(e.subject_type, e.subject_id),
     }))
-  } catch {
-    visibility.value = 'dept'
-    checkedDepts.value = []
-    whitelistRows.value = []
+  } catch (e: any) {
+    // 加载失败时保留原状态并禁用保存，严禁清空授权列表后被误点保存覆盖原策略。
+    visibilityLoadError.value = true
+    MessagePlugin.error(e?.message || '加载部门授权配置失败，已禁用保存以防覆盖原策略')
   }
 }
 

@@ -733,13 +733,20 @@ const columns = computed(() => [
   { colKey: 'actions', title: t('tenantMember.columns.operations'), width: 88, align: 'left' },
 ])
 
+function formatDisplayEmail(email?: string) {
+  const mail = (email || '').trim()
+  if (!mail) return ''
+  if (/^wecom\+.*@local\.invalid$/i.test(mail)) return '企微同步账号'
+  return mail
+}
+
 function memberPrimary(row: { username?: string; email?: string }) {
-  return row.username?.trim() || row.email?.trim() || '—'
+  return row.username?.trim() || formatDisplayEmail(row.email) || '—'
 }
 
 function memberSecondary(row: { username?: string; email?: string }) {
   const name = row.username?.trim()
-  const mail = row.email?.trim()
+  const mail = formatDisplayEmail(row.email)
   if (name && mail) return mail
   return ''
 }

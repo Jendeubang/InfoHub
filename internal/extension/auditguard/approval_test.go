@@ -95,3 +95,18 @@ func TestTwoAdminApprovalWorkflowAndSingleUseConsume(t *testing.T) {
 		t.Fatalf("replay consume must fail with ErrTokenAlreadyConsumed, got %v", err)
 	}
 }
+
+func TestTargetsMatchAndCleanPath(t *testing.T) {
+	if op := OperationFor("POST", "/api/v1/system/admin/../admin/users/status"); op != "system.user.status" {
+		t.Fatalf("expected cleaned path to match system.user.status, got %q", op)
+	}
+	if !targetsMatch("system.user.status", "user-a", "user-a") {
+		t.Fatal("exact target should match")
+	}
+	if targetsMatch("system.user.status", "user-a", "user-admin") {
+		t.Fatal("mismatched target (approve A, execute B) must fail")
+	}
+	if !targetsMatch("audit.export", "all", "all-tenants") {
+		t.Fatal("audit.export alias all/all-tenants should match")
+	}
+}

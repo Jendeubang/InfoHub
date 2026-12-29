@@ -117,7 +117,7 @@
     opacity: 0.9;
 }
 
-/* 全局 t-radio-button outline 选中态：填充品牌色（绿底白字） */
+/* 全局 t-radio-button 选中态：填充品牌色仅作用于按钮本体，子标签透明防止内嵌绿块压扁错位 */
 .t-radio-group .t-radio-button {
     border-color: var(--td-component-stroke);
     transition: all 0.2s ease;
@@ -126,18 +126,26 @@
     border-color: var(--td-brand-color);
     color: var(--td-brand-color);
 }
-.t-radio-group .t-radio-button.t-is-checked,
-.t-radio-group .t-radio-button.t-is-checked .t-radio-button__label,
-.t-radio-group .t-radio-button.t-is-checked > span {
+.t-radio-group .t-radio-button.t-is-checked {
     background: var(--td-brand-color);
     border-color: var(--td-brand-color);
     color: var(--td-text-color-anti);
 }
-.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled),
-.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) .t-radio-button__label,
-.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) > span {
+.t-radio-group .t-radio-button.t-is-checked .t-radio-button__label,
+.t-radio-group .t-radio-button.t-is-checked > span {
+    background: transparent;
+    border-color: transparent;
+    color: var(--td-text-color-anti);
+}
+.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) {
     background: var(--td-brand-color-active);
     border-color: var(--td-brand-color-active);
+    color: var(--td-text-color-anti);
+}
+.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) .t-radio-button__label,
+.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) > span {
+    background: transparent;
+    border-color: transparent;
     color: var(--td-text-color-anti);
 }
 .t-radio-group .t-radio-button.t-is-disabled {
@@ -152,11 +160,15 @@
     color: var(--td-text-color-disabled);
 }
 
-.t-radio-group .t-radio-button.t-is-disabled.t-is-checked,
-.t-radio-group .t-radio-button.t-is-disabled.t-is-checked .t-radio-button__label,
-.t-radio-group .t-radio-button.t-is-disabled.t-is-checked > span {
+.t-radio-group .t-radio-button.t-is-disabled.t-is-checked {
     background: var(--td-brand-color-disabled) !important;
     border-color: var(--td-brand-color-disabled) !important;
+    color: var(--td-text-color-anti) !important;
+}
+.t-radio-group .t-radio-button.t-is-disabled.t-is-checked .t-radio-button__label,
+.t-radio-group .t-radio-button.t-is-disabled.t-is-checked > span {
+    background: transparent !important;
+    border-color: transparent !important;
     color: var(--td-text-color-anti) !important;
 }
 

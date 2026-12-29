@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"time"
 
 	"gorm.io/gorm"
@@ -173,13 +174,31 @@ func (s *Store) dbSummary(tenantID uint64, days int) Summary {
 				stat.CostCNY += row.CostCNY
 				summary.ByModel[model] = stat
 			}
+			seenKB := make(map[string]struct{}, len(kbIDs))
+			uniqueKBs := make([]string, 0, len(kbIDs))
 			for _, kb := range kbIDs {
-				stat := summary.ByKB[kb]
-				stat.Traces++
-				stat.PromptTok += row.PromptTokens
-				stat.CompleteTok += row.CompletionTokens
-				stat.CostCNY += row.CostCNY
-				summary.ByKB[kb] = stat
+				if kb == "" {
+					continue
+				}
+				if _, ok := seenKB[kb]; ok {
+					continue
+				}
+				seenKB[kb] = struct{}{}
+				uniqueKBs = append(uniqueKBs, kb)
+			}
+			if len(uniqueKBs) > 0 {
+				share := 1.0 / float64(len(uniqueKBs))
+				splitPrompt := int(math.Round(float64(row.PromptTokens) * share))
+				splitComplete := int(math.Round(float64(row.CompletionTokens) * share))
+				splitCost := row.CostCNY * share
+				for _, kb := range uniqueKBs {
+					stat := summary.ByKB[kb]
+					stat.Traces++
+					stat.PromptTok += splitPrompt
+					stat.CompleteTok += splitComplete
+					stat.CostCNY += splitCost
+					summary.ByKB[kb] = stat
+				}
 			}
 		}
 		return nil

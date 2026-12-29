@@ -123,15 +123,18 @@ func (h *ChunkHandler) ListKnowledgeChunks(c *gin.Context) {
 		return
 	}
 
-	// 校验当前调用者对该文档的部门可见性与生命周期访问权限，防止绕过 /chunks/by-id 守卫翻页读原文。
+	// 校验当前调用者对该文档的部门可见性与生命周期访问权限，防止绕过 /chunks/by-id 守卫翻页读原文（fail-closed）。
 	if guard := GetDocumentGuard(); guard != nil && h.kgService != nil {
 		kg, kgErr := h.kgService.GetKnowledgeByIDOnly(ctx, knowledgeID)
-		if kgErr == nil && kg != nil {
-			if err := guard.Check(ctx, kg.KnowledgeBaseID, kg.ID); err != nil {
-				logger.Warnf(ctx, "[DocumentGuard] list chunks denied: knowledge_id=%s err=%v", knowledgeID, err)
-				c.Error(errors.NewForbiddenError("Permission denied to access chunks of this document"))
-				return
-			}
+		if kgErr != nil || kg == nil {
+			logger.Warnf(ctx, "[DocumentGuard] chunk access knowledge lookup failed (fail-closed): knowledge_id=%s err=%v", knowledgeID, kgErr)
+			c.Error(errors.NewNotFoundError("Knowledge document not found"))
+			return
+		}
+		if err := guard.Check(ctx, kg.KnowledgeBaseID, kg.ID); err != nil {
+			logger.Warnf(ctx, "[DocumentGuard] list chunks denied: knowledge_id=%s err=%v", knowledgeID, err)
+			c.Error(errors.NewForbiddenError("Permission denied to access chunks of this document"))
+			return
 		}
 	}
 
@@ -220,6 +223,12 @@ func (h *ChunkHandler) fetchChunkAndVerifyOwnership(c *gin.Context) (*types.Chun
 	if chunk.KnowledgeID != knowledgeID {
 		logger.Warnf(ctx, "Chunk does not belong to knowledge, knowledge ID: %s, chunk ID: %s", knowledgeID, id)
 		return nil, knowledgeID, errors.NewForbiddenError("No permission to access this chunk")
+	}
+	if guard := GetDocumentGuard(); guard != nil && chunk.KnowledgeID != "" {
+		if err := guard.Check(ctx, chunk.KnowledgeBaseID, chunk.KnowledgeID); err != nil {
+			logger.Warnf(ctx, "[DocumentGuard] chunk operation denied: knowledge_id=%s chunk_id=%s err=%v", knowledgeID, id, err)
+			return nil, knowledgeID, errors.NewForbiddenError("Permission denied to access this chunk")
+		}
 	}
 	return chunk, knowledgeID, nil
 }
@@ -399,6 +408,21 @@ func (h *ChunkHandler) UpsertGeneratedQuestion(c *gin.Context) {
 		c.Error(errors.NewBadRequestError(err.Error()))
 		return
 	}
+	if guard := GetDocumentGuard(); guard != nil {
+		ctx := c.Request.Context()
+		chunk, gErr := h.service.GetChunkByIDOnly(ctx, chunkID)
+		if gErr != nil || chunk == nil {
+			c.Error(errors.NewNotFoundError("Chunk not found"))
+			return
+		}
+		if chunk.KnowledgeID != "" {
+			if err := guard.Check(ctx, chunk.KnowledgeBaseID, chunk.KnowledgeID); err != nil {
+				logger.Warnf(ctx, "[DocumentGuard] upsert generated question denied: chunk_id=%s err=%v", chunkID, err)
+				c.Error(errors.NewForbiddenError("Permission denied to modify this chunk"))
+				return
+			}
+		}
+	}
 	item, err := h.service.UpsertGeneratedQuestion(c.Request.Context(), chunkID, req.QuestionID, req.Question)
 	if err != nil {
 		c.Error(errors.NewBadRequestError(err.Error()))
@@ -412,6 +436,21 @@ func (h *ChunkHandler) RegenerateGeneratedQuestions(c *gin.Context) {
 	if chunkID == "" {
 		c.Error(errors.NewBadRequestError("Chunk ID is required"))
 		return
+	}
+	if guard := GetDocumentGuard(); guard != nil {
+		ctx := c.Request.Context()
+		chunk, gErr := h.service.GetChunkByIDOnly(ctx, chunkID)
+		if gErr != nil || chunk == nil {
+			c.Error(errors.NewNotFoundError("Chunk not found"))
+			return
+		}
+		if chunk.KnowledgeID != "" {
+			if err := guard.Check(ctx, chunk.KnowledgeBaseID, chunk.KnowledgeID); err != nil {
+				logger.Warnf(ctx, "[DocumentGuard] regenerate generated questions denied: chunk_id=%s err=%v", chunkID, err)
+				c.Error(errors.NewForbiddenError("Permission denied to modify this chunk"))
+				return
+			}
+		}
 	}
 	items, err := h.kgService.RegenerateChunkQuestions(c.Request.Context(), chunkID)
 	if err != nil {
@@ -480,15 +519,18 @@ func (h *ChunkHandler) DeleteChunksByKnowledgeID(c *gin.Context) {
 		return
 	}
 
-	// 校验当前调用者对该文档的部门可见性与生命周期访问权限，防止绕过 /chunks/by-id 守卫翻页读原文。
+	// 校验当前调用者对该文档的部门可见性与生命周期访问权限，防止绕过 /chunks/by-id 守卫翻页读原文（fail-closed）。
 	if guard := GetDocumentGuard(); guard != nil && h.kgService != nil {
 		kg, kgErr := h.kgService.GetKnowledgeByIDOnly(ctx, knowledgeID)
-		if kgErr == nil && kg != nil {
-			if err := guard.Check(ctx, kg.KnowledgeBaseID, kg.ID); err != nil {
-				logger.Warnf(ctx, "[DocumentGuard] list chunks denied: knowledge_id=%s err=%v", knowledgeID, err)
-				c.Error(errors.NewForbiddenError("Permission denied to access chunks of this document"))
-				return
-			}
+		if kgErr != nil || kg == nil {
+			logger.Warnf(ctx, "[DocumentGuard] chunk access knowledge lookup failed (fail-closed): knowledge_id=%s err=%v", knowledgeID, kgErr)
+			c.Error(errors.NewNotFoundError("Knowledge document not found"))
+			return
+		}
+		if err := guard.Check(ctx, kg.KnowledgeBaseID, kg.ID); err != nil {
+			logger.Warnf(ctx, "[DocumentGuard] list chunks denied: knowledge_id=%s err=%v", knowledgeID, err)
+			c.Error(errors.NewForbiddenError("Permission denied to access chunks of this document"))
+			return
 		}
 	}
 
@@ -536,6 +578,20 @@ func (h *ChunkHandler) DeleteGeneratedQuestion(c *gin.Context) {
 		logger.Errorf(ctx, "Failed to parse request parameters: %s", secutils.SanitizeForLog(err.Error()))
 		c.Error(errors.NewBadRequestError("Question ID is required"))
 		return
+	}
+	if guard := GetDocumentGuard(); guard != nil {
+		chunk, gErr := h.service.GetChunkByIDOnly(ctx, chunkID)
+		if gErr != nil || chunk == nil {
+			c.Error(errors.NewNotFoundError("Chunk not found"))
+			return
+		}
+		if chunk.KnowledgeID != "" {
+			if err := guard.Check(ctx, chunk.KnowledgeBaseID, chunk.KnowledgeID); err != nil {
+				logger.Warnf(ctx, "[DocumentGuard] delete generated question denied: chunk_id=%s err=%v", chunkID, err)
+				c.Error(errors.NewForbiddenError("Permission denied to modify this chunk"))
+				return
+			}
+		}
 	}
 
 	if err := h.service.DeleteGeneratedQuestion(ctx, chunkID, req.QuestionID); err != nil {

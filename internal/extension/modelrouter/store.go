@@ -229,9 +229,16 @@ func (s *SQLStore) SetDocLevel(ctx context.Context, knowledgeID string, level ty
 	if _, ok := types.ParseSensitivityLevel(string(level)); !ok {
 		return fmt.Errorf("invalid sensitivity level: %q", level)
 	}
-	res := s.db.WithContext(ctx).Table("doc_lifecycle").
-		Where("knowledge_id = ?", knowledgeID).
-		Updates(map[string]any{"sensitivity_level": string(level), "updated_at": time.Now().UTC()})
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	isSysAdmin := types.IsSystemAdminFromContext(ctx)
+	if tenantID == 0 && !isSysAdmin {
+		return fmt.Errorf("tenant_id is required to update document sensitivity")
+	}
+	q := s.db.WithContext(ctx).Table("doc_lifecycle").Where("knowledge_id = ?", knowledgeID)
+	if tenantID > 0 && !isSysAdmin {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	res := q.Updates(map[string]any{"sensitivity_level": string(level), "updated_at": time.Now().UTC()})
 	if res.Error != nil {
 		return res.Error
 	}

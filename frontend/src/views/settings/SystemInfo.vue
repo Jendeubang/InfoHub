@@ -33,11 +33,11 @@
               {{ systemInfo?.version || $t('system.unknown') }}
               <t-tag
                 v-if="systemInfo?.edition"
-                :theme="systemInfo.edition === 'lite' ? 'primary' : 'default'"
+                :theme="systemInfo.edition === 'lite' || systemInfo.edition === 'enterprise' ? 'primary' : 'default'"
                 variant="light"
                 size="small"
                 style="margin-left: 8px;"
-              >{{ systemInfo.edition === 'lite' ? 'Lite' : 'Standard' }}</t-tag>
+              >{{ systemInfo.edition === 'enterprise' ? '企业版' : systemInfo.edition === 'lite' ? '精简版' : '标准版' }}</t-tag>
               <span v-if="systemInfo?.commit_id" class="commit-info">
                 ({{ systemInfo.commit_id }})
               </span>

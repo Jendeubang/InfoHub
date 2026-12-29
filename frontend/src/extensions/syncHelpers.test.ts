@@ -75,6 +75,15 @@ test('form validation: required fields and fixed overwrite policy', () => {
   assert.equal(errors.conflict_policy, 'sync.form.fixedConflictPolicy')
 })
 
+test('form validation: legacy fixed-target mapping with mapping_id exempts requiredKb', () => {
+  const errors = validateMappingForm(validForm({
+    mapping_id: 'map-legacy-1',
+    kb_id: '',
+  }), fake)
+  assert.equal(errors.kb_id, undefined)
+  assert.equal(errors.enableBlocked, undefined)
+})
+
 test('form validation: enabling requires full compliance confirmation', () => {
   const errors = validateMappingForm(validForm({
     compliance: {

@@ -1,8 +1,13 @@
 package auditguard
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
+	"path"
 	"regexp"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -27,17 +32,61 @@ var sensitiveRoutes = []sensitiveRoute{
 }
 
 // OperationFor returns the dual-control operation name for a request path.
-func OperationFor(method, path string) string {
+func OperationFor(method, rawPath string) string {
+	cleanPath := path.Clean("/" + strings.TrimSpace(rawPath))
 	for _, route := range sensitiveRoutes {
-		if route.method == method && route.pattern.MatchString(path) {
+		if route.method == method && route.pattern.MatchString(cleanPath) {
 			return route.operation
 		}
 	}
 	return ""
 }
 
+func extractRequestTarget(c *gin.Context, operation string) string {
+	if operation == "audit.export" {
+		return "all-tenants"
+	}
+	if c.Request == nil || c.Request.Body == nil {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return ""
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return ""
+	}
+	for _, key := range []string{"user_id", "target_id", "target_ref", "email", "id"} {
+		if v, ok := body[key].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func targetsMatch(operation, approvedTarget, requestTarget string) bool {
+	want := strings.TrimSpace(approvedTarget)
+	got := strings.TrimSpace(requestTarget)
+	if want == "" || got == "" {
+		return true
+	}
+	if operation == "audit.export" {
+		norm := func(s string) string {
+			s = strings.ToLower(s)
+			if s == "all" || s == "all-tenants" {
+				return "all-tenants"
+			}
+			return s
+		}
+		return norm(want) == norm(got)
+	}
+	return want == got
+}
+
 // DualApprovalMiddleware blocks sensitive operations unless a valid, unexpired,
-// actor-bound, single-use X-Approval-ID token is present and atomically consumed.
+// actor-bound, target-bound, single-use X-Approval-ID token is present and atomically consumed.
 func DualApprovalMiddleware(store *Store) gin.HandlerFunc {
 	if store == nil {
 		store = NewStore(nil)
@@ -63,6 +112,13 @@ func DualApprovalMiddleware(store *Store) gin.HandlerFunc {
 		if err != nil {
 			logger.Warnf(c.Request.Context(), "[auditguard] invalid approval for %s: %v", operation, err)
 			c.JSON(http.StatusLocked, gin.H{"error": "Invalid or expired approval", "operation": operation})
+			c.Abort()
+			return
+		}
+		reqTarget := extractRequestTarget(c, operation)
+		if !targetsMatch(operation, payload.Target, reqTarget) {
+			logger.Warnf(c.Request.Context(), "[auditguard] target mismatch for %s: approved=%q actual=%q", operation, payload.Target, reqTarget)
+			c.JSON(http.StatusLocked, gin.H{"error": "Approval target mismatch", "operation": operation})
 			c.Abort()
 			return
 		}

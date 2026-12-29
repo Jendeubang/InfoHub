@@ -165,27 +165,45 @@ func NewRouter(params RouterParams) *gin.Engine {
 		c.Next()
 	})
 
-	// CORS 中间件应放在最前面。
-	// 注意：通配符 AllowOrigins 下浏览器会拒绝一切带凭据（cookie）的跨域
-	// 请求（CORS 规范禁止 "*" 与 credentials 组合），因此 AllowCredentials
-	// 实际只对未来改为回显具体 Origin 时才生效；当前认证全部走显式的
-	// Authorization / X-API-Key 头，不依赖 ambient 凭据。若引入 cookie
-	// 认证，必须先把 AllowOrigins 换成受控清单。
-	r.Use(cors.New(cors.Config{
-		AllowOrigins: []string{"*"},
-		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders: []string{
-			"Origin", "Content-Type", "Accept", "Authorization", "X-API-Key", "X-Request-ID", "X-Tenant-ID", "X-Approval-ID",
-			"X-Acting-User-ID", "X-Idempotency-Key",
-			"X-Embed-Session", "X-External-User-ID", "X-External-User-Token", "X-WeKnora-Desktop-Token",
-			// Streamable HTTP MCP clients running in a browser send these on
-			// the /mcp/:endpoint_id surface.
-			"MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", "Mcp-Session-Id", "Last-Event-ID",
+	// CORS 中间件：严禁 AllowOrigins: ["*"] 与 AllowCredentials: true 组合。
+	// - 非 /mcp/ 路径（含 /api/v1/*）：受控白名单 Origin + AllowCredentials: true。
+	// - /mcp/ 路径：仅使用 Authorization / API Key（不依赖 Cookie），允许跨域且强制 AllowCredentials: false。
+	corsAllowedOrigins := parseCORSAllowedOrigins()
+	sharedAllowMethods := []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+	sharedAllowHeaders := []string{
+		"Origin", "Content-Type", "Accept", "Authorization", "X-API-Key", "X-Request-ID", "X-Tenant-ID", "X-Approval-ID",
+		"X-Acting-User-ID", "X-Idempotency-Key",
+		"X-Embed-Session", "X-External-User-ID", "X-External-User-Token", "X-WeKnora-Desktop-Token",
+		// Streamable HTTP MCP clients running in a browser send these on
+		// the /mcp/:endpoint_id surface.
+		"MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", "Mcp-Session-Id", "Last-Event-ID",
+	}
+	sharedExposeHeaders := []string{"Content-Length", "Access-Control-Allow-Origin", "Mcp-Session-Id"}
+	apiCORS := cors.New(cors.Config{
+		AllowOriginFunc: func(origin string) bool {
+			return isAllowedCORSOrigin(origin, corsAllowedOrigins)
 		},
-		ExposeHeaders:    []string{"Content-Length", "Access-Control-Allow-Origin", "Mcp-Session-Id"},
+		AllowMethods:     sharedAllowMethods,
+		AllowHeaders:     sharedAllowHeaders,
+		ExposeHeaders:    sharedExposeHeaders,
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
-	}))
+	})
+	mcpCORS := cors.New(cors.Config{
+		AllowAllOrigins:  true,
+		AllowMethods:     sharedAllowMethods,
+		AllowHeaders:     sharedAllowHeaders,
+		ExposeHeaders:    sharedExposeHeaders,
+		AllowCredentials: false,
+		MaxAge:           12 * time.Hour,
+	})
+	r.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/mcp/") {
+			mcpCORS(c)
+			return
+		}
+		apiCORS(c)
+	})
 
 	// 基础中间件（不需要认证）
 	r.Use(middleware.RequestID())
@@ -551,4 +569,35 @@ func trustedProxies() []string {
 		}
 	}
 	return proxies
+}
+
+func parseCORSAllowedOrigins() map[string]struct{} {
+	allowed := make(map[string]struct{})
+	raw := strings.TrimSpace(os.Getenv("WEKNORA_CORS_ALLOWED_ORIGINS"))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("INFOHUB_CORS_ALLOWED_ORIGINS"))
+	}
+	for _, item := range strings.Split(raw, ",") {
+		o := strings.TrimRight(strings.TrimSpace(item), "/")
+		if o != "" && o != "*" {
+			allowed[strings.ToLower(o)] = struct{}{}
+		}
+	}
+	return allowed
+}
+
+func isAllowedCORSOrigin(origin string, allowed map[string]struct{}) bool {
+	o := strings.ToLower(strings.TrimRight(strings.TrimSpace(origin), "/"))
+	if o == "" {
+		return false
+	}
+	if _, ok := allowed[o]; ok {
+		return true
+	}
+	for _, prefix := range []string{"http://localhost:", "https://localhost:", "http://127.0.0.1:", "https://127.0.0.1:"} {
+		if strings.HasPrefix(o, prefix) {
+			return true
+		}
+	}
+	return o == "http://localhost" || o == "https://localhost" || o == "http://127.0.0.1" || o == "https://127.0.0.1"
 }

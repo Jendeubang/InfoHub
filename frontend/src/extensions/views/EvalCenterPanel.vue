@@ -28,7 +28,7 @@
 
       <t-input
         v-model="runTagLabel"
-        placeholder="本次版本标签（如：v0.1.6-上线验收）"
+        placeholder="本次版本标签（如：v0.1.7-上线验收）"
         style="width: 210px"
       />
 
@@ -140,7 +140,7 @@
         </div>
         <div class="kpi-box">
           <div class="kpi-label">排序质量 (MRR)</div>
-          <div class="kpi-val">{{ activeRun.mrr.toFixed(3) }}</div>
+          <div class="kpi-val">{{ Number(activeRun.mrr || 0).toFixed(3) }}</div>
           <div class="kpi-sub">越接近 1.0 首位命中越准</div>
         </div>
         <div class="kpi-box">
@@ -345,20 +345,21 @@ const runColumns = [
   { colKey: 'refusal_accuracy', title: '拒答准确', width: 85 },
   { colKey: 'delta', title: '回归对比', width: 110 },
   { colKey: 'created_at', title: '时间', width: 150 },
-  { colKey: 'op', title: '操作', width: 80 },
+  { colKey: 'op', title: '操作', width: 80, fixed: 'right' as const },
 ]
 
 function evalModeLabel(mode?: EvalMode | string) {
   return mode === 'hybrid' ? '真实混合向量检索（语义 + 关键词）' : '离线快速词法评测'
 }
 
-function fmtPct(v: number) {
-  return `${(v * 100).toFixed(1)}%`
+function fmtPct(v?: number) {
+  return `${(Number(v || 0) * 100).toFixed(1)}%`
 }
 
-function fmtDelta(v: number) {
-  const p = (v * 100).toFixed(1)
-  return v >= 0 ? `+${p}%` : `${p}%`
+function fmtDelta(v?: number) {
+  const n = Number(v || 0)
+  const p = (n * 100).toFixed(1)
+  return n >= 0 ? `+${p}%` : `${p}%`
 }
 
 function rateClass(v: number) {

@@ -542,14 +542,15 @@ async function saveConfig() {
   }
   saving.value = true
   try {
+    const isWedrive = form.source_type === 'wedrive'
     await upsertWecomSyncConfig({
       id: editingId.value || undefined,
       name: form.name.trim(),
       source_type: form.source_type,
       target_kb_id: form.target_kb_id.trim(),
       sensitivity_level: form.sensitivity_level,
-      space_id: form.space_id.trim(),
-      folder_id: form.folder_id.trim(),
+      space_id: form.source_type === 'meeting' ? '' : form.space_id.trim(),
+      folder_id: isWedrive ? form.folder_id.trim() : '',
       lookback_hours: form.lookback_hours,
       sync_interval_minutes: form.sync_interval_minutes,
       enabled: form.enabled,

@@ -72,3 +72,25 @@ func ReadRefreshTokenCookie(c *gin.Context) string {
 	}
 	return strings.TrimSpace(val)
 }
+
+// shouldExposeRefreshTokenInBody 仅向显式非浏览器客户端或旧版 JSON body 刷新请求
+// 返回明文 refresh_token；普通 Web 浏览器统一由 HttpOnly Cookie 托管，防止 XSS 窃取。
+func shouldExposeRefreshTokenInBody(c *gin.Context, usedLegacyBodyToken bool) bool {
+	if usedLegacyBodyToken {
+		return true
+	}
+	if c == nil || c.Request == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(c.GetHeader("X-Client-Type"))) {
+	case "cli", "desktop", "native", "api":
+		return true
+	}
+	if c.GetHeader("Origin") == "" && c.GetHeader("Sec-Fetch-Site") == "" {
+		ua := strings.ToLower(c.GetHeader("User-Agent"))
+		if strings.Contains(ua, "weknora-cli") || strings.Contains(ua, "infohub-cli") || strings.Contains(ua, "go-http-client") {
+			return true
+		}
+	}
+	return false
+}

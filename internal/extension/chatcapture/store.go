@@ -77,6 +77,17 @@ func (s *Store) UpsertGroupConfig(ctx context.Context, cfg *GroupConfig) error {
 	if s.db == nil {
 		return fmt.Errorf("chatcapture: nil database")
 	}
+	// 防止跨租户覆写已有群策略（现有单主键 chat_id 表平滑防劫持）。
+	if cfg.TenantID > 0 && strings.TrimSpace(cfg.ChatID) != "" {
+		var existing GroupConfig
+		err := s.db.WithContext(ctx).Where("chat_id = ?", strings.TrimSpace(cfg.ChatID)).First(&existing).Error
+		if err == nil && existing.TenantID > 0 && existing.TenantID != cfg.TenantID {
+			return fmt.Errorf("chatcapture: forbidden to overwrite group config owned by another tenant")
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
 	cfg.UpdatedAt = time.Now().UTC()
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "chat_id"}},

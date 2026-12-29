@@ -240,6 +240,10 @@ func (s *KnowledgeAutoTagService) Handle(ctx context.Context, task *asynq.Task) 
 		s.tracker().FailSpan(ctx, span, "AUTO_TAG_MODEL_LOAD_FAILED", err.Error(), err)
 		return fmt.Errorf("get auto tag model: %w", err)
 	}
+	if isManagedPlaceholderChatModel(chatModel) {
+		logger.Debugf(ctx, "[AutoTag] Skip placeholder model %s for knowledge %s", modelID, payload.KnowledgeID)
+		return skip("placeholder_model", nil)
+	}
 	response, err := classifyExistingTags(ctx, chatModel, tags, content, config.MaxTags)
 	if err != nil {
 		s.tracker().FailSpan(ctx, span, "AUTO_TAG_MODEL_CALL_FAILED", err.Error(), err)

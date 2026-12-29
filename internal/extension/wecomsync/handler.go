@@ -13,8 +13,9 @@ import (
 )
 
 type Handler struct {
-	service *Service
-	store   *Store
+	service            *Service
+	store              *Store
+	skipBaseValidation bool // 仅用于同包 httptest 端到端单测，禁止通过配置或环境变量开启
 }
 
 func NewHandler(service *Service, store *Store) *Handler {
@@ -179,6 +180,12 @@ func (h *Handler) UpsertWemeetCredential(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		writeErr(c, http.StatusBadRequest, "invalid credential: "+err.Error())
 		return
+	}
+	if !h.skipBaseValidation {
+		if err := ValidateWemeetAPIBase(req.APIBase); err != nil {
+			writeErr(c, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	actor, _ := types.UserIDFromContext(ctx)
 	if _, err := h.store.UpsertWemeetCredential(ctx, &WemeetCredential{

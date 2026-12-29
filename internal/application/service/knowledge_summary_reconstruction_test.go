@@ -244,3 +244,10 @@ func TestGetSummarySkipsWorkbuddyManagedPlaceholder(t *testing.T) {
 	require.NotNil(t, result)
 	require.Equal(t, body, result.Summary)
 }
+
+func TestIsManagedPlaceholderChatModel(t *testing.T) {
+	require.False(t, isManagedPlaceholderChatModel(nil))
+	require.True(t, isManagedPlaceholderChatModel(&panicOnChatManagedModel{name: "workbuddy-managed"}))
+	require.True(t, isManagedPlaceholderChatModel(&panicOnChatManagedModel{name: "WorkBuddy-Managed:default"}))
+	require.False(t, isManagedPlaceholderChatModel(&panicOnChatManagedModel{name: "qwen2.5:7b"}))
+}

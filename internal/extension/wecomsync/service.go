@@ -23,6 +23,7 @@ type Service struct {
 	knowledge           interfaces.KnowledgeService
 	provider            WorkspaceProvider
 	wemeetClientFactory func(cred WemeetCredential) *WemeetClient
+	skipBaseValidation  bool // 仅用于同包 httptest 端到端单测，禁止通过配置或环境变量开启
 }
 
 func NewService(store *Store, knowledge interfaces.KnowledgeService, provider WorkspaceProvider) *Service {
@@ -406,7 +407,17 @@ func (s *Service) TestWemeetConnection(ctx context.Context, tenantID uint64, ove
 			effective.OperatorIDType = override.OperatorIDType
 		}
 		if v := strings.TrimSpace(override.APIBase); v != "" {
+			if !s.skipBaseValidation {
+				if err := ValidateWemeetAPIBase(v); err != nil {
+					return nil, err
+				}
+			}
 			effective.APIBase = v
+		}
+	}
+	if !s.skipBaseValidation {
+		if err := ValidateWemeetAPIBase(effective.EffectiveAPIBase()); err != nil {
+			return nil, err
 		}
 	}
 	if !effective.IsReady() {

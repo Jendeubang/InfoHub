@@ -3860,6 +3860,7 @@ let graphAnimFrame = 0
 let refreshGraphLabels = () => {}
 let graphEdgeMarkersVisible = true
 let disposeGraphPanZoom = () => {}
+const activeGraphDragCleanups = new Set<() => void>()
 // Shared timer for debouncing node mouseleave -> mouseenter transitions.
 // Prevents flickering when the pointer quickly moves between adjacent nodes.
 let graphHoverLeaveTimer: ReturnType<typeof setTimeout> | null = null
@@ -4657,9 +4658,21 @@ function setupDrag(
     g.querySelector('.node-circle')?.setAttribute('stroke-width', '1.5')
     window.removeEventListener('mousemove', onMove)
     window.removeEventListener('mouseup', onEnd)
+    activeGraphDragCleanups.delete(cleanup)
   }
 
-  g.addEventListener('mousedown', onStart)
+  function cleanup() {
+    dragging = false
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onEnd)
+  }
+
+  const origOnStart = onStart
+  void origOnStart
+  g.addEventListener('mousedown', (e: MouseEvent) => {
+    activeGraphDragCleanups.add(cleanup)
+    onStart(e)
+  })
   g.addEventListener('click', e => {
     if (moved) { e.preventDefault(); e.stopImmediatePropagation(); moved = false }
   }, true)
@@ -5221,6 +5234,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposeGraphPanZoom()
+  for (const cleanup of activeGraphDragCleanups) cleanup()
+  activeGraphDragCleanups.clear()
   if (statsTimer) {
     clearInterval(statsTimer)
   }

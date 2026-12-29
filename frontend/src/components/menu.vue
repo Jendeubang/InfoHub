@@ -426,7 +426,7 @@ const isBatchIndeterminate = computed(() =>
 )
 
 const batchDisplayCount = computed(() =>
-    isAllBatchSelected.value ? total.value : batchSelectedIds.value.length
+    batchSelectedIds.value.length
 )
 
 // 是否可以访问所有空间
@@ -663,14 +663,11 @@ const toggleBatchSelectAll = (checked: boolean) => {
 const handleInlineBatchDelete = () => {
     if (batchDeleting.value || batchSelectedIds.value.length === 0) return;
     const selectedIds = [...batchSelectedIds.value];
-    const isDeleteAll = isAllBatchSelected.value;
-    const displayCount = batchDisplayCount.value;
+    const displayCount = selectedIds.length;
     let submitted = false;
     const confirmDialog = DialogPlugin.confirm({
         header: t('batchManage.deleteConfirmTitle'),
-        body: isDeleteAll
-            ? t('batchManage.deleteAllConfirmBody') || t('batchManage.deleteConfirmBody', { count: displayCount })
-            : t('batchManage.deleteConfirmBody', { count: displayCount }),
+        body: t('batchManage.deleteConfirmBody', { count: displayCount }),
         confirmBtn: { content: t('batchManage.delete'), theme: 'danger' as const },
         cancelBtn: t('batchManage.cancel'),
         theme: 'warning',
@@ -690,22 +687,16 @@ const handleInlineBatchDelete = () => {
                     closeBtn: false,
                     cancelBtn: { content: t('batchManage.cancel'), disabled: true },
                 });
-                const res = isDeleteAll
-                    ? await deleteAllSessions()
-                    : await batchDelSessions(selectedIds);
+                // 仅按当前已勾选的会话 ID 执行批量删除，禁止因“当前页全选”误触发全库清空。
+                const res = await batchDelSessions(selectedIds);
                 if (res && res.success === true) {
-                    if (isDeleteAll) {
-                        usemenuStore.clearMenuArr();
-                        total.value = 0;
-                        await getMessageList();
-                    } else {
-                        let next = sessionBuckets.value;
-                        for (const id of selectedIds) next = removeSessionFromBuckets(next, id);
-                        sessionBuckets.value = next;
-                        syncMenuStoreFromBuckets();
-                    }
+                    let next = sessionBuckets.value;
+                    for (const id of selectedIds) next = removeSessionFromBuckets(next, id);
+                    sessionBuckets.value = next;
+                    total.value = Math.max(0, total.value - selectedIds.length);
+                    syncMenuStoreFromBuckets();
                     const currentChatId = route.params.chatid as string;
-                    if (currentChatId && (isDeleteAll || selectedIds.includes(currentChatId)))
+                    if (currentChatId && selectedIds.includes(currentChatId))
                         router.push('/platform/creatChat');
                     batchSelectedIds.value = [];
                     batchMode.value = false;

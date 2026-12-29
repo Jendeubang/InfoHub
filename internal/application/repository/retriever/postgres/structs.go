@@ -90,6 +90,10 @@ func toDBVectorEmbedding(indexInfo *types.IndexInfo, additionalParams map[string
 
 // fromDBVectorEmbeddingWithScore converts pgVectorWithScore to IndexWithScore domain model
 func fromDBVectorEmbeddingWithScore(embedding *pgVectorWithScore, matchType types.MatchType) *types.IndexWithScore {
+	var vectorScore float64
+	if matchType == types.MatchTypeEmbedding {
+		vectorScore = embedding.Score
+	}
 	return &types.IndexWithScore{
 		ID:              strconv.FormatInt(int64(embedding.ID), 10),
 		SourceID:        embedding.SourceID,
@@ -100,6 +104,7 @@ func fromDBVectorEmbeddingWithScore(embedding *pgVectorWithScore, matchType type
 		TagID:           embedding.TagID,
 		Content:         embedding.Content,
 		Score:           embedding.Score,
+		VectorScore:     vectorScore,
 		MatchType:       matchType,
 	}
 }

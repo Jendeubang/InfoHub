@@ -100,6 +100,9 @@ func sortByScoreDesc(a, b *types.IndexWithScore) int {
 func deduplicateByScore(results []*types.IndexWithScore) []*types.IndexWithScore {
 	chunkInfoMap := make(map[string]*types.IndexWithScore, len(results))
 	for _, r := range results {
+		if r.MatchType == types.MatchTypeEmbedding && r.VectorScore == 0 {
+			r.VectorScore = r.Score
+		}
 		if existing, exists := chunkInfoMap[r.ChunkID]; !exists || r.Score > existing.Score {
 			chunkInfoMap[r.ChunkID] = r
 		}
@@ -179,8 +182,17 @@ func fuseWithRRF(
 	keywordRanks := bestRanks(keywordLists)
 
 	// Collect all unique chunks — prefer vector result's metadata for each chunk
+	// and preserve the highest raw vector similarity score for semantic anchoring.
 	chunkInfoMap := make(map[string]*types.IndexWithScore)
+	bestVectorScores := make(map[string]float64)
 	for _, r := range flattenLists(vectorLists) {
+		vScore := r.VectorScore
+		if vScore == 0 {
+			vScore = r.Score
+		}
+		if prev, ok := bestVectorScores[r.ChunkID]; !ok || vScore > prev {
+			bestVectorScores[r.ChunkID] = vScore
+		}
 		if existing, exists := chunkInfoMap[r.ChunkID]; !exists || r.Score > existing.Score {
 			chunkInfoMap[r.ChunkID] = r
 		}
@@ -200,6 +212,11 @@ func fuseWithRRF(
 		}
 		if rank, ok := keywordRanks[chunkID]; ok {
 			rrfScore += keywordWeight / float64(rrfK+rank)
+		}
+		if vScore, ok := bestVectorScores[chunkID]; ok {
+			info.VectorScore = vScore
+		} else {
+			info.VectorScore = 0
 		}
 		info.Score = rrfScore / maxRRF
 		result = append(result, info)

@@ -52,11 +52,28 @@ func (r *SQLMCPEndpointUserResolver) ResolveBoundUser(ctx context.Context, tenan
 		if !user.IsActive || strings.EqualFold(string(user.Status), string(types.UserStatusDisabled)) {
 			return nil, ErrMCPBoundUserDisabled
 		}
+		if tenantID > 0 {
+			if r.db.Migrator().HasTable("tenant_members") {
+				var memberCnt int64
+				if mErr := r.db.WithContext(ctx).Table("tenant_members").
+					Where("tenant_id = ? AND user_id = ? AND deleted_at IS NULL", tenantID, user.ID).
+					Count(&memberCnt).Error; mErr != nil {
+					return nil, mErr
+				}
+				if memberCnt == 0 && user.TenantID != tenantID {
+					return nil, ErrMCPBoundUserNotFound
+				}
+			} else if user.TenantID != 0 && user.TenantID != tenantID {
+				return nil, ErrMCPBoundUserNotFound
+			}
+		}
 		if r.db.Migrator().HasTable("wecom_user") {
 			var disabledCnt int64
-			_ = r.db.WithContext(ctx).Table("wecom_user").
+			if wcErr := r.db.WithContext(ctx).Table("wecom_user").
 				Where("local_user_id = ? AND status != ? AND deleted_at IS NULL", user.ID, "active").
-				Count(&disabledCnt).Error
+				Count(&disabledCnt).Error; wcErr != nil {
+				return nil, wcErr
+			}
 			if disabledCnt > 0 {
 				return nil, ErrMCPBoundUserDisabled
 			}

@@ -237,24 +237,45 @@ export default defineConfig(({ mode }) => {
           return 'assets/[name]-[hash].js'
         },
         manualChunks(id) {
-          if (!id.includes('node_modules')) return
+          const nid = id.replace(/\\/g, '/')
+          if (nid.includes('commonjsHelpers')) return 'vendor-utils'
+          if (!nid.includes('/node_modules/')) return
           if (
-            id.includes('/vue/')
-            || id.includes('/@vue/')
-            || id.includes('/vue-router/')
-            || id.includes('/pinia/')
-            || id.includes('/vue-i18n/')
-            || id.includes('/@intlify/')
+            nid.includes('/node_modules/vue/')
+            || nid.includes('/node_modules/@vue/')
+            || nid.includes('/node_modules/vue-router/')
+            || nid.includes('/node_modules/pinia/')
+            || nid.includes('/node_modules/vue-i18n/')
+            || nid.includes('/node_modules/@intlify/')
           ) {
             return 'vendor-vue'
           }
-          if (id.includes('mermaid') || id.includes('/dagre') || id.includes('cytoscape')) {
+          // 将公共基础工具独立拆包，避免 Rollup 将其并入 mermaid/highlight 大包导致登录页静态预加载。
+          if (
+            nid.includes('/node_modules/dayjs/')
+            || nid.includes('/node_modules/lodash-es/')
+            || nid.includes('/node_modules/lodash/')
+            || nid.includes('/node_modules/axios/')
+          ) {
+            return 'vendor-utils'
+          }
+          if (
+            nid.includes('/node_modules/mermaid/')
+            || nid.includes('/node_modules/@mermaid-js/')
+            || nid.includes('/node_modules/dagre')
+            || nid.includes('/node_modules/cytoscape')
+            || nid.includes('/node_modules/elkjs/')
+            || nid.includes('/node_modules/d3-')
+          ) {
             return 'vendor-mermaid'
           }
-          if (id.includes('marked') || id.includes('katex')) {
+          if (
+            nid.includes('/node_modules/marked/')
+            || nid.includes('/node_modules/katex/')
+          ) {
             return 'vendor-markdown'
           }
-          if (id.includes('highlight.js')) {
+          if (nid.includes('/node_modules/highlight.js/')) {
             return 'vendor-highlight'
           }
           // 不再把整个 tdesign-vue-next 强行塞进单一 1.3MB 大包，

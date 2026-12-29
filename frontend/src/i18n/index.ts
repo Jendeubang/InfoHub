@@ -1,6 +1,7 @@
 import { watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { isEmbedPage } from '../utils/authRefresh.ts'
+import { getAccessToken } from '../utils/storageKeys.ts'
 import { pluralRules } from './pluralizationRules.ts'
 import { BUILT_IN_DEFAULT } from './resolveDefaultLocale.ts'
 
@@ -42,7 +43,11 @@ function isEmbedSurface(): boolean {
 function isAuthEntryPath(): boolean {
   if (typeof window === 'undefined') return false
   const p = window.location.pathname || ''
-  return p === '/login' || p === '/register' || p.endsWith('/login') || p.endsWith('/register')
+  if (p === '/login' || p === '/register' || p.endsWith('/login') || p.endsWith('/register')) {
+    return true
+  }
+  // 根路径未持有内存访问令牌时先按轻量认证包启动，待鉴权通过后再按需加载完整中文包。
+  return (p === '/' || p === '') && !getAccessToken()
 }
 
 const i18n = createI18n({

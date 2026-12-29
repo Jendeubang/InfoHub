@@ -438,6 +438,11 @@ func (s *wikiIngestService) ProcessWikiIngest(ctx context.Context, t *asynq.Task
 		}
 		return fmt.Errorf("wiki ingest: get chat model: %w", err)
 	}
+	if isManagedPlaceholderChatModel(chatModel) {
+		exitStatus = "placeholder_synthesis_model"
+		logger.Debugf(ctx, "wiki ingest: skip placeholder synthesis model %s for KB %s", synthesisModelID, kb.ID)
+		return s.releaseIngestForUnavailableWiki(ctx, kb.ID, "placeholder synthesis model "+synthesisModelID+" skipped")
+	}
 
 	// Resolve per-KB tunables once. WikiConfig.IngestBatchSize /
 	// IngestMapParallel / IngestReduceParallel let operators on
@@ -1277,6 +1282,8 @@ func (s *wikiIngestService) ProcessWikiFinalize(ctx context.Context, t *asynq.Ta
 		chatModel, mErr := s.modelService.GetChatModel(ctx, synthesisModelID)
 		if mErr != nil {
 			logger.Warnf(ctx, "wiki finalize: get chat model failed: %v", mErr)
+		} else if isManagedPlaceholderChatModel(chatModel) {
+			logger.Debugf(ctx, "wiki finalize: skip placeholder synthesis model %s", synthesisModelID)
 		} else if err := s.rebuildIndexPage(ctx, chatModel, payload, changeDesc.String(), lang,
 			batchCtx.ContentInstructions); err != nil {
 			logger.Warnf(ctx, "wiki finalize: rebuild index failed: %v", err)

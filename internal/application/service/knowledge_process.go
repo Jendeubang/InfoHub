@@ -2256,6 +2256,11 @@ func (s *knowledgeService) processQuestionGenerationForKnowledge(ctx context.Con
 		logger.Errorf(ctx, "Failed to get chat model: %v", err)
 		return fmt.Errorf("failed to get chat model: %w", err)
 	}
+	if isManagedPlaceholderChatModel(chatModel) {
+		exitStatus = "placeholder_model_skipped"
+		logger.Debugf(ctx, "Question generation: skip placeholder model %s for knowledge %s", questionModelID, payload.KnowledgeID)
+		return nil
+	}
 	resolvedModelID = questionModelID
 
 	// Initialize embedding model and retrieval engine
@@ -2585,6 +2590,11 @@ func (s *knowledgeService) processQuestionGenerationForChunks(ctx context.Contex
 		exitStatus = "get_chat_model_failed"
 		logger.Errorf(ctx, "Failed to get chat model: %v", err)
 		return fmt.Errorf("failed to get chat model: %w", err)
+	}
+	if isManagedPlaceholderChatModel(chatModel) {
+		exitStatus = "placeholder_model_skipped"
+		logger.Debugf(ctx, "Question generation batch: skip placeholder model %s", questionModelID)
+		return nil
 	}
 	resolvedModelID = questionModelID
 
@@ -2932,6 +2942,10 @@ func (s *knowledgeService) RegenerateChunkQuestions(
 	chatModel, err := s.modelService.GetChatModel(ctx, questionModelID)
 	if err != nil {
 		return nil, err
+	}
+	if isManagedPlaceholderChatModel(chatModel) {
+		logger.Debugf(ctx, "RegenerateChunkQuestions: skip placeholder model %s", questionModelID)
+		return nil, nil
 	}
 	resolveNeighbor := func(id string) string {
 		if id == "" {

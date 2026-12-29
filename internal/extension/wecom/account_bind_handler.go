@@ -190,12 +190,28 @@ func (h *DepartmentsHandler) SaveAccountBinding(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	isSysAdmin := types.IsSystemAdminFromContext(ctx)
 	localID := strings.TrimSpace(body.LocalUserID)
 	wecomUID := strings.TrimSpace(body.WecomUserID)
 
 	if !h.db.Migrator().HasTable("wecom_user") {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "尚未同步企微通讯录"})
 		return
+	}
+	// 非系统管理员必须校验目标本地账号属于当前租户成员，严禁跨租户劫持绑定。
+	if !isSysAdmin && tenantID > 0 && h.db.Migrator().HasTable("tenant_members") {
+		var memberCnt int64
+		if err := h.db.WithContext(ctx).Table("tenant_members").
+			Where("tenant_id = ? AND user_id = ?", tenantID, localID).
+			Count(&memberCnt).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+			return
+		}
+		if memberCnt == 0 {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "目标本地账号不属于当前租户，无权绑定"})
+			return
+		}
 	}
 
 	now := time.Now().UTC()
@@ -210,20 +226,33 @@ func (h *DepartmentsHandler) SaveAccountBinding(c *gin.Context) {
 		if wecomUID == "" {
 			return nil
 		}
-		// 2. 校验目标企微成员存在
+		// 2. 校验目标企微成员存在，且不得被普通租户管理员抢绑他人已绑定的真实账号
 		var target struct {
-			ID     string `gorm:"column:id"`
-			Name   string `gorm:"column:name"`
-			Status string `gorm:"column:status"`
+			ID          string  `gorm:"column:id"`
+			Name        string  `gorm:"column:name"`
+			Status      string  `gorm:"column:status"`
+			LocalUserID *string `gorm:"column:local_user_id"`
 		}
 		if e := tx.Table("wecom_user").
-			Select("id, name, status").
+			Select("id, name, status, local_user_id").
 			Where("userid = ? AND deleted_at IS NULL", wecomUID).
 			Limit(1).Scan(&target).Error; e != nil {
 			return e
 		}
 		if target.ID == "" {
 			return fmt.Errorf("未找到企微成员: %s", wecomUID)
+		}
+		if !isSysAdmin && target.LocalUserID != nil {
+			existingLocal := strings.TrimSpace(*target.LocalUserID)
+			if existingLocal != "" && existingLocal != localID && tx.Migrator().HasTable("users") {
+				var existingEmail string
+				_ = tx.Table("users").Where("id = ?", existingLocal).Limit(1).Pluck("email", &existingEmail).Error
+				isPlaceholder := strings.HasPrefix(strings.ToLower(strings.TrimSpace(existingEmail)), "wecom+") &&
+					strings.HasSuffix(strings.ToLower(strings.TrimSpace(existingEmail)), "@local.invalid")
+				if !isPlaceholder {
+					return fmt.Errorf("该企微成员已绑定其他真实账号，请联系系统管理员先解绑")
+				}
+			}
 		}
 		boundName = target.Name
 		// 3. 将目标企微成员绑定到该本地账号（若原指向自动占位号，直接换绑到真实账号）
