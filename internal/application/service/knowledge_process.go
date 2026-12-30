@@ -492,6 +492,46 @@ func (s *knowledgeService) collectObsoleteChunkImageURLs(
 	return obsolete
 }
 
+// attachPreExtractedGalleryImage attaches pre-saved image metadata (e.g. from
+// WeCom chat image capture) onto the document's primary text chunk so the
+// chunk_images trigger projects it straight into the gallery without requiring VLM.
+func attachPreExtractedGalleryImage(knowledge *types.Knowledge, chunks []*types.Chunk) {
+	if knowledge == nil || len(chunks) == 0 {
+		return
+	}
+	meta := knowledge.GetMetadata()
+	imgURL := strings.TrimSpace(meta["gallery_image_url"])
+	if imgURL == "" {
+		return
+	}
+	for _, ch := range chunks {
+		if ch != nil && strings.HasPrefix(strings.TrimSpace(ch.ImageInfo), "[") {
+			return
+		}
+	}
+	target := chunks[0]
+	for _, ch := range chunks {
+		if ch != nil && ch.ChunkType == types.ChunkTypeText {
+			target = ch
+			break
+		}
+	}
+	if target == nil {
+		return
+	}
+	payload, err := json.Marshal([]types.ImageInfo{{
+		SHA256:      strings.TrimSpace(meta["gallery_image_sha256"]),
+		URL:         imgURL,
+		OriginalURL: imgURL,
+		Caption:     strings.TrimSpace(meta["gallery_image_caption"]),
+		OCRText:     meta["gallery_image_ocr_text"],
+	}})
+	if err != nil {
+		return
+	}
+	target.ImageInfo = string(payload)
+}
+
 func (s *knowledgeService) failKnowledgeAfterSwapCleanup(
 	ctx context.Context,
 	tenantInfo *types.Tenant,
@@ -836,6 +876,7 @@ func (s *knowledgeService) processChunks(ctx context.Context,
 	// Save chunks to database — ALWAYS, regardless of indexing strategy.
 	// Chunks are needed for wiki generation, graph extraction, and summary generation
 	// even when vector/keyword indexing is disabled.
+	attachPreExtractedGalleryImage(knowledge, insertChunks)
 	s.beginStage(ctx, knowledge.ID, types.StageChunking, types.JSONMap{
 		"chunks_planned": len(insertChunks),
 	})

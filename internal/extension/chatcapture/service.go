@@ -64,12 +64,14 @@ type WindowSummarizer interface {
 }
 
 type Service struct {
-	store         *Store
-	knowledge     interfaces.KnowledgeService
-	source        SourceProvider
-	config        Config
-	summarizer    WindowSummarizer
-	textExtractor AttachmentTextExtractor
+	store           *Store
+	knowledge       interfaces.KnowledgeService
+	source          SourceProvider
+	config          Config
+	summarizer      WindowSummarizer
+	textExtractor   AttachmentTextExtractor
+	fileSvc         interfaces.FileService
+	resourceCatalog interfaces.ResourceCatalog
 }
 
 func NewService(store *Store, knowledge interfaces.KnowledgeService, source SourceProvider, cfg Config) *Service {
@@ -82,6 +84,12 @@ func NewService(store *Store, knowledge interfaces.KnowledgeService, source Sour
 // SetSummarizer 注入支持混合部署密级路由的总结器（可选；未注入时退化为确定性结构化摘要）。
 func (s *Service) SetSummarizer(sum WindowSummarizer) {
 	s.summarizer = sum
+}
+
+// SetGalleryStorage 注入文件存储与资源目录，用于将群聊图片同步落盘并投影至知识库画廊。
+func (s *Service) SetGalleryStorage(fileSvc interfaces.FileService, catalog interfaces.ResourceCatalog) {
+	s.fileSvc = fileSvc
+	s.resourceCatalog = catalog
 }
 
 // Store 返回底层持久化存储，供 MCP 群聊精确时间段查询复用。
