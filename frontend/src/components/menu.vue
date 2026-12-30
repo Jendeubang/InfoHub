@@ -2055,9 +2055,9 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 }
 </style>
 <style lang="less">
-// Dark mode: invert dark logo to light
+// Dark mode: keep colored brand mark colors unchanged
 html[theme-mode="dark"] .aside_box .logo_box .logo {
-    filter: invert(1) hue-rotate(180deg);
+    filter: none;
 }
 
 // Dark mode: 滚动条在深色背景下需要更亮的颜色才看得见
