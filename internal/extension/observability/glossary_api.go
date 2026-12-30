@@ -97,8 +97,8 @@ func (h *Handler) DeleteGlossaryTerm(c *gin.Context) {
 		return
 	}
 	termID := strings.TrimSpace(c.Param("id"))
-	if termID == "" || strings.HasPrefix(termID, "builtin-") {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "内置词条不可删除，可通过同名新增覆盖"})
+	if termID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "词条 ID 不能为空"})
 		return
 	}
 	store := h.glossaryStore()

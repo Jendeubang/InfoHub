@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +15,10 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-const glossaryCacheTTL = 60 * time.Second
+const (
+	glossaryCacheTTL        = 60 * time.Second
+	suppressedAliasSentinel = "__DISABLED__"
+)
 
 // TermRecord 是管理台与持久化层使用的词条记录。
 type TermRecord struct {
@@ -85,31 +89,72 @@ func (s *Store) InvalidateCache(tenantID uint64) {
 	delete(s.cache, tenantID)
 }
 
-// ListCustom 返回某租户在数据库中配置的自定义词条。
-func (s *Store) ListCustom(ctx context.Context, tenantID uint64) ([]TermRecord, error) {
+type tenantTermRow struct {
+	ID          string    `gorm:"column:id"`
+	TenantID    uint64    `gorm:"column:tenant_id"`
+	Canonical   string    `gorm:"column:canonical"`
+	AliasesJSON string    `gorm:"column:aliases_json"`
+	UpdatedAt   time.Time `gorm:"column:updated_at"`
+}
+
+func isSuppressedAliases(aliases []string) bool {
+	return len(aliases) == 1 && strings.TrimSpace(aliases[0]) == suppressedAliasSentinel
+}
+
+func builtinEntryByID(id string) (Entry, int, bool) {
+	if !strings.HasPrefix(id, "builtin-") {
+		return Entry{}, 0, false
+	}
+	idx, err := strconv.Atoi(strings.TrimPrefix(id, "builtin-"))
+	if err != nil || idx < 1 || idx > len(DefaultDictionary) {
+		return Entry{}, 0, false
+	}
+	return DefaultDictionary[idx-1], idx, true
+}
+
+func isBuiltinCanonical(canonical string) bool {
+	canonLower := strings.ToLower(strings.TrimSpace(canonical))
+	if canonLower == "" {
+		return false
+	}
+	for _, e := range DefaultDictionary {
+		if strings.ToLower(strings.TrimSpace(e.Canonical)) == canonLower {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) listTenantRows(ctx context.Context, tenantID uint64) ([]tenantTermRow, error) {
 	if s == nil || s.db == nil || tenantID == 0 {
-		return []TermRecord{}, nil
+		return []tenantTermRow{}, nil
 	}
 	if err := s.ensureTable(ctx); err != nil {
 		return nil, err
 	}
-	var rows []struct {
-		ID          string    `gorm:"column:id"`
-		TenantID    uint64    `gorm:"column:tenant_id"`
-		Canonical   string    `gorm:"column:canonical"`
-		AliasesJSON string    `gorm:"column:aliases_json"`
-		UpdatedAt   time.Time `gorm:"column:updated_at"`
-	}
+	var rows []tenantTermRow
 	if err := s.db.WithContext(ctx).Table("tenant_glossary_terms").
 		Where("tenant_id = ?", tenantID).
 		Order("updated_at DESC").
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
+	return rows, nil
+}
+
+// ListCustom 返回某租户在数据库中配置的有效自定义词条（过滤已删除的内置墓碑记录）。
+func (s *Store) ListCustom(ctx context.Context, tenantID uint64) ([]TermRecord, error) {
+	rows, err := s.listTenantRows(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]TermRecord, 0, len(rows))
 	for _, r := range rows {
 		var aliases []string
 		_ = json.Unmarshal([]byte(r.AliasesJSON), &aliases)
+		if isSuppressedAliases(aliases) {
+			continue
+		}
 		out = append(out, TermRecord{
 			ID:        r.ID,
 			TenantID:  r.TenantID,
@@ -122,17 +167,29 @@ func (s *Store) ListCustom(ctx context.Context, tenantID uint64) ([]TermRecord, 
 	return out, nil
 }
 
-// ListEffective 返回某租户合并后的生效词条（自定义词条优先覆盖同规范词的内置词条）。
+// ListEffective 返回某租户合并后的生效词条（自定义词条优先覆盖，墓碑记录屏蔽同规范词的内置词条）。
 func (s *Store) ListEffective(ctx context.Context, tenantID uint64) ([]TermRecord, error) {
-	custom, err := s.ListCustom(ctx, tenantID)
+	rows, err := s.listTenantRows(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	overrideSet := make(map[string]struct{}, len(custom))
-	out := make([]TermRecord, 0, len(DefaultDictionary)+len(custom))
-	for _, rec := range custom {
-		overrideSet[strings.ToLower(strings.TrimSpace(rec.Canonical))] = struct{}{}
-		out = append(out, rec)
+	overrideSet := make(map[string]struct{}, len(rows))
+	out := make([]TermRecord, 0, len(DefaultDictionary)+len(rows))
+	for _, r := range rows {
+		overrideSet[strings.ToLower(strings.TrimSpace(r.Canonical))] = struct{}{}
+		var aliases []string
+		_ = json.Unmarshal([]byte(r.AliasesJSON), &aliases)
+		if isSuppressedAliases(aliases) {
+			continue
+		}
+		out = append(out, TermRecord{
+			ID:        r.ID,
+			TenantID:  r.TenantID,
+			Canonical: r.Canonical,
+			Aliases:   normalizeAliases(r.Canonical, aliases),
+			Builtin:   false,
+			UpdatedAt: r.UpdatedAt,
+		})
 	}
 	for i, e := range DefaultDictionary {
 		if _, overridden := overrideSet[strings.ToLower(strings.TrimSpace(e.Canonical))]; overridden {
@@ -247,16 +304,84 @@ func (s *Store) Upsert(ctx context.Context, tenantID uint64, id, canonical strin
 	}, nil
 }
 
-// Delete 删除一条租户自定义词条。
+func (s *Store) upsertSuppressed(ctx context.Context, tenantID uint64, canonical string, idx int) error {
+	canon := strings.TrimSpace(canonical)
+	if canon == "" {
+		return fmt.Errorf("canonical is empty")
+	}
+	suppressedBytes, _ := json.Marshal([]string{suppressedAliasSentinel})
+	now := time.Now().UTC()
+
+	var existingID string
+	_ = s.db.WithContext(ctx).Table("tenant_glossary_terms").
+		Select("id").
+		Where("tenant_id = ? AND LOWER(canonical) = ?", tenantID, strings.ToLower(canon)).
+		Limit(1).Scan(&existingID).Error
+	if existingID != "" {
+		return s.db.WithContext(ctx).Table("tenant_glossary_terms").
+			Where("id = ? AND tenant_id = ?", existingID, tenantID).
+			Updates(map[string]any{
+				"canonical":    canon,
+				"aliases_json": string(suppressedBytes),
+				"updated_at":   now,
+			}).Error
+	}
+	return s.db.WithContext(ctx).Table("tenant_glossary_terms").Create(&map[string]any{
+		"id":           fmt.Sprintf("disabled-%d-%d", tenantID, idx),
+		"tenant_id":    tenantID,
+		"canonical":    canon,
+		"aliases_json": string(suppressedBytes),
+		"updated_at":   now,
+	}).Error
+}
+
+// Delete 删除一条租户词条：
+//   - 若为 builtin-N，写入本租户墓碑记录屏蔽该内置词条（不影响其他租户）；
+//   - 若为曾覆盖内置词条的自定义记录，更新为墓碑记录避免删除后内置词条复活；
+//   - 若为纯自定义词条，直接物理删除。
 func (s *Store) Delete(ctx context.Context, tenantID uint64, id string) error {
-	if tenantID == 0 || strings.TrimSpace(id) == "" {
+	termID := strings.TrimSpace(id)
+	if tenantID == 0 || termID == "" {
 		return fmt.Errorf("invalid term id")
 	}
 	if err := s.ensureTable(ctx); err != nil {
 		return err
 	}
+	if strings.HasPrefix(termID, "builtin-") {
+		entry, idx, ok := builtinEntryByID(termID)
+		if !ok {
+			return fmt.Errorf("builtin term not found: %s", termID)
+		}
+		if err := s.upsertSuppressed(ctx, tenantID, entry.Canonical, idx); err != nil {
+			return err
+		}
+		s.InvalidateCache(tenantID)
+		return nil
+	}
+
+	var row struct {
+		Canonical string `gorm:"column:canonical"`
+	}
+	_ = s.db.WithContext(ctx).Table("tenant_glossary_terms").
+		Select("canonical").
+		Where("id = ? AND tenant_id = ?", termID, tenantID).
+		Limit(1).Scan(&row).Error
+	if row.Canonical != "" && isBuiltinCanonical(row.Canonical) {
+		suppressedBytes, _ := json.Marshal([]string{suppressedAliasSentinel})
+		if err := s.db.WithContext(ctx).Table("tenant_glossary_terms").
+			Where("id = ? AND tenant_id = ?", termID, tenantID).
+			Updates(map[string]any{
+				"aliases_json": string(suppressedBytes),
+				"updated_at":   time.Now().UTC(),
+			}).Error; err != nil {
+			return err
+		}
+		s.InvalidateCache(tenantID)
+		return nil
+	}
+
 	res := s.db.WithContext(ctx).Table("tenant_glossary_terms").
-		Where("id = ? AND tenant_id = ?", strings.TrimSpace(id), tenantID).
+		Where("id = ? AND tenant_id = ?", termID, tenantID).
 		Delete(nil)
 	if res.Error != nil {
 		return res.Error
@@ -271,7 +396,7 @@ func normalizeAliases(canonical string, aliases []string) []string {
 	out := make([]string, 0, len(aliases))
 	for _, raw := range aliases {
 		a := strings.TrimSpace(raw)
-		if a == "" {
+		if a == "" || a == suppressedAliasSentinel {
 			continue
 		}
 		low := strings.ToLower(a)

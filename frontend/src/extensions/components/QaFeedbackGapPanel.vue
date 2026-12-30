@@ -129,7 +129,7 @@
         <div>
           <div class="section-title">企业同义词与术语词典</div>
           <div class="section-subtitle">
-            在检索前自动对全渠道（Web、OpenAPI、企微 WorkBuddy MCP）执行 BM25 同义词扩展；支持覆盖内置词条
+            在检索前自动对全渠道（Web、OpenAPI、企微 WorkBuddy MCP）执行 BM25 同义词扩展；支持新增、覆盖或删除词条（含内置词条）
           </div>
         </div>
         <t-space size="small">
@@ -165,15 +165,15 @@
             <t-button size="small" variant="text" theme="primary" @click="openGlossaryModal(row)">
               {{ row.builtin ? '覆盖' : '编辑' }}
             </t-button>
-            <t-button
-              v-if="!row.builtin"
-              size="small"
-              variant="text"
+            <t-popconfirm
               theme="danger"
-              @click="handleDeleteGlossary(row)"
+              :content="`确定删除词条「${row.canonical}」吗？删除后检索将不再扩展该词条。`"
+              @confirm="handleDeleteGlossary(row)"
             >
-              删除
-            </t-button>
+              <t-button size="small" variant="text" theme="danger">
+                删除
+              </t-button>
+            </t-popconfirm>
           </t-space>
         </template>
       </t-table>
@@ -354,7 +354,7 @@ const glossaryColumns = [
   { colKey: 'canonical', title: '规范词', width: 170 },
   { colKey: 'source', title: '来源', width: 88 },
   { colKey: 'aliases', title: '同义词 / 俗称扩展', minWidth: 260 },
-  { colKey: 'op', title: '操作', width: 130 },
+  { colKey: 'op', title: '操作', width: 140 },
 ]
 
 const reasonLabel = (val?: string) => {
