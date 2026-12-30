@@ -23,5 +23,6 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 		grp.POST("/groups/:chat_id/summarize", g.Admin(), h.SummarizeGroup)
 		grp.GET("/archives", h.ListArchives)
 		grp.POST("/groups/:chat_id/rollup", g.Admin(), h.RollupGroup)
+		grp.POST("/backfill-gallery", g.Admin(), h.BackfillGallery)
 	}
 }

@@ -322,6 +322,22 @@ func (h *Handler) RollupGroup(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
 }
 
+// BackfillGallery 幂等回填当前租户尚未投影至知识库画廊的历史群聊图片。
+func (h *Handler) BackfillGallery(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		writeError(c, http.StatusUnauthorized, "tenant required")
+		return
+	}
+	stats, err := h.service.BackfillGalleryImages(ctx, tenantID)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": stats})
+}
+
 func writeError(c *gin.Context, status int, message string) {
 	c.JSON(status, gin.H{"success": false, "error": gin.H{"message": message}})
 }

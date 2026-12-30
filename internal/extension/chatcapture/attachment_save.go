@@ -253,6 +253,7 @@ func (s *Service) SaveAttachmentToKB(ctx context.Context, req SaveAttachmentRequ
 	var (
 		uploadName string
 		payload    []byte
+		imageRef   string
 	)
 	if isImage {
 		ocrText := ""
@@ -284,6 +285,19 @@ func (s *Service) SaveAttachmentToKB(ctx context.Context, req SaveAttachmentRequ
 		mimeOut := firstNonEmptyStr(mimeType, mimeFromExt(ext))
 		if !strings.HasPrefix(mimeOut, "image/") {
 			mimeOut = mimeFromExt(ext)
+		}
+		galleryCaption := buildChatImageCaption(req.GroupName, ref.Sender, sentAt.In(loc).Format("2006-01-02 15:04"), title)
+		if s.fileSvc != nil {
+			safeImgName := fmt.Sprintf("chatimg_%s%s", contentHash[:12], safeImageExt(ext, mimeOut))
+			if savedRef, sErr := s.fileSvc.SaveBytes(ctx, data, req.TenantID, safeImgName, false); sErr != nil {
+				logger.Warnf(ctx, "[ChatCapture] save gallery image %s failed: %v", safeImgName, sErr)
+			} else if strings.TrimSpace(savedRef) != "" {
+				imageRef = strings.TrimSpace(savedRef)
+				meta["gallery_image_url"] = imageRef
+				meta["gallery_image_sha256"] = contentHash
+				meta["gallery_image_caption"] = galleryCaption
+				meta["gallery_image_ocr_text"] = ocrText
+			}
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "# %s\n\n", title)
@@ -331,6 +345,11 @@ func (s *Service) SaveAttachmentToKB(ctx context.Context, req SaveAttachmentRequ
 	if created != nil {
 		record.KnowledgeID = created.ID
 		res.KnowledgeID = created.ID
+		if imageRef != "" && s.resourceCatalog != nil {
+			if bErr := s.resourceCatalog.Bind(ctx, imageRef, types.ResourceOwnerKnowledge, created.ID, types.ResourceRelationExtractedImage); bErr != nil {
+				logger.Warnf(ctx, "[ChatCapture] bind gallery image %s -> %s failed: %v", imageRef, created.ID, bErr)
+			}
+		}
 		if req.Sensitivity != "" {
 			s.store.ApplyDocSensitivity(ctx, req.TenantID, created.ID, req.Sensitivity)
 		}

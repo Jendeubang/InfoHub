@@ -364,10 +364,18 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(db *gorm.DB) *chatcapture.Store {
 		return chatcapture.NewStore(db)
 	}))
-	must(container.Provide(func(store *chatcapture.Store, knowledge interfaces.KnowledgeService, modelSvc interfaces.ModelService, cleaner interfaces.ResourceCleaner) *chatcapture.Service {
+	must(container.Provide(func(
+		store *chatcapture.Store,
+		knowledge interfaces.KnowledgeService,
+		modelSvc interfaces.ModelService,
+		fileSvc interfaces.FileService,
+		resourceCatalog interfaces.ResourceCatalog,
+		cleaner interfaces.ResourceCleaner,
+	) *chatcapture.Service {
 		cfg := chatcapture.DefaultConfig()
 		svc := chatcapture.NewService(store, knowledge, cfg.Source(), cfg)
 		svc.SetSummarizer(chatcapture.NewHybridLLMSummarizer(modelSvc))
+		svc.SetGalleryStorage(fileSvc, resourceCatalog)
 		if cfg.PollEnabled {
 			pollCtx, pollCancel := context.WithCancel(context.Background())
 			svc.StartPollLoop(pollCtx)
@@ -375,6 +383,27 @@ func BuildContainer(container *dig.Container) *dig.Container {
 				pollCancel()
 				return nil
 			})
+		}
+		if fileSvc != nil && resourceCatalog != nil {
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						logger.Errorf(context.Background(), "[ChatCapture] gallery backfill panic recovered: %v", r)
+					}
+				}()
+				time.Sleep(5 * time.Second)
+				bfCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+				defer cancel()
+				stats, err := svc.BackfillGalleryImages(bfCtx, 0)
+				if err != nil {
+					logger.Warnf(bfCtx, "[ChatCapture] startup gallery backfill failed: %v", err)
+					return
+				}
+				if stats.Scanned > 0 {
+					logger.Infof(bfCtx, "[ChatCapture] startup gallery backfill completed: scanned=%d updated=%d skipped=%d failed=%d",
+						stats.Scanned, stats.Updated, stats.Skipped, stats.Failed)
+				}
+			}()
 		}
 		return svc
 	}))
