@@ -2913,6 +2913,16 @@ func (s *Service) handleMessageStream(ctx context.Context, msg *IncomingMessage,
 
 	// Run QA async
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Errorf(qaCtx, "[IM] QA stream execution panic recovered: %v", r)
+				bufMu.Lock()
+				qaErr = fmt.Errorf("QA execution panic: %v", r)
+				bufMu.Unlock()
+				closeDone()
+				closeComplete()
+			}
+		}()
 		// AgentQA returns after all synchronous events, including errors emitted
 		// after EventAgentComplete. KnowledgeQA starts an asynchronous stream,
 		// so its return must not end the reply.
@@ -3241,6 +3251,16 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 
 	// Run QA async
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Errorf(ctx, "[IM] QA execution panic recovered: %v", r)
+				answerMu.Lock()
+				qaErr = fmt.Errorf("QA execution panic: %v", r)
+				answerMu.Unlock()
+				closeDone()
+				closeComplete()
+			}
+		}()
 		// Match the streaming path: a returned AgentQA cannot produce more
 		// events, while KnowledgeQA may still be consuming its answer stream.
 		if useAgent {

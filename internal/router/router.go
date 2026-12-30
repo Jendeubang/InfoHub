@@ -413,8 +413,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 				Capability: "extension.doc_governance",
 				IsEnabled:  registry.ModuleEnabled(registry.ModDocGovernance),
 				RouteRegistrar: func(g *gin.RouterGroup) {
-					docreview.RegisterRoutes(g, params.DocReviewHandler, rbacGuards)
-					uploadadm.RegisterRoutes(g, params.AdmissionHandler, rbacGuards)
+					docGroup := g.Group("", pageacl.RequireAnyPageAccess(params.PageACLHandler, "doc-governance", "knowledge-bases"))
+					docreview.RegisterRoutes(docGroup, params.DocReviewHandler, rbacGuards)
+					uploadadm.RegisterRoutes(docGroup, params.AdmissionHandler, rbacGuards)
 				},
 			},
 			registry.FuncModule{
@@ -446,7 +447,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 				Capability: "extension.batch_import",
 				IsEnabled:  registry.ModuleEnabled(registry.ModBatchImport),
 				RouteRegistrar: func(g *gin.RouterGroup) {
-					batchimport.RegisterRoutes(g, params.BatchImportHandler, rbacGuards)
+					batchimport.RegisterRoutes(
+						g.Group("", pageacl.RequireAnyPageAccess(params.PageACLHandler, "knowledge-bases", "doc-governance")),
+						params.BatchImportHandler,
+						rbacGuards,
+					)
 				},
 			},
 			registry.FuncModule{
@@ -518,7 +523,17 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, rbacGuards)
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
-		wecomdir.RegisterRoutes(v1, params.WecomHandler, params.WecomVisibilityHandler, params.WecomOAuthHandler, params.WecomDepartmentsHandler, params.WecomGrantHandler, params.WecomWhitelistHandler, rbacGuards)
+		wecomdir.RegisterRoutes(
+			v1,
+			params.WecomHandler,
+			params.WecomVisibilityHandler,
+			params.WecomOAuthHandler,
+			params.WecomDepartmentsHandler,
+			params.WecomGrantHandler,
+			params.WecomWhitelistHandler,
+			rbacGuards,
+			pageacl.RequireAnyPageAccess(params.PageACLHandler, "doc-governance", "wecom-workspace", "hybrid-routing", "chat-capture", "settings"),
+		)
 		auditguard.RegisterRoutes(
 			v1.Group("", pageacl.RequirePageAccess(params.PageACLHandler, "audit-console")),
 			rbacGuards,
@@ -526,10 +541,24 @@ func NewRouter(params RouterParams) *gin.Engine {
 			params.UserService,
 			params.AuditLogService,
 		)
-		wecomnotify.RegisterOpsRoutes(v1, params.OpsAlertHandler, rbacGuards)
-		qafeedback.RegisterRoutes(v1, params.QAFeedbackHandler, rbacGuards)
+		wecomnotify.RegisterOpsRoutes(
+			v1,
+			params.OpsAlertHandler,
+			rbacGuards,
+			pageacl.RequirePageAccess(params.PageACLHandler, "observability"),
+		)
+		qafeedback.RegisterRoutes(
+			v1.Group("", pageacl.RequireAnyPageAccess(params.PageACLHandler, "creatChat", "observability")),
+			params.QAFeedbackHandler,
+			rbacGuards,
+			pageacl.RequirePageAccess(params.PageACLHandler, "observability"),
+		)
 		pageacl.RegisterRoutes(v1, params.PageACLHandler, rbacGuards)
-		artifacthub.RegisterRoutes(v1, params.ArtifactHubHandler, rbacGuards)
+		artifacthub.RegisterRoutes(
+			v1.Group("", pageacl.RequirePageAccess(params.PageACLHandler, "artifacts")),
+			params.ArtifactHubHandler,
+			rbacGuards,
+		)
 		extRegistry.RegisterAllRoutes(v1)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

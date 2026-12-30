@@ -813,6 +813,11 @@ func (h *KnowledgeHandler) GetKnowledgeSpans(c *gin.Context) {
 		c.Error(err)
 		return
 	}
+	if err := checkDocumentAccess(c, knowledge); err != nil {
+		logger.Warnf(ctx, "[DocumentGuard] knowledge spans denied: id=%s err=%v", secutils.SanitizeForLog(id), err)
+		c.Error(errors.NewForbiddenError("Permission denied to access this knowledge"))
+		return
+	}
 
 	// Pick attempt: explicit ?attempt=N wins; otherwise pull the
 	// latest attempt from the spans table. Lite-mode / fresh installs

@@ -14,9 +14,11 @@ type guards interface {
 
 // RegisterRoutes 把通讯录同步接口挂载到 /api/ext/wecom。
 // 由 internal/router/router.go 在注册点调用（ADR-006）。
+// pageGuards 仅挂在已认证的 /ext/wecom 路由组上，绝不拦截登录前的 /ext/wecom/oauth/*。
 func RegisterRoutes(
 	r *gin.RouterGroup, h *Handler, vh *VisibilityHandler, oh *OAuthHandler,
 	dh *DepartmentsHandler, gh *GrantHandler, wh *WhitelistHandler, g guards,
+	pageGuards ...gin.HandlerFunc,
 ) {
 	if h == nil && vh == nil && oh == nil && dh == nil && gh == nil && wh == nil {
 		return
@@ -32,7 +34,7 @@ func RegisterRoutes(
 		}
 	}
 
-	ext := r.Group("/ext/wecom")
+	ext := r.Group("/ext/wecom", pageGuards...)
 	{
 		// 供授权 UI 读取的只读数据（Viewer+）。
 		if dh != nil {

@@ -18,12 +18,12 @@ func TestApplyDBMaxOpenConns(t *testing.T) {
 		env  string
 		want int
 	}{
-		{name: "unset keeps the unlimited default", env: "", want: 0},
+		{name: "unset uses safe default cap", env: "", want: defaultDBMaxOpenConns},
 		{name: "positive value caps the pool", env: "40", want: 40},
 		{name: "surrounding spaces are tolerated", env: " 25 ", want: 25},
 		{name: "zero means unlimited", env: "0", want: 0},
-		{name: "negative value is ignored", env: "-5", want: 0},
-		{name: "non-numeric value is ignored", env: "forty", want: 0},
+		{name: "negative value falls back to default", env: "-5", want: defaultDBMaxOpenConns},
+		{name: "non-numeric value falls back to default", env: "forty", want: defaultDBMaxOpenConns},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

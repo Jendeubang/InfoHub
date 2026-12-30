@@ -204,11 +204,11 @@ func TestPermissionMatrixScopeVisibility(t *testing.T) {
 			wantError: true,
 		},
 		{
-			name:     "未配置授权 warning 放行",
-			level:    matrixVisibility{"kb": "dept"},
-			grant:    matrixGrant{allowed: map[string]bool{}, configured: map[string]bool{"kb": false}},
-			userID:   "alice",
-			wantWarn: true,
+			name:      "未配置授权默认 fail-closed",
+			level:     matrixVisibility{"kb": "dept"},
+			grant:     matrixGrant{allowed: map[string]bool{}, configured: map[string]bool{"kb": false}},
+			userID:    "alice",
+			wantError: true,
 		},
 		{
 			name:      "已配置授权但无身份 fail-closed",
@@ -246,6 +246,15 @@ func TestPermissionMatrixScopeVisibility(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("显式开启过渡环境变量时未配置 dept 授权 warning 放行", func(t *testing.T) {
+		t.Setenv("INFOHUB_ALLOW_UNCONFIGURED_DEPT_KB", "true")
+		scope := NewScopeGuard(matrixVisibility{"kb": "dept"}, matrixGrant{allowed: map[string]bool{}, configured: map[string]bool{"kb": false}})
+		err := scope.Apply(matrixCtx("alice"), "kb", &types.SearchParams{})
+		if _, isWarning := err.(*Warning); !isWarning {
+			t.Fatalf("Apply() error = %T (%v), want *Warning", err, err)
+		}
+	})
 }
 
 // ---------- GuardService 端到端：放行 / 拒绝 / 收窄 / 审计 ----------
@@ -324,6 +333,7 @@ func TestPermissionMatrixGuardWhitelistAllowed(t *testing.T) {
 }
 
 func TestPermissionMatrixGuardUnconfiguredGrantsWarnAndAllow(t *testing.T) {
+	t.Setenv("INFOHUB_ALLOW_UNCONFIGURED_DEPT_KB", "true")
 	inner := &matrixKBService{}
 	audit := &matrixAudit{}
 	guard := newMatrixGuard(

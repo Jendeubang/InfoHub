@@ -211,3 +211,36 @@ func TestRequirePageAccessMiddlewareEnforcesMatrixAndSysAdminBypass(t *testing.T
 		t.Fatalf("expected system admin bypass 200, got %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestRequireAnyPageAccessMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	h := NewHandler(db)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "u-1", Role: types.TenantRoleViewer})
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	r.GET("/any-allow", RequireAnyPageAccess(h, "observability", "creatChat"), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	r.GET("/any-deny", RequireAnyPageAccess(h, "observability", "audit-console"), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	wAllow := httptest.NewRecorder()
+	r.ServeHTTP(wAllow, httptest.NewRequest(http.MethodGet, "/any-allow", nil))
+	if wAllow.Code != http.StatusOK {
+		t.Fatalf("expected 200 when any page allowed, got %d %s", wAllow.Code, wAllow.Body.String())
+	}
+
+	wDeny := httptest.NewRecorder()
+	r.ServeHTTP(wDeny, httptest.NewRequest(http.MethodGet, "/any-deny", nil))
+	if wDeny.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when no page allowed, got %d %s", wDeny.Code, wDeny.Body.String())
+	}
+}

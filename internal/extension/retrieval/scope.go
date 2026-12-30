@@ -3,6 +3,8 @@ package retrieval
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -113,8 +115,8 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 		uid, _ = types.UserIDFromContext(ctx)
 	}
 
-	// whitelist 模式永远严格 fail-closed（空白名单意味着禁止任何人访问，绝不放行）。
-	// 仅 dept 模式在完全未配置授权记录时保留渐进式上线 warning 放行。
+	// whitelist 与 dept 模式默认均严格 fail-closed（未配置授权意味着禁止普通用户访问）。
+	// 仅在显式设置 INFOHUB_ALLOW_UNCONFIGURED_DEPT_KB=true 时，dept 模式保留渐进式上线 warning 放行。
 	if level == "dept" {
 		if probe, ok := g.grants.(GrantConfigured); ok {
 			configured, err := probe.HasAnyGrant(ctx, kbID)
@@ -122,7 +124,10 @@ func (g *ScopeGuard) Apply(ctx context.Context, kbID string, params *types.Searc
 				return fmt.Errorf("grant-configured lookup: %w", err)
 			}
 			if !configured {
-				return warnUnconfigured(kbID, uid)
+				if strings.EqualFold(strings.TrimSpace(os.Getenv("INFOHUB_ALLOW_UNCONFIGURED_DEPT_KB")), "true") {
+					return warnUnconfigured(kbID, uid)
+				}
+				return fmt.Errorf("KB %s is in dept mode with no grants configured (fail-closed)", kbID)
 			}
 		}
 	}

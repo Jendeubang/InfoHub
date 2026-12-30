@@ -579,3 +579,36 @@ func TestGetGroupChatHistoryStrictlyIsolatesGroupAssets(t *testing.T) {
 		t.Fatalf("foreign group assets leaked into current group response:\n%s", txt)
 	}
 }
+
+func TestDetectAmbiguousActiveGroups(t *testing.T) {
+	allowed := map[string]*types.KnowledgeBase{
+		"kb-dev": {ID: "kb-dev", Name: "技术开发部"},
+	}
+	configs := []chatcapture.GroupConfig{
+		{ChatID: "wr-a", GroupName: "群A", TargetKBID: "kb-dev", Enabled: true},
+		{ChatID: "wr-b", GroupName: "群B", TargetKBID: "kb-dev", Enabled: true},
+	}
+
+	// 1. 两个已授权群在 60s 内并发活跃 -> 返回歧义列表，阻止猜测串群
+	concurrent := []chatcapture.ActiveGroupSession{
+		{ChatID: "wr-a", GroupName: "群A", LastMsgTime: "2026-12-30 09:10:40"},
+		{ChatID: "wr-b", GroupName: "群B", LastMsgTime: "2026-12-30 09:10:15"},
+	}
+	if got := detectAmbiguousActiveGroups(concurrent, configs, allowed, 60*time.Second); len(got) != 2 || got[0] != "群A" || got[1] != "群B" {
+		t.Fatalf("expected [群A 群B] ambiguity, got %v", got)
+	}
+
+	// 2. 时间差超过 60s -> 无歧义，维持自动锁定最近活跃群
+	spaced := []chatcapture.ActiveGroupSession{
+		{ChatID: "wr-a", GroupName: "群A", LastMsgTime: "2026-12-30 09:10:40"},
+		{ChatID: "wr-b", GroupName: "群B", LastMsgTime: "2026-12-30 09:05:00"},
+	}
+	if got := detectAmbiguousActiveGroups(spaced, configs, allowed, 60*time.Second); len(got) != 0 {
+		t.Fatalf("expected no ambiguity when >60s apart, got %v", got)
+	}
+
+	// 3. 只有一个群属于 allowedKBs -> 无歧义
+	if got := detectAmbiguousActiveGroups(concurrent, configs[:1], allowed, 60*time.Second); len(got) != 0 {
+		t.Fatalf("expected no ambiguity with single allowed group, got %v", got)
+	}
+}

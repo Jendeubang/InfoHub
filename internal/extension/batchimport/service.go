@@ -21,8 +21,10 @@ import (
 const (
 	// DefaultMaxFiles 是单个 ZIP 允许导入的最大文件数。
 	DefaultMaxFiles = 200
-	// DefaultMaxTotalMB 是单个 ZIP 解压后所有白名单文件的总大小上限。
-	DefaultMaxTotalMB = 500
+	// DefaultMaxTotalMB 是单个 ZIP 解压后所有白名单文件的总大小上限（默认收敛至 128 MB 防内存峰值 OOM）。
+	DefaultMaxTotalMB = 128
+	// maxConcurrentParses 限制并发解压任务数，避免多任务同时占用内存。
+	maxConcurrentParses = 2
 	// channelBatchImport 标识该导入通道，便于后续统计与审计。
 	channelBatchImport = "batch-import"
 )
@@ -39,11 +41,12 @@ type Service struct {
 	store         *Store
 	maxFiles      int
 	maxTotalBytes int64
+	parseSem      chan struct{}
 }
 
 // NewService 创建批量导入服务。限制可用环境变量覆盖：
 //   - BATCH_IMPORT_MAX_FILES（默认 200）
-//   - BATCH_IMPORT_MAX_TOTAL_MB（默认 500）
+//   - BATCH_IMPORT_MAX_TOTAL_MB（默认 128）
 //
 // 单文件大小直接复用全局 MAX_FILE_SIZE_MB，与单文件上传保持一致。
 func NewService(knowledge interfaces.KnowledgeService, store *Store) *Service {
@@ -52,6 +55,7 @@ func NewService(knowledge interfaces.KnowledgeService, store *Store) *Service {
 		store:         store,
 		maxFiles:      envInt("BATCH_IMPORT_MAX_FILES", DefaultMaxFiles),
 		maxTotalBytes: int64(envInt("BATCH_IMPORT_MAX_TOTAL_MB", DefaultMaxTotalMB)) * 1024 * 1024,
+		parseSem:      make(chan struct{}, maxConcurrentParses),
 	}
 }
 
@@ -70,6 +74,14 @@ type sourceFile struct {
 func (s *Service) CreateTask(
 	ctx context.Context, tenantID uint64, kbID string, zr io.ReaderAt, size int64,
 ) (string, error) {
+	if s.parseSem != nil {
+		select {
+		case s.parseSem <- struct{}{}:
+			defer func() { <-s.parseSem }()
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	files, err := s.parseZip(zr, size)
 	if err != nil {
 		return "", err

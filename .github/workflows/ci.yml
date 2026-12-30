@@ -308,10 +308,26 @@ jobs:
           printf '%s\n' "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
           chmod 600 "${KEY_FILE}"
 
-          SSH_OPTS=(-4 -i "${KEY_FILE}" -p "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
-          SCP_OPTS=(-4 -i "${KEY_FILE}" -P "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+          SSH_OPTS=(-4 -i "${KEY_FILE}" -p "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes)
+          SCP_OPTS=(-4 -i "${KEY_FILE}" -P "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o TCPKeepAlive=yes)
 
-          scp "${SCP_OPTS[@]}" "${LOCAL_TAR}" "${USER}@${DEPLOY_HOST}:${REMOTE_TAR}"
+          UPLOAD_OK="false"
+          for attempt in 1 2; do
+            echo "[INFO] Uploading hot-swap archive (attempt ${attempt}/2)..."
+            if timeout 300 scp "${SCP_OPTS[@]}" "${LOCAL_TAR}" "${USER}@${DEPLOY_HOST}:${REMOTE_TAR}"; then
+              UPLOAD_OK="true"
+              break
+            fi
+            echo "[WARN] SCP attempt ${attempt} failed or timed out, cleaning remote partial archive..."
+            ssh "${SSH_OPTS[@]}" "${USER}@${DEPLOY_HOST}" "rm -f '${REMOTE_TAR}'" || true
+            if [[ "${attempt}" -lt 2 ]]; then
+              sleep 5
+            fi
+          done
+          if [[ "${UPLOAD_OK}" != "true" ]]; then
+            echo "[ERR] SCP upload failed after 2 attempts"
+            exit 1
+          fi
 
           ssh "${SSH_OPTS[@]}" "${USER}@${DEPLOY_HOST}" bash -s -- "${APP_DIR}" "${REMOTE_TAR}" "${DO_BACKEND}" "${DO_FRONTEND}" <<'REMOTE'
           set -euo pipefail

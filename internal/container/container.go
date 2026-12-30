@@ -1432,14 +1432,20 @@ func initRedisClient() (*redis.Client, error) {
 	}
 
 	client := redis.NewClient(&redis.Options{
-		Addr:      redisAddr,
-		Username:  os.Getenv("REDIS_USERNAME"),
-		Password:  os.Getenv("REDIS_PASSWORD"),
-		DB:        db,
-		TLSConfig: common.RedisTLSConfig(),
+		Addr:         redisAddr,
+		Username:     os.Getenv("REDIS_USERNAME"),
+		Password:     os.Getenv("REDIS_PASSWORD"),
+		DB:           db,
+		TLSConfig:    common.RedisTLSConfig(),
+		DialTimeout:  5 * time.Second,
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 5 * time.Second,
+		PoolTimeout:  6 * time.Second,
 	})
 
-	_, err = client.Ping(context.Background()).Result()
+	pingCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = client.Ping(pingCtx).Result()
 	if err != nil {
 		return nil, fmt.Errorf("连接Redis失败: %w", err)
 	}

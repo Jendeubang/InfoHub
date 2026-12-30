@@ -246,4 +246,35 @@ func TestMCPRenewalReminderAPI_GetUpdateReset(t *testing.T) {
 	if w3.Code != http.StatusOK || !strings.Contains(w3.Body.String(), `"success":true`) {
 		t.Fatalf("RESET expected 200, got %d body=%s", w3.Code, w3.Body.String())
 	}
+
+	// 4. Webhook URL 保存后 GET/PUT 必须脱敏回传，且回填脱敏串不得覆盖真实密钥
+	secretHook := "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=supersecret12345678"
+	bodyHook := `{"enabled":true,"interval_days":6,"notify_hour":9,"target_chat_ids":"YeZhenBang","webhook_url":"` + secretHook + `"}`
+	w4 := httptest.NewRecorder()
+	req4 := httptest.NewRequest(http.MethodPut, "/api/v1/ext/observability/reminders/mcp-renewal", strings.NewReader(bodyHook))
+	req4.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w4, req4)
+	if w4.Code != http.StatusOK || strings.Contains(w4.Body.String(), "supersecret12345678") || !strings.Contains(w4.Body.String(), `"webhook_configured":true`) {
+		t.Fatalf("expected masked webhook response, got %d body=%s", w4.Code, w4.Body.String())
+	}
+	var maskedResp struct {
+		Data struct {
+			WebhookURL string `json:"webhook_url"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(w4.Body.Bytes(), &maskedResp)
+	bodyPreserve := `{"enabled":true,"interval_days":6,"notify_hour":10,"target_chat_ids":"YeZhenBang","webhook_url":"` + maskedResp.Data.WebhookURL + `"}`
+	w5 := httptest.NewRecorder()
+	req5 := httptest.NewRequest(http.MethodPut, "/api/v1/ext/observability/reminders/mcp-renewal", strings.NewReader(bodyPreserve))
+	req5.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w5, req5)
+	if w5.Code != http.StatusOK {
+		t.Fatalf("expected preserve masked webhook PUT 200, got %d body=%s", w5.Code, w5.Body.String())
+	}
+	var stored struct {
+		WebhookURL string `gorm:"column:webhook_url"`
+	}
+	if err := db.Table("ops_periodic_reminders").Select("webhook_url").Take(&stored).Error; err != nil || stored.WebhookURL != secretHook {
+		t.Fatalf("expected real webhook preserved in DB, got %q err=%v", stored.WebhookURL, err)
+	}
 }

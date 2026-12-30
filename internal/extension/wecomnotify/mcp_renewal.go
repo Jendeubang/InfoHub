@@ -59,7 +59,13 @@ type UpdateMCPRenewalRequest struct {
 var (
 	periodicReminderTableMu   sync.Mutex
 	periodicReminderTableOnce sync.Map
-	webhookHTTPClient         = &http.Client{Timeout: 8 * time.Second}
+	mcpRenewalMu              sync.Mutex
+	webhookHTTPClient         = &http.Client{
+		Timeout: 8 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 )
 
 // GetGlobalNotifier 返回当前已注册的全局企微通知器，未启用时返回 nil。
@@ -137,13 +143,40 @@ func validateWecomWebhookURL(raw string) error {
 		return nil
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || !strings.EqualFold(u.Host, "qyapi.weixin.qq.com") {
-		return errors.New("仅允许填写企业微信官方群机器人 Webhook（https://qyapi.weixin.qq.com/cgi-bin/webhook/send?...）")
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || !strings.EqualFold(u.Host, "qyapi.weixin.qq.com") || u.User != nil {
+		return errors.New("仅允许填写企业微信官方群机器人 Webhook（https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...）")
 	}
-	if !strings.HasPrefix(trimmed, allowedWecomWebhookPrefix) {
-		return errors.New("Webhook URL 必须以 https://qyapi.weixin.qq.com/cgi-bin/webhook/send 开头")
+	if u.Path != "/cgi-bin/webhook/send" || !strings.HasPrefix(trimmed, allowedWecomWebhookPrefix) {
+		return errors.New("Webhook URL 必须精确指向 https://qyapi.weixin.qq.com/cgi-bin/webhook/send")
+	}
+	if strings.TrimSpace(u.Query().Get("key")) == "" {
+		return errors.New("Webhook URL 缺少有效的 key 参数")
 	}
 	return nil
+}
+
+// MaskWecomWebhookURL 对企微群机器人 Webhook 的 key 参数做脱敏，避免管理台接口明文泄露密钥。
+func MaskWecomWebhookURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "****"
+	}
+	q := u.Query()
+	key := strings.TrimSpace(q.Get("key"))
+	if key == "" {
+		return trimmed
+	}
+	if len(key) <= 8 {
+		q.Set("key", "****")
+	} else {
+		q.Set("key", key[:4]+"****"+key[len(key)-4:])
+	}
+	u.RawQuery = q.Encode()
+	return strings.ReplaceAll(u.String(), "%2A%2A%2A%2A", "****")
 }
 
 func parseTargetChatIDs(raw string) []string {
@@ -201,19 +234,27 @@ func UpsertMCPRenewalReminder(ctx context.Context, db *gorm.DB, req UpdateMCPRen
 	if req.NotifyHour < 0 || req.NotifyHour > 23 {
 		return nil, errors.New("提醒时刻需在 0 至 23 点之间")
 	}
-	if err := validateWecomWebhookURL(req.WebhookURL); err != nil {
-		return nil, err
-	}
+	mcpRenewalMu.Lock()
+	defer mcpRenewalMu.Unlock()
 	cfg, err := GetOrInitMCPRenewalReminder(ctx, db)
 	if err != nil {
 		return nil, err
+	}
+	incomingHook := strings.TrimSpace(req.WebhookURL)
+	// 前端回传脱敏串时保留数据库已存真实密钥，避免误覆盖。
+	if strings.Contains(incomingHook, "****") || strings.Contains(incomingHook, "%2A%2A%2A%2A") {
+		incomingHook = strings.TrimSpace(cfg.WebhookURL)
+	} else {
+		if err := validateWecomWebhookURL(incomingHook); err != nil {
+			return nil, err
+		}
 	}
 	now := time.Now().UTC()
 	cfg.Enabled = req.Enabled
 	cfg.IntervalDays = req.IntervalDays
 	cfg.NotifyHour = req.NotifyHour
 	cfg.TargetChatIDs = normalizeTargetChatIDs(req.TargetChatIDs)
-	cfg.WebhookURL = strings.TrimSpace(req.WebhookURL)
+	cfg.WebhookURL = incomingHook
 	base := cfg.LastAuthorizedAt
 	if base.IsZero() {
 		base = now
@@ -229,6 +270,8 @@ func UpsertMCPRenewalReminder(ctx context.Context, db *gorm.DB, req UpdateMCPRen
 
 // ResetMCPRenewalReminder 在用户完成 7 天重新授权后重置倒计时。
 func ResetMCPRenewalReminder(ctx context.Context, db *gorm.DB) (*PeriodicReminderConfig, error) {
+	mcpRenewalMu.Lock()
+	defer mcpRenewalMu.Unlock()
 	cfg, err := GetOrInitMCPRenewalReminder(ctx, db)
 	if err != nil {
 		return nil, err
@@ -348,6 +391,8 @@ func (s *Service) CheckMCPRenewalReminderOnce(ctx context.Context, now time.Time
 	if s == nil || s.db == nil {
 		return false
 	}
+	mcpRenewalMu.Lock()
+	defer mcpRenewalMu.Unlock()
 	cfg, err := GetOrInitMCPRenewalReminder(ctx, s.db)
 	if err != nil || cfg == nil || !cfg.Enabled {
 		return false
