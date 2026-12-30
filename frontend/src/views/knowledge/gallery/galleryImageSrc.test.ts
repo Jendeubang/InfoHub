@@ -20,6 +20,18 @@ for (const url of [
   })
 }
 
+test('thumb option appends thumbnail query parameters for proxied images', () => {
+  assert.equal(
+    galleryImageRequest('resource://AbCdEfGhIjKlMnOpQrStUv', 'kb-1', { thumb: true })?.url,
+    `${KB_PROXY}${encodeURIComponent('resource://AbCdEfGhIjKlMnOpQrStUv')}&thumb=1&w=480`,
+  )
+  assert.equal(
+    galleryImageRequest('local://10001/exports/a.png', 'kb-1', { thumb: true, width: 320 })?.url,
+    `${KB_PROXY}${encodeURIComponent('local://10001/exports/a.png')}&thumb=1&w=320`,
+  )
+  assert.equal(galleryImageRequest('https://cdn.example.com/a.png', 'kb-1', { thumb: true }), null)
+})
+
 test('browser-renderable URLs are used as is', () => {
   assert.equal(galleryImageRequest('https://cdn.example.com/a.png', 'kb-1'), null)
   assert.equal(galleryImageRequest('', 'kb-1'), null)

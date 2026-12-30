@@ -450,8 +450,23 @@ func serveAuthorizedFile(c *gin.Context, file access.FileAccess, tenants interfa
 		c.Status(http.StatusNotFound)
 		return
 	}
+	wantThumb := c.Query("thumb") == "1" || strings.TrimSpace(c.Query("w")) != ""
+	if wantThumb {
+		maxDim := filetransport.ClampThumbWidth(c.Query("w"))
+		cacheKey := strconv.FormatUint(file.OwnerTenantID, 10) + ":" + file.Path
+		if err := filetransport.ServeThumbnail(c.Writer, c.Request, reader, filetransport.Options{
+			Filename: file.Filename, CacheControl: "private, max-age=3600", CacheKey: cacheKey,
+		}, maxDim); err != nil {
+			logger.Warnf(ctx, "%s thumbnail stream failed: %v", tag, err)
+		}
+		return
+	}
+	cacheControl := "private, no-store"
+	if tag == "KB files" {
+		cacheControl = "private, max-age=600"
+	}
 	if err := filetransport.Serve(c.Writer, c.Request, reader, filetransport.Options{
-		Filename: file.Filename, CacheControl: "private, no-store",
+		Filename: file.Filename, CacheControl: cacheControl,
 	}); err != nil {
 		logger.Warnf(ctx, "%s stream failed: %v", tag, err)
 	}

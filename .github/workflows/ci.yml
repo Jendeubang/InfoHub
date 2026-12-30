@@ -314,7 +314,7 @@ jobs:
           UPLOAD_OK="false"
           for attempt in 1 2; do
             echo "[INFO] Uploading hot-swap archive (attempt ${attempt}/2)..."
-            if timeout 300 scp "${SCP_OPTS[@]}" "${LOCAL_TAR}" "${USER}@${DEPLOY_HOST}:${REMOTE_TAR}"; then
+            if timeout 900 scp "${SCP_OPTS[@]}" "${LOCAL_TAR}" "${USER}@${DEPLOY_HOST}:${REMOTE_TAR}"; then
               UPLOAD_OK="true"
               break
             fi

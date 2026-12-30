@@ -11,7 +11,7 @@ import {
 } from '@/api/image-gallery'
 import { updateMyPreferences } from '@/api/auth'
 import EmptyState from '@/components/EmptyState.vue'
-import { galleryImageRequest } from './galleryImageSrc'
+import { galleryImageRequest, type GalleryImageRequestOptions } from './galleryImageSrc'
 import GalleryViewer, { type GalleryAttrRow } from './GalleryViewer.vue'
 import GallerySourcePicker from './GallerySourcePicker.vue'
 
@@ -106,33 +106,42 @@ const activeSearchIds = computed(() => {
 // proxy (galleryImageRequest) and turned into object URLs first.
 // Normal http(s) URLs pass through untouched.
 // ---------------------------------------------------------------------------
+const THUMB_MAX_WIDTH = 480
+const MAX_THUMB_CONCURRENCY = 4
 const thumbUrls = ref<Record<string, string>>({})
 const thumbBroken = ref<Record<string, boolean>>({})
-// Object URLs keyed by the raw storage URL they were fetched for, so a
-// thumbnail and the viewer share one blob and a reload reuses what is already
-// on screen instead of fetching (and leaking) a fresh copy.
+// 原图与缩略图分别缓存，避免网格为了显示卡片去拉取多 MB 手机原图，同时保证
+// 打开大图查看器时仍能无损读取原图。
 const blobByRawUrl = new Map<string, string>()
-// Fetches in flight, so the grid and the viewer asking for the same image at
-// once share one request.
+const thumbBlobByRawUrl = new Map<string, string>()
 const inflight = new Map<string, Promise<string>>()
+const thumbInflight = new Map<string, Promise<string>>()
 let imageRequests = new AbortController()
 
 function abortImageRequests(): void {
   imageRequests.abort()
   inflight.clear()
+  thumbInflight.clear()
 }
 
 /** Revoke every cached object URL whose raw URL is not in keep. */
 function releaseBlobs(keep: Set<string> = new Set()): void {
-  for (const [raw, objectUrl] of blobByRawUrl) {
-    if (keep.has(raw)) continue
-    URL.revokeObjectURL(objectUrl)
-    blobByRawUrl.delete(raw)
+  for (const cache of [blobByRawUrl, thumbBlobByRawUrl]) {
+    for (const [raw, objectUrl] of cache) {
+      if (keep.has(raw)) continue
+      URL.revokeObjectURL(objectUrl)
+      cache.delete(raw)
+    }
   }
 }
 
-async function fetchBlobUrl(rawUrl: string, signal: AbortSignal): Promise<string> {
-  const req = galleryImageRequest(rawUrl, props.knowledgeBaseId)
+async function fetchBlobUrl(
+  rawUrl: string,
+  signal: AbortSignal,
+  cache: Map<string, string>,
+  options?: GalleryImageRequestOptions,
+): Promise<string> {
+  const req = galleryImageRequest(rawUrl, props.knowledgeBaseId, options)
   if (!req) return rawUrl
   try {
     const resp = await fetch(req.url, { headers: req.headers, signal })
@@ -142,34 +151,59 @@ async function fetchBlobUrl(rawUrl: string, signal: AbortSignal): Promise<string
     // after this query's cleanup, even if the response ignored the abort.
     if (signal.aborted) return rawUrl
     const objectUrl = URL.createObjectURL(blob)
-    blobByRawUrl.set(rawUrl, objectUrl)
+    cache.set(rawUrl, objectUrl)
     return objectUrl
   } catch {
     return rawUrl
   }
 }
 
-function resolveImageSrc(rawUrl: string): Promise<string> {
+function resolveCachedImageSrc(
+  rawUrl: string,
+  cache: Map<string, string>,
+  pendingMap: Map<string, Promise<string>>,
+  options?: GalleryImageRequestOptions,
+): Promise<string> {
   if (imageRequests.signal.aborted) return Promise.resolve(rawUrl)
-  const cached = blobByRawUrl.get(rawUrl)
+  const cached = cache.get(rawUrl)
   if (cached) return Promise.resolve(cached)
-  let pending = inflight.get(rawUrl)
+  let pending = pendingMap.get(rawUrl)
   if (!pending) {
-    pending = fetchBlobUrl(rawUrl, imageRequests.signal).finally(() => {
+    pending = fetchBlobUrl(rawUrl, imageRequests.signal, cache, options).finally(() => {
       // A newer query may already have started the same URL's replacement.
-      if (inflight.get(rawUrl) === pending) inflight.delete(rawUrl)
+      if (pendingMap.get(rawUrl) === pending) pendingMap.delete(rawUrl)
     })
-    inflight.set(rawUrl, pending)
+    pendingMap.set(rawUrl, pending)
   }
   return pending
 }
 
+function resolveImageSrc(rawUrl: string): Promise<string> {
+  return resolveCachedImageSrc(rawUrl, blobByRawUrl, inflight)
+}
+
+function resolveThumbSrc(rawUrl: string): Promise<string> {
+  return resolveCachedImageSrc(rawUrl, thumbBlobByRawUrl, thumbInflight, {
+    thumb: true,
+    width: THUMB_MAX_WIDTH,
+  })
+}
+
 async function resolveThumbnails(imgs: ImageAsset[], token: number) {
-  await Promise.all(imgs.map(async (img) => {
-    const url = await resolveImageSrc(img.url)
-    if (token !== listToken) return
-    thumbUrls.value[img.id] = url
-  }))
+  if (!imgs.length) return
+  let nextIndex = 0
+  const worker = async () => {
+    while (token === listToken) {
+      const idx = nextIndex++
+      if (idx >= imgs.length) return
+      const img = imgs[idx]
+      const url = await resolveThumbSrc(img.url)
+      if (token !== listToken) return
+      thumbUrls.value[img.id] = url
+    }
+  }
+  const concurrency = Math.min(MAX_THUMB_CONCURRENCY, imgs.length)
+  await Promise.all(Array.from({ length: concurrency }, worker))
   if (token === listToken) releaseBlobs(new Set(items.value.map((img) => img.url)))
 }
 
@@ -925,7 +959,11 @@ watch(
             :class="{ 'is-disabled': !img.is_enabled }"
             @click="openViewer(idx)"
           >
-            <div class="ig-card__thumb" :style="{ aspectRatio: imageRatios[img.id] || 4 / 3 }">
+            <div
+              class="ig-card__thumb"
+              :class="{ 'is-loading': !thumbUrls[img.id] && !thumbBroken[img.id] }"
+              :style="{ aspectRatio: imageRatios[img.id] || 4 / 3 }"
+            >
               <img
                 v-if="thumbUrls[img.id] && !thumbBroken[img.id]"
                 :src="thumbUrls[img.id]"
@@ -1381,6 +1419,17 @@ watch(
     overflow: hidden;
     background: var(--td-bg-color-secondarycontainer);
 
+    &.is-loading {
+      background: linear-gradient(
+        90deg,
+        var(--td-bg-color-secondarycontainer) 25%,
+        var(--td-bg-color-component-hover) 50%,
+        var(--td-bg-color-secondarycontainer) 75%
+      );
+      background-size: 200% 100%;
+      animation: ig-thumb-shimmer 1.4s ease-in-out infinite;
+    }
+
     img {
       width: 100%;
       height: 100%;
@@ -1472,6 +1521,11 @@ watch(
   padding: 16px 0;
   color: var(--td-text-color-placeholder);
   font-size: var(--app-text-sm);
+}
+
+@keyframes ig-thumb-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 @container image-gallery (max-width: 780px) {
