@@ -1155,8 +1155,9 @@ onMounted(async () => {
   .logo-image {
     width: 40px;
     height: 40px;
-    border-radius: 50%;
-    object-fit: cover;
+    border-radius: 0;
+    object-fit: contain;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.22));
   }
 
   .header-logo-text {
@@ -1622,7 +1623,8 @@ onMounted(async () => {
     left: 40px;
 
     .logo-image {
-      width: 100px;
+      width: 36px;
+      height: 36px;
     }
   }
 
@@ -1672,7 +1674,8 @@ onMounted(async () => {
     left: 30px;
 
     .logo-image {
-      width: 80px;
+      width: 32px;
+      height: 32px;
     }
   }
 
@@ -1733,7 +1736,8 @@ onMounted(async () => {
     left: 20px;
 
     .logo-image {
-      width: 70px;
+      width: 28px;
+      height: 28px;
     }
   }
 
