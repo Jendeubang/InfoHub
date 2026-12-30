@@ -2,6 +2,7 @@ package observability
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -10,7 +11,23 @@ import (
 
 type mcpRenewalResponse struct {
 	*wecomnotify.PeriodicReminderConfig
-	SidecarReady bool `json:"sidecar_ready"`
+	SidecarReady      bool `json:"sidecar_ready"`
+	WebhookConfigured bool `json:"webhook_configured"`
+}
+
+func buildMCPRenewalResponse(cfg *wecomnotify.PeriodicReminderConfig) mcpRenewalResponse {
+	svc := wecomnotify.GetGlobalNotifier()
+	if cfg == nil {
+		return mcpRenewalResponse{SidecarReady: svc != nil && svc.HasSender()}
+	}
+	cp := *cfg
+	configured := strings.TrimSpace(cp.WebhookURL) != ""
+	cp.WebhookURL = wecomnotify.MaskWecomWebhookURL(cp.WebhookURL)
+	return mcpRenewalResponse{
+		PeriodicReminderConfig: &cp,
+		SidecarReady:           svc != nil && svc.HasSender(),
+		WebhookConfigured:      configured,
+	}
 }
 
 // GetMCPRenewalReminder GET /api/v1/ext/observability/reminders/mcp-renewal
@@ -25,13 +42,9 @@ func (h *Handler) GetMCPRenewalReminder(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
-	svc := wecomnotify.GetGlobalNotifier()
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data": mcpRenewalResponse{
-			PeriodicReminderConfig: cfg,
-			SidecarReady:           svc != nil && svc.HasSender(),
-		},
+		"data":    buildMCPRenewalResponse(cfg),
 	})
 }
 
@@ -52,13 +65,9 @@ func (h *Handler) UpdateMCPRenewalReminder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
-	svc := wecomnotify.GetGlobalNotifier()
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data": mcpRenewalResponse{
-			PeriodicReminderConfig: cfg,
-			SidecarReady:           svc != nil && svc.HasSender(),
-		},
+		"data":    buildMCPRenewalResponse(cfg),
 	})
 }
 
@@ -74,13 +83,9 @@ func (h *Handler) ResetMCPRenewalReminder(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
-	svc := wecomnotify.GetGlobalNotifier()
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data": mcpRenewalResponse{
-			PeriodicReminderConfig: cfg,
-			SidecarReady:           svc != nil && svc.HasSender(),
-		},
+		"data":    buildMCPRenewalResponse(cfg),
 	})
 }
 

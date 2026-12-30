@@ -1140,7 +1140,8 @@ func (s *wikiIngestService) ProcessWikiFinalize(ctx context.Context, t *asynq.Ta
 	// reschedule-overlap window against a concurrent index-page write.
 	if s.redisClient != nil {
 		key := "wiki:finalize:active:" + payload.KnowledgeBaseID
-		acquired, err := s.redisClient.SetNX(ctx, key, "1", wikiFinalizeLockTTL).Result()
+		token := uuid.NewString()
+		acquired, err := s.redisClient.SetNX(ctx, key, token, wikiFinalizeLockTTL).Result()
 		if err != nil {
 			// Fail CLOSED: proceeding unlocked would let two finalize runs
 			// drain the same PeekBatch rows and double-rebuild the index page
@@ -1157,7 +1158,7 @@ func (s *wikiIngestService) ProcessWikiFinalize(ctx context.Context, t *asynq.Ta
 		lockCtx, cancelLock := context.WithCancel(context.Background())
 		defer func() {
 			cancelLock()
-			s.redisClient.Del(context.Background(), key)
+			_, _ = s.redisClient.Eval(context.Background(), wikiLockReleaseScript, []string{key}, token).Result()
 		}()
 		go func() {
 			ticker := time.NewTicker(wikiFinalizeLockRenew)
@@ -1167,7 +1168,14 @@ func (s *wikiIngestService) ProcessWikiFinalize(ctx context.Context, t *asynq.Ta
 				case <-lockCtx.Done():
 					return
 				case <-ticker.C:
-					s.redisClient.Expire(context.Background(), key, wikiFinalizeLockTTL)
+					renewed, rErr := s.redisClient.Eval(context.Background(), wikiLockRenewScript, []string{key}, token, wikiFinalizeLockTTL.Milliseconds()).Int64()
+					if rErr != nil {
+						logger.Warnf(ctx, "wiki finalize: lock renew failed for KB %s: %v", payload.KnowledgeBaseID, rErr)
+						continue
+					}
+					if renewed == 0 {
+						return
+					}
 				}
 			}
 		}()
@@ -1195,6 +1203,10 @@ func (s *wikiIngestService) ProcessWikiFinalize(ctx context.Context, t *asynq.Ta
 	}
 	if err != nil {
 		return fmt.Errorf("wiki finalize: get KB: %w", err)
+	}
+	if payload.TenantID != 0 && kb != nil && kb.TenantID != payload.TenantID {
+		logger.Warnf(ctx, "wiki finalize: tenant mismatch for KB %s (payload=%d kb=%d), dropping task", payload.KnowledgeBaseID, payload.TenantID, kb.TenantID)
+		return nil
 	}
 
 	// Manual-only Wiki keeps the page APIs and retrieval available, but it must

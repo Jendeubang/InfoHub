@@ -101,8 +101,9 @@ func TestEvalScheduler_CRUDDueRunAndRegressionAlert(t *testing.T) {
 
 type stubObsGuards struct{}
 
-func (stubObsGuards) Viewer() gin.HandlerFunc { return func(c *gin.Context) { c.Next() } }
-func (stubObsGuards) Admin() gin.HandlerFunc  { return func(c *gin.Context) { c.Next() } }
+func (stubObsGuards) Viewer() gin.HandlerFunc      { return func(c *gin.Context) { c.Next() } }
+func (stubObsGuards) Admin() gin.HandlerFunc       { return func(c *gin.Context) { c.Next() } }
+func (stubObsGuards) SystemAdmin() gin.HandlerFunc { return func(c *gin.Context) { c.Next() } }
 
 func TestEvalScheduler_HTTPAndTenantIsolation(t *testing.T) {
 	gin.SetMode(gin.TestMode)

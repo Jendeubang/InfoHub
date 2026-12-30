@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -108,6 +109,22 @@ func TestOpsHandlerNotifyAlertAuthAndDispatch(t *testing.T) {
 	}
 	if len(sender.msgs) != 2 || !strings.Contains(sender.msgs[0].Content, "每日定时备份失败") {
 		t.Fatalf("expected 2 admin alerts dispatched, got %+v", sender.msgs)
+	}
+
+	// 3. 系统管理员通过控制台直连（无 X-Ops-Token）也可触发通知
+	rAdmin := gin.New()
+	rAdmin.Use(func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), types.SystemAdminContextKey, true)
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	RegisterOpsRoutes(rAdmin.Group("/api/v1"), NewOpsHandler(svc, nil, "secret-ops-tok"), noopOpsGuards{})
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/ext/ops/notify-alert", bytes.NewReader(body))
+	req3.Header.Set("Content-Type", "application/json")
+	rAdmin.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("expected 200 for system admin without token, got %d body=%s", w3.Code, w3.Body.String())
 	}
 }
 

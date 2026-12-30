@@ -321,9 +321,20 @@ func (h *Handler) ResolveAllowedPages(ctx context.Context) (role string, isSyste
 // 非系统管理员调用受控扩展接口时，后端实时校验角色页面权限矩阵与全公司模块开关，
 // 防止仅隐藏前端菜单导致绕过 UI 直接调 API 越权。
 func (h *Handler) RequirePageAccess(pageKey string) gin.HandlerFunc {
-	pageKey = strings.TrimSpace(pageKey)
+	return h.RequireAnyPageAccess(pageKey)
+}
+
+// RequireAnyPageAccess 返回多页任一命中即放行的后端页级真鉴权 Gin 中间件。
+func (h *Handler) RequireAnyPageAccess(pageKeys ...string) gin.HandlerFunc {
+	cleaned := make([]string, 0, len(pageKeys))
+	for _, k := range pageKeys {
+		k = strings.TrimSpace(k)
+		if k != "" {
+			cleaned = append(cleaned, k)
+		}
+	}
 	return func(c *gin.Context) {
-		if h == nil || pageKey == "" {
+		if h == nil || len(cleaned) == 0 {
 			c.Next()
 			return
 		}
@@ -341,16 +352,18 @@ func (h *Handler) RequirePageAccess(pageKey string) gin.HandlerFunc {
 			return
 		}
 		for _, p := range allowed {
-			if p == pageKey {
-				c.Next()
-				return
+			for _, reqKey := range cleaned {
+				if p == reqKey {
+					c.Next()
+					return
+				}
 			}
 		}
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 			"success": false,
 			"code":    "PAGE_ACCESS_DENIED",
 			"error":   "您当前角色未开放此功能模块权限",
-			"page":    pageKey,
+			"page":    strings.Join(cleaned, ","),
 		})
 	}
 }
@@ -361,6 +374,14 @@ func RequirePageAccess(h *Handler, pageKey string) gin.HandlerFunc {
 		return func(c *gin.Context) { c.Next() }
 	}
 	return h.RequirePageAccess(pageKey)
+}
+
+// RequireAnyPageAccess 便捷封装：当未注入 pageacl.Handler 时自动退化为透传。
+func RequireAnyPageAccess(h *Handler, pageKeys ...string) gin.HandlerFunc {
+	if h == nil {
+		return func(c *gin.Context) { c.Next() }
+	}
+	return h.RequireAnyPageAccess(pageKeys...)
 }
 
 // GetEffective 处理 GET /api/v1/ext/page-acl/effective

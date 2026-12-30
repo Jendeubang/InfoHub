@@ -82,6 +82,10 @@ func TestValidateWecomWebhookURL_BlocksSSRF(t *testing.T) {
 		"http://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc",
 		"https://evil.example.com/cgi-bin/webhook/send?key=abc",
 		"https://qyapi.weixin.qq.com/other/endpoint",
+		"https://qyapi.weixin.qq.com/cgi-bin/webhook/send-evil?key=abc",
+		"https://qyapi.weixin.qq.com/cgi-bin/webhook/send",
+		"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=",
+		"https://user:pass@qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc",
 	}
 	for _, u := range bad {
 		if err := validateWecomWebhookURL(u); err == nil {
@@ -91,6 +95,13 @@ func TestValidateWecomWebhookURL_BlocksSSRF(t *testing.T) {
 	good := "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test-key-123"
 	if err := validateWecomWebhookURL(good); err != nil {
 		t.Fatalf("expected valid wecom webhook accepted, got %v", err)
+	}
+	masked := MaskWecomWebhookURL("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcdef1234567890")
+	if strings.Contains(masked, "abcdef1234567890") || !strings.Contains(masked, "abcd****7890") {
+		t.Fatalf("expected masked webhook key, got %s", masked)
+	}
+	if got := MaskWecomWebhookURL("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=short"); !strings.Contains(got, "key=%2A%2A%2A%2A") && !strings.Contains(got, "key=****") {
+		t.Fatalf("expected short key fully masked, got %s", got)
 	}
 }
 

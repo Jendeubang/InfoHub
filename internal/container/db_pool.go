@@ -10,21 +10,24 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 )
 
+const defaultDBMaxOpenConns = 50
+
 // applyDBMaxOpenConns caps the main database pool at DB_MAX_OPEN_CONNS.
 //
-// Unset or 0 keeps database/sql's default of no limit. Without a cap, a burst
-// of parallel requests opens one connection each and the server starts
-// refusing them past max_connections ("sorry, too many clients already");
-// with a cap, the excess requests wait for a free connection instead.
-// Invalid values are logged and ignored so a typo cannot break startup.
+// When unset or invalid, defaults to defaultDBMaxOpenConns (50) so a burst of
+// parallel requests waits for a free connection instead of exhausting Postgres
+// max_connections. Explicitly setting DB_MAX_OPEN_CONNS=0 restores unlimited.
 func applyDBMaxOpenConns(ctx context.Context, sqlDB *sql.DB) {
 	raw := strings.TrimSpace(os.Getenv("DB_MAX_OPEN_CONNS"))
 	if raw == "" {
+		sqlDB.SetMaxOpenConns(defaultDBMaxOpenConns)
+		logger.Infof(ctx, "Database connection pool capped at default %d open connections", defaultDBMaxOpenConns)
 		return
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil || n < 0 {
-		logger.Warnf(ctx, "Ignoring invalid DB_MAX_OPEN_CONNS=%q: want a non-negative integer", raw)
+		sqlDB.SetMaxOpenConns(defaultDBMaxOpenConns)
+		logger.Warnf(ctx, "Ignoring invalid DB_MAX_OPEN_CONNS=%q: falling back to default %d", raw, defaultDBMaxOpenConns)
 		return
 	}
 	sqlDB.SetMaxOpenConns(n)

@@ -410,6 +410,11 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 			wg.Add(1)
 			go func(idx int, att AttachmentUpload) {
 				defer wg.Done()
+				defer func() {
+					if r := recover(); r != nil {
+						errChan <- fmt.Errorf("attachment %d processing panic: %v", idx+1, r)
+					}
+				}()
 
 				processed, err := h.attachmentProcessor.ProcessAttachment(
 					attachmentRuntimeCtx, decodedAttachments[idx], att.FileName, int64(len(decodedAttachments[idx])), tenantID, asrModelID,
@@ -2314,20 +2319,45 @@ func (h *Handler) completeAssistantMessage(
 	// Use WithoutCancel so the goroutine survives after the HTTP request context is done.
 	bgCtx := context.WithoutCancel(ctx)
 	if indexCtx, ok := h.sessionTenantInfoContext(bgCtx); ok {
-		go h.messageService.IndexMessageToKB(
-			indexCtx, userQuery, assistantMessage.Content, assistantMessage.ID, assistantMessage.SessionID)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Errorf(bgCtx, "index message to KB panic recovered for message %s: %v", assistantMessage.ID, r)
+				}
+			}()
+			idxCtx, cancel := context.WithTimeout(indexCtx, 90*time.Second)
+			defer cancel()
+			h.messageService.IndexMessageToKB(
+				idxCtx, userQuery, assistantMessage.Content, assistantMessage.ID, assistantMessage.SessionID)
+		}()
 	}
 	if userQuery != "" && h.suggestionService != nil {
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Errorf(bgCtx, "follow-up suggestion panic recovered for message %s: %v", assistantMessage.ID, r)
+				}
+			}()
+			sugCtx, cancel := context.WithTimeout(bgCtx, 90*time.Second)
+			defer cancel()
 			if _, err := h.suggestionService.EnsureFollowUps(
-				bgCtx, assistantMessage.SessionID, assistantMessage.ID, false,
+				sugCtx, assistantMessage.SessionID, assistantMessage.ID, false,
 			); err != nil {
-				logger.Warnf(bgCtx, "follow-up suggestion generation failed for message %s: %v", assistantMessage.ID, err)
+				logger.Warnf(sugCtx, "follow-up suggestion generation failed for message %s: %v", assistantMessage.ID, err)
 			}
 		}()
 	}
 	if userQuery != "" {
-		go h.recordTurnMemory(bgCtx, assistantMessage, userQuery, userMessageID)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Errorf(bgCtx, "recordTurnMemory panic recovered for message %s: %v", assistantMessage.ID, r)
+				}
+			}()
+			memCtx, cancel := context.WithTimeout(bgCtx, 90*time.Second)
+			defer cancel()
+			h.recordTurnMemory(memCtx, assistantMessage, userQuery, userMessageID)
+		}()
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -36,14 +37,15 @@ func NewOpsHandler(svc *Service, reparseFn ReparseDocFunc, opsToken string) *Ops
 }
 
 // RegisterOpsRoutes 挂载运维巡检与告警回调路由到 /api/v1/ext/ops。
-func RegisterOpsRoutes(r *gin.RouterGroup, h *OpsHandler, g opsGuards) {
+func RegisterOpsRoutes(r *gin.RouterGroup, h *OpsHandler, g opsGuards, pageGuards ...gin.HandlerFunc) {
 	if h == nil {
 		return
 	}
 	ops := r.Group("/ext/ops")
 	{
-		ops.POST("/check-now", g.SystemAdmin(), h.CheckNow)
-		ops.POST("/reparse-failed", g.SystemAdmin(), h.ReparseFailed)
+		adminChain := append([]gin.HandlerFunc{g.SystemAdmin()}, pageGuards...)
+		ops.POST("/check-now", append(append([]gin.HandlerFunc(nil), adminChain...), h.CheckNow)...)
+		ops.POST("/reparse-failed", append(append([]gin.HandlerFunc(nil), adminChain...), h.ReparseFailed)...)
 		// 支持备份脚本携带 X-Ops-Token 回调，或由系统管理员通过控制台触发。
 		ops.POST("/notify-alert", h.NotifyAlert)
 	}
@@ -96,6 +98,9 @@ func (h *OpsHandler) NotifyAlert(c *gin.Context) {
 }
 
 func (h *OpsHandler) authorizeOpsWebhook(c *gin.Context) bool {
+	if types.IsSystemAdminFromContext(c.Request.Context()) {
+		return true
+	}
 	if h.opsToken != "" {
 		got := strings.TrimSpace(c.GetHeader("X-Ops-Token"))
 		if got == "" {

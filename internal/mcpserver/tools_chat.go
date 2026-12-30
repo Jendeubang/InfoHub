@@ -127,8 +127,88 @@ func pickDefaultPublicKBID(allowedKBs map[string]*types.KnowledgeBase) string {
 	return ids[0]
 }
 
+func parseSessionLastMsgTime(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, raw, shanghaiLoc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// detectAmbiguousActiveGroups 在多群几乎同时活跃时返回歧义群名，防止自动锁定 sessions[0] 造成跨群串话。
+func detectAmbiguousActiveGroups(
+	sessions []chatcapture.ActiveGroupSession,
+	allConfigs []chatcapture.GroupConfig,
+	allowedKBs map[string]*types.KnowledgeBase,
+	window time.Duration,
+) []string {
+	if len(sessions) < 2 || window <= 0 {
+		return nil
+	}
+	cfgByChat := make(map[string]chatcapture.GroupConfig, len(allConfigs))
+	for _, cfg := range allConfigs {
+		cfgByChat[cfg.ChatID] = cfg
+	}
+	type activeItem struct {
+		name string
+		at   time.Time
+		ok   bool
+	}
+	active := make([]activeItem, 0, 3)
+	for _, sess := range sessions {
+		cfg, ok := cfgByChat[sess.ChatID]
+		if !ok {
+			continue
+		}
+		if _, allowed := allowedKBs[cfg.TargetKBID]; !allowed {
+			continue
+		}
+		t, parsed := parseSessionLastMsgTime(sess.LastMsgTime)
+		active = append(active, activeItem{
+			name: firstNonEmpty(cfg.GroupName, sess.GroupName, sess.ChatID),
+			at:   t,
+			ok:   parsed,
+		})
+		if len(active) == 3 {
+			break
+		}
+	}
+	if len(active) < 2 || !active[0].ok || !active[1].ok {
+		return nil
+	}
+	diff := active[0].at.Sub(active[1].at)
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > window {
+		return nil
+	}
+	names := make([]string, 0, len(active))
+	for _, it := range active {
+		if it.ok {
+			d := active[0].at.Sub(it.at)
+			if d < 0 {
+				d = -d
+			}
+			if d <= window {
+				names = append(names, it.name)
+			}
+		}
+	}
+	if len(names) < 2 {
+		return nil
+	}
+	return names
+}
+
 // resolveOrDiscoverChatGroup 先同步大智最新加入的群（新群自动默认绑定公开知识库），
 // 再根据 groupQuery 解析目标群；当 groupQuery 为空或为 "current/当前群" 时，自动锁定最近活跃群聊。
+// 若 60 秒内存在多个已授权群并发活跃，则返回明确歧义错误要求调用方显式指定 group，避免串群。
 func (s *Server) resolveOrDiscoverChatGroup(
 	ctx context.Context,
 	ep *types.MCPEndpoint,
@@ -145,6 +225,9 @@ func (s *Server) resolveOrDiscoverChatGroup(
 	}
 
 	if isCurrentGroupSelector(groupQuery) {
+		if ambiguous := detectAmbiguousActiveGroups(sessions, allConfigs, allowedKBs, 60*time.Second); len(ambiguous) >= 2 {
+			return nil, "", allConfigs, fmt.Errorf("检测到最近 60 秒内多个群聊并发活跃（%s），为避免串群请显式指定 group 参数", strings.Join(ambiguous, "、"))
+		}
 		if len(sessions) > 0 {
 			m, denied := resolveChatGroup(allConfigs, allowedKBs, sessions[0].ChatID)
 			return m, denied, allConfigs, nil
