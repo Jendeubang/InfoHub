@@ -13,7 +13,7 @@ const source = readFileSync(new URL('./ImageGallery.vue', import.meta.url), 'utf
 const compiled = ts.transpileModule(`${source}\nexport {
   items, page, total, loading, error, keyword, hasMore, viewerIndex, viewerOpen,
   reload, loadMore, openViewer, onViewerLoadMore, initGallery,
-  resolveImageSrc, thumbUrls, sortBy, sortOrder, imagePage, attrRows,
+  resolveImageSrc, resolveThumbSrc, thumbUrls, sortBy, sortOrder, imagePage, attrRows,
 }`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
 function setup(proxyImages = false, sortIDs: string[] = []) {
@@ -44,9 +44,11 @@ function setup(proxyImages = false, sortIDs: string[] = []) {
     },
     '@/api/auth': { updateMyPreferences: async () => {} },
     './galleryImageSrc': {
-      galleryImageRequest: (url: string, kb: string) => proxyImages && url.startsWith('local://')
-        ? { url: `/kb/${kb}/${url}`, headers: { Authorization: 'test-token' } }
-        : null,
+      galleryImageRequest: (url: string, kb: string, options?: { thumb?: boolean; width?: number }) => {
+        if (!proxyImages || !url.startsWith('local://')) return null
+        const suffix = options?.thumb ? `&thumb=1&w=${options.width ?? 480}` : ''
+        return { url: `/kb/${kb}/${url}${suffix}`, headers: { Authorization: 'test-token' } }
+      },
     },
   }
   const state: any = {}
@@ -199,8 +201,9 @@ test('unmount aborts a thumbnail fetch and ignores a response that arrives anywa
   const listing = state.reload()
   calls[0].resolve({ items: [{ id: 'a', url: 'local://image' } as ImageAsset], total: 1, page: 1, pageSize: 24 })
   await listing
-  const pending = state.resolveImageSrc('local://image')
+  const pending = state.resolveThumbSrc('local://image')
   unmount()
+  assert.equal(imageCalls.length, 1)
   assert.equal(imageCalls[0].signal?.aborted, true)
   let bodyReads = 0
   imageCalls[0].resolve({ ok: true, blob: async () => { bodyReads++; return new Blob(['image']) } })
@@ -352,4 +355,58 @@ test('图片详情不展示内部图序号并使用页码名称', () => {
   assert.equal(rows[0].label, 'knowledgeEditor.wikiBrowser.gallery.attr.builtin_page')
   assert.equal(rows[0].value, '2')
   assert.equal(state.attrRows({ attrs: { 'source.page': 'invalid' } }).length, 0, '非法页码不应出现在详情中')
+})
+
+test('缩略图请求并发限流在4路以内且携带thumb参数', async () => {
+  const { state, calls, imageCalls, respondImage, unmount } = setup(true)
+  const listing = state.reload()
+  const batch = Array.from({ length: 10 }, (_, i) => ({
+    id: `img-${i}`,
+    url: `local://img-${i}.jpg`,
+  }) as ImageAsset)
+  calls[0].resolve({ items: batch, total: 10, page: 1, pageSize: 24 })
+  await listing
+  await settleImages()
+
+  assert.equal(imageCalls.length, 4, '首轮同时在途的缩略图请求不得超过4路')
+  assert.ok(imageCalls.every((c) => c.url.endsWith('&thumb=1&w=480')), '网格必须请求缩略图')
+
+  for (let i = 0; i < 4; i++) respondImage(i)
+  await settleImages()
+  assert.equal(imageCalls.length, 8, '前4路完成后应继续补发下4路')
+
+  for (let i = 4; i < 10; i++) {
+    respondImage(i)
+    await settleImages()
+  }
+  assert.equal(imageCalls.length, 10)
+  assert.equal(Object.keys(state.thumbUrls.value).length, 10)
+  unmount()
+})
+
+test('缩略图与大图查看器缓存分离并在卸载时全部释放', async () => {
+  const { state, calls, imageCalls, respondImage, created, revoked, unmount } = setup(true)
+  const listing = state.reload()
+  calls[0].resolve({
+    items: [{ id: 'a', url: 'local://photo.jpg' } as ImageAsset],
+    total: 1,
+    page: 1,
+    pageSize: 24,
+  })
+  await listing
+  await settleImages()
+
+  assert.equal(imageCalls[0].url, '/kb/kb-1/local://photo.jpg&thumb=1&w=480')
+  respondImage(0)
+  await settleImages()
+
+  const full = state.resolveImageSrc('local://photo.jpg')
+  assert.equal(imageCalls.length, 2, '查看器应独立请求原图')
+  assert.equal(imageCalls[1].url, '/kb/kb-1/local://photo.jpg')
+  respondImage(1)
+  await full
+
+  assert.equal(created.length, 2)
+  unmount()
+  assert.deepEqual(revoked.sort(), [...created].sort())
 })

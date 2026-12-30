@@ -21,6 +21,8 @@ type Options struct {
 	Disposition  string
 	CacheControl string
 	Size         int64
+	// CacheKey 用于跨请求稳定 ETag 与缩略图内存缓存（必须包含租户 ID 隔离）。
+	CacheKey string
 }
 
 // Serve closes reader on every path. Seekable backends support standard Range
