@@ -18,5 +18,8 @@ func RegisterRoutes(r *gin.Engine, h *Handler) {
 		secured.DELETE("/documents/by-external/:external_id", h.DeleteDocumentByExternalID)
 		secured.POST("/retrieve", h.Retrieve)
 		secured.POST("/ask", h.Ask)
+		secured.POST("/semantic/context", h.SemanticContext)
+		secured.POST("/experiences", h.RecordExperience)
+		secured.POST("/experiences/recall", h.RecallExperiences)
 	}
 }

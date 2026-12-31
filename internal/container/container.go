@@ -89,6 +89,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
 	"github.com/Tencent/WeKnora/internal/extension/chatdigest"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
+	"github.com/Tencent/WeKnora/internal/extension/experience"
 	"github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/glossary"
 	"github.com/Tencent/WeKnora/internal/extension/imreply"
@@ -102,6 +103,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
+	"github.com/Tencent/WeKnora/internal/extension/semantic"
 	"github.com/Tencent/WeKnora/internal/extension/uploadguard"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
 	"github.com/Tencent/WeKnora/internal/extension/wecomnotify"
@@ -459,6 +461,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(func(store *qafeedback.Store, kgService interfaces.KnowledgeService) *qafeedback.Handler {
 		return qafeedback.NewHandler(store, kgService)
+	}))
+	// 业务语义与口径中心（模块 A）：指标口径、五层经营与排产推演模板、Query 改写约束。
+	must(container.Provide(func(db *gorm.DB) *semantic.Store {
+		return semantic.NewStore(db)
+	}))
+	must(container.Provide(func(store *semantic.Store) *semantic.Handler {
+		return semantic.NewHandler(store)
+	}))
+	// 决策经验循环引擎（模块 B）：有限排产 & 按订单需求排产正反经验回写与双轨召回。
+	must(container.Provide(func(db *gorm.DB) *experience.Store {
+		return experience.NewStore(db)
+	}))
+	must(container.Provide(func(store *experience.Store) *experience.Handler {
+		return experience.NewHandler(store)
 	}))
 
 	// 审批与运维企微主动通知（文档流转审批 + 分级临期预警 + 双人复核 + 解析失败/链路异常运维告警 + 瞬态失败自愈）。
@@ -1261,6 +1277,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		obsHandler *observability.Handler,
 		kbSvc interfaces.KnowledgeBaseService,
 		fbStore *qafeedback.Store,
+		semStore *semantic.Store,
+		expStore *experience.Store,
+		openHandler *openapi.Handler,
 		cleaner interfaces.ResourceCleaner,
 	) {
 		if obsHandler != nil && kbSvc != nil {
@@ -1307,6 +1326,18 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		if srv != nil && fbStore != nil {
 			srv.SetFeedbackStore(fbStore)
+		}
+		if srv != nil && semStore != nil {
+			srv.SetSemanticStore(semStore)
+		}
+		if srv != nil && expStore != nil {
+			srv.SetExperienceStore(expStore)
+		}
+		if openHandler != nil && semStore != nil {
+			openHandler.SetSemanticStore(semStore)
+		}
+		if openHandler != nil && expStore != nil {
+			openHandler.SetExperienceStore(expStore)
 		}
 		// 群聊图片自动转存复用 MCP Server 的 DocReader + 离线 PP-OCR 文字识别。
 		if srv != nil && chatSvc != nil {
