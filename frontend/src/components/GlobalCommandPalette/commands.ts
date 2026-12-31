@@ -1,7 +1,6 @@
 import type { Router } from 'vue-router'
 import type { Composer } from 'vue-i18n'
 import { openNewUserGuide } from '@/config/contextualGuides'
-import { useAssistantStore } from '@/stores/assistant'
 import { useSettingsStore } from '@/stores/settings'
 
 /**
@@ -28,10 +27,6 @@ export interface CommandContext {
   close: () => void
 }
 
-function assistantName(t: Composer['t']): string {
-  return useAssistantStore().displayName || t('assistant.title')
-}
-
 /**
  * Build the flat command list. Commands are intentionally static — dynamic
  * entities (KBs / agents / sessions) live in their own result groups.
@@ -39,16 +34,6 @@ function assistantName(t: Composer['t']): string {
 export function buildCommands(ctx: CommandContext): CmdkCommand[] {
   const { router, t, close } = ctx
   return [
-    {
-      id: 'open-assistant',
-      label: t('commandPalette.quick.assistant', { name: assistantName(t) }),
-      icon: 'assistant',
-      keywords: ['assistant', 'help', 'weknora', 'kora', '助手', '帮助', 'ассистент', useAssistantStore().displayName].filter(Boolean),
-      run: () => {
-        close()
-        useAssistantStore().open()
-      },
-    },
     {
       id: 'new-chat',
       label: t('commandPalette.quick.newChat'),
