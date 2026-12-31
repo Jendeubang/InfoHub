@@ -38,6 +38,7 @@ type RoleDefinition struct {
 var AllPages = []PageDefinition{
 	{Key: "creatChat", Label: "新建对话", Desc: "AI 知识问答、多轮会话与文档生成", Group: "workspace"},
 	{Key: "knowledge-bases", Label: "知识库", Desc: "浏览与检索授权知识库、按目录管理文档", Group: "workspace"},
+	{Key: "image-search", Label: "图片检索", Desc: "搜图里的文字（零费用本地 OCR）与以图搜相似图", Group: "workspace"},
 	{Key: "artifacts", Label: "产物", Desc: "沉淀并预览/下载机器人生成的文档、Word、Excel、PDF 产物", Group: "workspace"},
 	{Key: "agents", Label: "智能体", Desc: "查看和编排自定义 AI 智能体", Group: "workspace"},
 	{Key: "automations", Label: "自动化", Desc: "定时任务与自动化知识处理流程", Group: "workspace"},
@@ -65,12 +66,14 @@ var DefaultRolePages = map[string][]string{
 	"viewer": {
 		"creatChat",
 		"knowledge-bases",
+		"image-search",
 		"artifacts",
 		"settings",
 	},
 	"contributor": {
 		"creatChat",
 		"knowledge-bases",
+		"image-search",
 		"artifacts",
 		"agents",
 		"doc-governance",
@@ -79,6 +82,7 @@ var DefaultRolePages = map[string][]string{
 	"admin": {
 		"creatChat",
 		"knowledge-bases",
+		"image-search",
 		"artifacts",
 		"agents",
 		"automations",
@@ -92,6 +96,7 @@ var DefaultRolePages = map[string][]string{
 	"owner": {
 		"creatChat",
 		"knowledge-bases",
+		"image-search",
 		"artifacts",
 		"agents",
 		"automations",

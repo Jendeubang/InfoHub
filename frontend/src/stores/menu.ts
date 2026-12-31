@@ -46,8 +46,8 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'menu.observability', icon: 'observability', path: 'observability', requiredCapability: 'extension.observability' },
     { title: '', titleKey: 'menu.auditConsole', icon: 'audit-console', path: 'audit-console' },
     { title: '', titleKey: 'menu.hybridRouting', icon: 'hybrid-routing', path: 'hybrid-routing', requiredCapability: 'extension.hybrid_routing' },
-    // 以图搜图：代码保留，暂不在菜单展示（2026-12-02 决定，暂不做复杂搜索）
-    // { title: '', titleKey: 'menu.imageSearch', icon: 'file', path: 'image-search' },
+    // 图片检索：搜图里的文字（零费用本地 OCR）与以图搜相似图，受 FEATURE_IMAGE_SEARCH_ENABLED 控制。
+    { title: '', titleKey: 'menu.imageSearch', icon: 'file', path: 'image-search', requiredCapability: 'extension.image_search' },
     { title: '', titleKey: 'menu.settings', icon: 'setting', path: 'settings' },
     { title: '', titleKey: 'menu.logout', icon: 'logout', path: 'logout' }
   ])
