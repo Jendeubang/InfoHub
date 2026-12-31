@@ -645,7 +645,7 @@ export default {
     wecomWorkspace: '会议与微盘',
     lexiangSync: '乐享同步',
     chatCapture: '群聊沉淀',
-    imageSearch: '以图搜图',
+    imageSearch: '图片检索',
     agents: '智能体',
     automations: '自动化',
     artifacts: '产物',

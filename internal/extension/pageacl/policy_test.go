@@ -53,8 +53,8 @@ func TestRolePagePoliciesSaveAndEffectiveResolution(t *testing.T) {
 		} `json:"data"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &resp)
-	if len(resp.Data.AllowedPages) != 4 {
-		t.Fatalf("expected 4 default viewer pages, got %v", resp.Data.AllowedPages)
+	if len(resp.Data.AllowedPages) != 5 {
+		t.Fatalf("expected 5 default viewer pages, got %v", resp.Data.AllowedPages)
 	}
 
 	// 2. 管理员将普通成员配置为仅看「新建对话」和「产物」
