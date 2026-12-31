@@ -208,3 +208,45 @@ func TestEvalCenter_AppendCaseIdempotent(t *testing.T) {
 		t.Fatalf("expected idempotent dedupe, got suite=%+v appended=%v err=%v", s2, appended2, err)
 	}
 }
+
+type multiChunkSameDocSearcher struct{}
+
+func (multiChunkSameDocSearcher) HybridSearch(_ context.Context, _ string, _ types.SearchParams) ([]*types.SearchResult, error) {
+	return []*types.SearchResult{
+		{ID: "ch-1", KnowledgeID: "doc-spec", KnowledgeTitle: "08-设计说明书.md", Content: "## 2. 语义层表设计", Score: 0.91},
+		{ID: "ch-2", KnowledgeID: "doc-spec", KnowledgeTitle: "08-设计说明书.md", Content: "依据文件：01-建模规范.md，涵盖本体层", Score: 0.88},
+		{ID: "ch-3", KnowledgeID: "doc-spec", KnowledgeTitle: "08-设计说明书.md", Content: "第三段补充说明", Score: 0.85},
+		{ID: "ch-4", KnowledgeID: "doc-spec", KnowledgeTitle: "08-设计说明书.md", Content: "第四段应被单文档上限 3 截断", Score: 0.84},
+		{ID: "ch-5", KnowledgeID: "doc-other", KnowledgeTitle: "其他文档.md", Content: "其他内容", Score: 0.70},
+	}, nil
+}
+
+func TestSearchHybridForEval_RetainsComplementaryChunksWithDocCap(t *testing.T) {
+	got, blocked, err := searchHybridForEval(
+		context.Background(),
+		multiChunkSameDocSearcher{},
+		[][]string{{"kb-1"}},
+		map[string]bool{},
+		"设计说明书依据哪些文件",
+		5,
+	)
+	if err != nil || blocked != 0 {
+		t.Fatalf("unexpected err=%v blocked=%d", err, blocked)
+	}
+	if len(got) != 4 {
+		t.Fatalf("expected 4 chunks (3 from doc-spec + 1 from doc-other), got %d: %+v", len(got), got)
+	}
+	specCnt := 0
+	hasBasis := false
+	for _, item := range got {
+		if item.knowledgeID == "doc-spec" {
+			specCnt++
+		}
+		if strings.Contains(item.content, "01-建模规范.md") {
+			hasBasis = true
+		}
+	}
+	if specCnt != 3 || !hasBasis {
+		t.Fatalf("expected 3 doc-spec chunks including basis chunk, got specCnt=%d hasBasis=%v", specCnt, hasBasis)
+	}
+}

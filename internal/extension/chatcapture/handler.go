@@ -8,16 +8,23 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
 	service *Service
 	store   *Store
+	kbSvc   interfaces.KnowledgeBaseService
 }
 
 func NewHandler(service *Service, store *Store) *Handler {
 	return &Handler{service: service, store: store}
+}
+
+// SetKBService 注入知识库服务，用于跨库 OCR 检索时收紧当前用户有权访问的知识库范围。
+func (h *Handler) SetKBService(kbSvc interfaces.KnowledgeBaseService) {
+	h.kbSvc = kbSvc
 }
 
 func (h *Handler) Import(c *gin.Context) {
@@ -336,6 +343,72 @@ func (h *Handler) BackfillGallery(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": stats})
+}
+
+// BackfillGalleryOCR 批量对当前租户缺失 OCR 文本的画廊图片执行零费用本地 RapidOCR 补识。
+func (h *Handler) BackfillGalleryOCR(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		writeError(c, http.StatusUnauthorized, "tenant required")
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	stats, err := h.service.BackfillGalleryOCR(ctx, tenantID, limit)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": stats})
+}
+
+// SearchGalleryOCR GET /api/v1/ext/image-search/ocr?q=&kb_ids=&limit=24&offset=0
+// 在当前用户有权限的知识库范围内搜索画廊图片 OCR 识别文字、描述与来源文档标题。
+func (h *Handler) SearchGalleryOCR(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		writeError(c, http.StatusUnauthorized, "tenant required")
+		return
+	}
+	var allowedKBIDs []string
+	if h.kbSvc != nil {
+		kbs, err := h.kbSvc.ListKnowledgeBasesByTenantID(ctx, tenantID)
+		if err != nil {
+			writeError(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, kb := range kbs {
+			if kb != nil && kb.ID != "" {
+				allowedKBIDs = append(allowedKBIDs, kb.ID)
+			}
+		}
+	}
+	if reqRaw := strings.TrimSpace(c.Query("kb_ids")); reqRaw != "" {
+		requested := make(map[string]struct{})
+		for _, part := range strings.Split(reqRaw, ",") {
+			if v := strings.TrimSpace(part); v != "" {
+				requested[v] = struct{}{}
+			}
+		}
+		if len(allowedKBIDs) > 0 {
+			filtered := make([]string, 0, len(requested))
+			for _, id := range allowedKBIDs {
+				if _, want := requested[id]; want {
+					filtered = append(filtered, id)
+				}
+			}
+			allowedKBIDs = filtered
+		}
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "24"))
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	res, err := h.service.SearchGalleryByOCR(ctx, tenantID, allowedKBIDs, c.Query("q"), limit, offset)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
 }
 
 func writeError(c *gin.Context, status int, message string) {

@@ -24,5 +24,15 @@ func RegisterRoutes(r *gin.RouterGroup, h *Handler, g guards) {
 		grp.GET("/archives", h.ListArchives)
 		grp.POST("/groups/:chat_id/rollup", g.Admin(), h.RollupGroup)
 		grp.POST("/backfill-gallery", g.Admin(), h.BackfillGallery)
+		grp.POST("/backfill-ocr", g.Admin(), h.BackfillGalleryOCR)
 	}
+}
+
+// RegisterImageSearchRoutes 挂载跨库「搜图里的文字」接口 /api/v1/ext/image-search/ocr。
+func RegisterImageSearchRoutes(r *gin.RouterGroup, h *Handler, pageMiddlewares ...gin.HandlerFunc) {
+	if h == nil {
+		return
+	}
+	grp := r.Group("/ext/image-search", pageMiddlewares...)
+	grp.GET("/ocr", h.SearchGalleryOCR)
 }

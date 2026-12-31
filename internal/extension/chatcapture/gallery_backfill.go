@@ -186,6 +186,21 @@ func (s *Service) backfillOneChatImage(ctx context.Context, knowledgeID string, 
 		return errSkipBackfill
 	}
 
+	// 若历史 Markdown 中尚无 OCR 文字且已注入零费用本地 RapidOCR，则自动补识。
+	if ocrText == "" && s.textExtractor != nil {
+		ocrCtx, ocrCancel := context.WithTimeout(ctx, 45*time.Second)
+		txt, oErr := s.textExtractor.ExtractChatAttachmentText(ocrCtx, imgBytes, "backfill"+ext, true)
+		ocrCancel()
+		if oErr != nil {
+			logger.Warnf(ctx, "[InfoHub][ChatCapture] backfill OCR failed for doc=%s: %v", knowledgeID, oErr)
+		} else {
+			ocrText = strings.TrimSpace(txt)
+			if r := []rune(ocrText); len(r) > attachmentOCRMaxRunes {
+				ocrText = string(r[:attachmentOCRMaxRunes])
+			}
+		}
+	}
+
 	var chunk struct {
 		ID        string `gorm:"column:id"`
 		ImageInfo string `gorm:"column:image_info"`
@@ -238,4 +253,125 @@ func (s *Service) backfillOneChatImage(ctx context.Context, knowledgeID string, 
 		return fmt.Errorf("update chunk image_info: %w", err)
 	}
 	return nil
+}
+
+// GalleryOCRBackfillStats 汇总画廊缺失 OCR 文本图片批量补识结果。
+type GalleryOCRBackfillStats struct {
+	Scanned int `json:"scanned"`
+	Updated int `json:"updated"`
+	Empty   int `json:"empty"`
+	Failed  int `json:"failed"`
+}
+
+// BackfillGalleryOCR 扫描当前租户 chunk_images 中尚无 ocr_text 的图片，
+// 调用零费用本地 RapidOCR（通过已注入的 AttachmentTextExtractor）识别文字并回写
+// chunks.image_info 与 chunks.content，使画廊检索与 RAG 问答双端均可命中图中文字。
+func (s *Service) BackfillGalleryOCR(ctx context.Context, tenantID uint64, limit int) (GalleryOCRBackfillStats, error) {
+	var stats GalleryOCRBackfillStats
+	if s == nil || s.store == nil || s.store.db == nil || s.fileSvc == nil || s.textExtractor == nil {
+		return stats, fmt.Errorf("OCR 补全服务未就绪（需连接 FileService 与 DocReader RapidOCR）")
+	}
+	if tenantID == 0 {
+		return stats, fmt.Errorf("tenant_id is required")
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+
+	var rows []struct {
+		ChunkID    string `gorm:"column:chunk_id"`
+		ImageIndex int    `gorm:"column:image_index"`
+		URL        string `gorm:"column:url"`
+	}
+	if err := s.store.db.WithContext(ctx).Table("chunk_images AS i").
+		Select("i.chunk_id, i.image_index, i.url").
+		Joins("JOIN knowledges AS k ON k.id = i.knowledge_id AND k.tenant_id = i.tenant_id AND k.deleted_at IS NULL").
+		Where("i.tenant_id = ? AND COALESCE(TRIM(i.ocr_text), '') = '' AND COALESCE(TRIM(i.url), '') <> ''", tenantID).
+		Order("i.updated_at DESC").
+		Limit(limit).
+		Scan(&rows).Error; err != nil {
+		return stats, err
+	}
+
+	stats.Scanned = len(rows)
+	execCtx := types.WithExecutionTenant(ctx, tenantID)
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			break
+		}
+		rc, err := s.fileSvc.GetFile(execCtx, row.URL)
+		if err != nil {
+			stats.Failed++
+			logger.Warnf(ctx, "[InfoHub][ChatCapture] read image for OCR failed chunk=%s err=%v", row.ChunkID, err)
+			continue
+		}
+		data, rErr := io.ReadAll(io.LimitReader(rc, 20<<20))
+		_ = rc.Close()
+		if rErr != nil || len(data) == 0 {
+			stats.Failed++
+			continue
+		}
+		ocrCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		txt, oErr := s.textExtractor.ExtractChatAttachmentText(ocrCtx, data, "gallery"+safeImageExt("", ""), true)
+		cancel()
+		if oErr != nil {
+			stats.Failed++
+			logger.Warnf(ctx, "[InfoHub][ChatCapture] local OCR failed chunk=%s err=%v", row.ChunkID, oErr)
+			continue
+		}
+		txt = strings.TrimSpace(txt)
+		if txt == "" {
+			stats.Empty++
+			continue
+		}
+		if r := []rune(txt); len(r) > attachmentOCRMaxRunes {
+			txt = string(r[:attachmentOCRMaxRunes])
+		}
+
+		var chunk struct {
+			ImageInfo string `gorm:"column:image_info"`
+			Content   string `gorm:"column:content"`
+		}
+		if err := s.store.db.WithContext(ctx).Table("chunks").
+			Select("image_info, content").
+			Where("id = ? AND tenant_id = ?", row.ChunkID, tenantID).
+			Scan(&chunk).Error; err != nil {
+			stats.Failed++
+			continue
+		}
+		var infos []types.ImageInfo
+		if err := json.Unmarshal([]byte(chunk.ImageInfo), &infos); err != nil || row.ImageIndex < 0 || row.ImageIndex >= len(infos) {
+			stats.Failed++
+			continue
+		}
+		infos[row.ImageIndex].OCRText = txt
+		updatedJSON, err := json.Marshal(infos)
+		if err != nil {
+			stats.Failed++
+			continue
+		}
+		updates := map[string]any{
+			"image_info": string(updatedJSON),
+			"updated_at": time.Now().UTC(),
+		}
+		if !strings.Contains(chunk.Content, txt) {
+			newContent := strings.TrimSpace(chunk.Content)
+			if newContent != "" {
+				newContent += "\n\n"
+			}
+			newContent += "## 图片文字（OCR 识别）\n\n" + txt
+			updates["content"] = newContent
+		}
+		if err := s.store.db.WithContext(ctx).Table("chunks").
+			Where("id = ? AND tenant_id = ?", row.ChunkID, tenantID).
+			Updates(updates).Error; err != nil {
+			stats.Failed++
+			continue
+		}
+		stats.Updated++
+	}
+	return stats, nil
 }

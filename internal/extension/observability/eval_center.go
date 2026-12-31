@@ -961,7 +961,8 @@ func searchHybridForEval(
 	if searcher == nil || len(kbGroups) == 0 {
 		return nil, 0, nil
 	}
-	bestByDoc := make(map[string]scoredChunk)
+	const maxPerDoc = 3
+	bestByChunk := make(map[string]scoredChunk)
 	blockedHits := 0
 	var lastErr error
 	succeededGroups := 0
@@ -1003,8 +1004,12 @@ func searchHybridForEval(
 			if h.VectorScore > score {
 				score = h.VectorScore
 			}
-			if prev, exists := bestByDoc[h.KnowledgeID]; !exists || score > prev.score {
-				bestByDoc[h.KnowledgeID] = scoredChunk{
+			chunkKey := strings.TrimSpace(h.ID)
+			if chunkKey == "" {
+				chunkKey = h.KnowledgeID + "|" + trimRunesObs(h.Content, 40)
+			}
+			if prev, exists := bestByChunk[chunkKey]; !exists || score > prev.score {
+				bestByChunk[chunkKey] = scoredChunk{
 					knowledgeID: h.KnowledgeID,
 					title:       title,
 					content:     h.Content,
@@ -1018,18 +1023,30 @@ func searchHybridForEval(
 		return nil, blockedHits, lastErr
 	}
 
-	list := make([]scoredChunk, 0, len(bestByDoc))
-	for _, v := range bestByDoc {
-		list = append(list, v)
+	allChunks := make([]scoredChunk, 0, len(bestByChunk))
+	for _, v := range bestByChunk {
+		allChunks = append(allChunks, v)
 	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].score != list[j].score {
-			return list[i].score > list[j].score
+	sort.Slice(allChunks, func(i, j int) bool {
+		if allChunks[i].score != allChunks[j].score {
+			return allChunks[i].score > allChunks[j].score
 		}
-		return list[i].title < list[j].title
+		if allChunks[i].title != allChunks[j].title {
+			return allChunks[i].title < allChunks[j].title
+		}
+		return allChunks[i].content < allChunks[j].content
 	})
-	if len(list) > topK {
-		list = list[:topK]
+	docCount := make(map[string]int)
+	list := make([]scoredChunk, 0, topK)
+	for _, c := range allChunks {
+		if docCount[c.knowledgeID] >= maxPerDoc {
+			continue
+		}
+		docCount[c.knowledgeID]++
+		list = append(list, c)
+		if len(list) >= topK {
+			break
+		}
 	}
 	return list, blockedHits, nil
 }

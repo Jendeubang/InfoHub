@@ -410,7 +410,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		return svc
 	}))
-	must(container.Provide(chatcapture.NewHandler))
+	must(container.Provide(func(svc *chatcapture.Service, store *chatcapture.Store, kbSvc interfaces.KnowledgeBaseService) *chatcapture.Handler {
+		h := chatcapture.NewHandler(svc, store)
+		h.SetKBService(kbSvc)
+		return h
+	}))
 	// 数据中台开放网关（/api/open/v1/*）：默认开启，可通过 WEKNORA_EDITION / FEATURE_OPEN_API_ENABLED 控制。
 	must(container.Provide(func(db *gorm.DB) *openapi.Store {
 		return openapi.NewStore(db)
