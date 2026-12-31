@@ -152,7 +152,10 @@ export default {
         },
         outcome: {
           success: '성공',
-          denied: '거부'
+          denied: '거부',
+          failed: '실패',
+          failure: '실패',
+          error: '오류'
         },
         action: {
           'system.setting_changed': '시스템 설정 변경',
@@ -577,7 +580,8 @@ export default {
           multimodal: '멀티모달 처리',
           graph: '그래프 추출',
           question: '질문 생성',
-          wiki: 'Wiki 처리'
+          wiki: 'Wiki 처리',
+          memory: '장기 기억'
         },
         queueDescriptions: {
           default: '문서 파싱, 수동 재파싱',
@@ -589,7 +593,8 @@ export default {
           multimodal: '이미지 OCR, 시각 설명',
           graph: '청크 단위 그래프 추출',
           question: '청크 단위 질문 생성',
-          wiki: '콘텐츠 생성, 인덱스 마무리'
+          wiki: '콘텐츠 생성, 인덱스 마무리',
+          memory: '대화 기억 추출 및 아카이브 정리'
         },
         errors: {
           generic: '큐 상태를 불러오지 못했습니다'

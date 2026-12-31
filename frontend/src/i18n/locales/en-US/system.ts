@@ -343,7 +343,8 @@ export default {
           multimodal: 'Multimodal',
           graph: 'Graph extraction',
           question: 'Questions',
-          wiki: 'Wiki pipeline'
+          wiki: 'Wiki pipeline',
+          memory: 'Long-term memory'
         },
         queueDescriptions: {
           default: 'Document parse, manual reparse',
@@ -355,7 +356,8 @@ export default {
           multimodal: 'Image OCR, vision captions',
           graph: 'Chunk-level graph extraction',
           question: 'Chunk-level question generation',
-          wiki: 'Content generation, index finalize'
+          wiki: 'Content generation, index finalize',
+          memory: 'Conversation memory extraction and archive organization'
         }
       },
       keyLabels: {
@@ -603,7 +605,10 @@ export default {
         },
         outcome: {
           success: 'Success',
-          denied: 'Denied'
+          denied: 'Denied',
+          failed: 'Failed',
+          failure: 'Failed',
+          error: 'Error'
         },
         target: {
           bulkQuota: 'Bulk sync: default storage quota',

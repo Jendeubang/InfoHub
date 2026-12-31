@@ -22,6 +22,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/artifacthub"
 	"github.com/Tencent/WeKnora/internal/extension/auditguard"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
+	"github.com/Tencent/WeKnora/internal/extension/bizsync"
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
 	"github.com/Tencent/WeKnora/internal/extension/experience"
@@ -74,6 +75,7 @@ type RouterParams struct {
 	QAFeedbackHandler            *qafeedback.Handler     `optional:"true"`
 	SemanticHandler              *semantic.Handler       `optional:"true"`
 	ExperienceHandler            *experience.Handler     `optional:"true"`
+	BizSyncHandler               *bizsync.Handler        `optional:"true"`
 	PageACLHandler               *pageacl.Handler        `optional:"true"`
 	ArtifactHubHandler           *artifacthub.Handler    `optional:"true"`
 	FileService                  interfaces.FileService
@@ -566,6 +568,12 @@ func NewRouter(params RouterParams) *gin.Engine {
 		experience.RegisterRoutes(
 			v1,
 			params.ExperienceHandler,
+			rbacGuards,
+			pageacl.RequirePageAccess(params.PageACLHandler, "observability"),
+		)
+		bizsync.RegisterRoutes(
+			v1,
+			params.BizSyncHandler,
 			rbacGuards,
 			pageacl.RequirePageAccess(params.PageACLHandler, "observability"),
 		)

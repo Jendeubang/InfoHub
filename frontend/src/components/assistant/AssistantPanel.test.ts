@@ -125,6 +125,7 @@ async function fixture(
     '@/stores/menu': { useMenuStore: () => ({ updataMenuChildren: (entry: unknown) => menuEntries.push(entry) }) },
     '@/stores/auth': { useAuthStore: () => auth },
     '@/stores/assistant': stores,
+    '@/extensions/config/assistantExtensionPages': { getExtensionAssistantPage: () => null },
     '@/utils/assistantDataChange': { useAssistantDataChange: (callback: () => void, options: { areas: string[] }) => {
       assert.deepEqual(Array.from(options.areas), ['workspace'])
       workspaceChanged = callback
@@ -163,6 +164,7 @@ async function fixture(
   app.component('t-icon', emptyComponent)
   app.component('t-loading', emptyComponent)
   app.component('t-tooltip', vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }))
+  app.component('t-popup', vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }))
   app.component('t-button', vue.defineComponent({ setup: (_, { slots }) => () => vue.h('button', slots.default?.()) }))
   const body = node('body')
   const root = node('app-root')
@@ -191,6 +193,8 @@ async function fixture(
 test('welcome descriptions and questions change with pages and toolbox tabs without starting a conversation', async () => {
   const f = await fixture()
   try {
+    // 线上已默认关闭企业知识助手页面感知，本用例显式开启以校验历史路由上下文联动逻辑。
+    f.assistant.setPageAccess(true)
     f.assistant.open()
     await flush()
     const questions = () => f.findAll(node => node.props.class === 'assistant-starter')
@@ -237,6 +241,7 @@ test('welcome descriptions and questions change with pages and toolbox tabs with
 test('open resources and dialogs have their own welcome content and return to page content when closed', async () => {
   const f = await fixture()
   try {
+    f.assistant.setPageAccess(true)
     f.route.name = 'agentList'
     f.assistant.setPageTitle('Agents')
     const owner = Symbol('open-resource')
@@ -281,6 +286,7 @@ test('open resources and dialogs have their own welcome content and return to pa
 test('each settings section has its own welcome questions', async () => {
   const f = await fixture()
   try {
+    f.assistant.setPageAccess(true)
     f.assistant.open()
     const owner = Symbol('settings')
     const questions = () => f.findAll(node => node.props.class === 'assistant-starter')
@@ -406,6 +412,7 @@ for (const existing of [false, true]) {
     let creations = 0
     const f = await fixture(async () => { creations++; return { data: { id: 'new-session' } } })
     try {
+      f.assistant.setPageAccess(true)
       if (existing) f.assistant.setSession('ongoing-session')
       f.assistant.publishPageContext(Symbol(), { knowledgeBaseId: 'kb-a', knowledgeId: 'document-a' })
       f.assistant.setPageSelection({ text: 'Selected content', field: 'Document' })
@@ -451,6 +458,7 @@ for (const existing of [false, true]) {
 test('contextual actions expire when their page, conversation, workspace or access changes', async () => {
   const f = await fixture()
   try {
+    f.assistant.setPageAccess(true)
     const owner = Symbol()
     f.assistant.publishPageContext(owner, { knowledgeBaseId: 'kb-a', knowledgeId: 'document-a' })
     const suggest = () => f.assistant.showActionSuggestions({ label: 'Document actions', actions: [
@@ -465,12 +473,14 @@ test('contextual actions expire when their page, conversation, workspace or acce
       () => { f.auth.effectiveTenantId = 2 },
       () => f.assistant.setPageAccess(false),
     ]) {
+      f.assistant.setPageAccess(true)
       suggest()
       assert.ok(f.assistant.actionSuggestions)
       change()
       await flush()
       assert.equal(f.assistant.actionSuggestions, null)
     }
+    f.assistant.setPageAccess(false)
     suggest()
     assert.equal(f.assistant.actionSuggestions, null, 'page access must be enabled')
   } finally { f.close() }

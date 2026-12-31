@@ -93,6 +93,7 @@ const EXTRA_PREFIXES = [
   'contextualGuide.agentList.steps.',
   'contextualGuide.agentCreate.steps.',
   'datasource.syncError.',
+  'datasource.prereqOpenConsole_',
   'kbSettings.parser.engines.',
   'model.editor.description.',
   'integrations.tabs.',

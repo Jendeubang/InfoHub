@@ -152,7 +152,10 @@ export default {
         },
         outcome: {
           success: '成功',
-          denied: '拒絕'
+          denied: '拒絕',
+          failed: '失敗',
+          failure: '失敗',
+          error: '異常'
         },
         action: {
           'system.setting_changed': '系統設定變更',
@@ -577,7 +580,8 @@ export default {
           multimodal: '多模態處理',
           graph: '圖譜抽取',
           question: '問題生成',
-          wiki: 'Wiki 處理'
+          wiki: 'Wiki 處理',
+          memory: '長期記憶'
         },
         queueDescriptions: {
           default: '文件解析、手工重解析',
@@ -589,7 +593,8 @@ export default {
           multimodal: '圖片 OCR、視覺描述',
           graph: '切塊圖譜抽取',
           question: '切塊問題生成',
-          wiki: '內容生成、索引收尾'
+          wiki: '內容生成、索引收尾',
+          memory: '對話記憶抽取與歸檔整理'
         },
         errors: {
           generic: '獲取佇列狀態失敗'

@@ -77,6 +77,11 @@ func (h *Handler) SetExperienceStore(s *experience.Store) {
 	h.experienceStore = s
 }
 
+// Store 返回底层开放网关存储实例（供 bizsync 复用流水与重放能力）。
+func (h *Handler) Store() *Store {
+	return h.store
+}
+
 // Spec 返回 OpenAPI 3.0.3 JSON 规范文档（公开只读）。
 func (h *Handler) Spec(c *gin.Context) {
 	c.JSON(http.StatusOK, BuildOpenAPISpec())
@@ -114,6 +119,14 @@ func rateLimitSubject(c *gin.Context) string {
 
 // authContext 校验租户上下文、API Key 能力位，并处理受控的 X-Acting-User-ID 员工身份透传。
 func (h *Handler) authContext(c *gin.Context, requiredCap types.APIKeyCapability) (context.Context, uint64, *types.TenantAPIKeyScope, string, bool) {
+	if requiredCap == "" {
+		return h.authContextAnyCap(c)
+	}
+	return h.authContextAnyCap(c, requiredCap)
+}
+
+// authContextAnyCap 允许持有任意指定能力位之一的 API Key（或 FullAccess / JWT）通过校验。
+func (h *Handler) authContextAnyCap(c *gin.Context, allowedCaps ...types.APIKeyCapability) (context.Context, uint64, *types.TenantAPIKeyScope, string, bool) {
 	ctx := c.Request.Context()
 	tenantID, ok := types.TenantIDFromContext(ctx)
 	if !ok || tenantID == 0 {
@@ -125,10 +138,23 @@ func (h *Handler) authContext(c *gin.Context, requiredCap types.APIKeyCapability
 	if s, hasScope := types.TenantAPIKeyScopeFromContext(ctx); hasScope {
 		cp := s.Normalize()
 		keyScope = &cp
-		if !cp.FullAccess && requiredCap != "" && !cp.HasCapability(requiredCap) {
-			writeOpenError(c, http.StatusForbidden, "CAPABILITY_DENIED",
-				fmt.Sprintf("api key lacks required capability: %s", requiredCap))
-			return nil, 0, nil, "", false
+		if !cp.FullAccess && len(allowedCaps) > 0 {
+			permitted := false
+			for _, capName := range allowedCaps {
+				if capName != "" && cp.HasCapability(capName) {
+					permitted = true
+					break
+				}
+			}
+			if !permitted {
+				capNames := make([]string, 0, len(allowedCaps))
+				for _, capName := range allowedCaps {
+					capNames = append(capNames, string(capName))
+				}
+				writeOpenError(c, http.StatusForbidden, "CAPABILITY_DENIED",
+					fmt.Sprintf("api key lacks required capability: %s", strings.Join(capNames, " or ")))
+				return nil, 0, nil, "", false
+			}
 		}
 	}
 
@@ -273,12 +299,266 @@ type upsertDocumentRequest struct {
 	KBID             string            `json:"kb_id"`
 	ExternalID       string            `json:"external_id"`
 	SourceSystem     string            `json:"source_system"`
+	SourceURL        string            `json:"source_url"`
 	Title            string            `json:"title"`
 	Content          string            `json:"content"`
 	Format           string            `json:"format"`
 	SensitivityLevel string            `json:"sensitivity_level"`
 	OwnerDeptID      *int64            `json:"owner_dept_id"`
 	Metadata         map[string]string `json:"metadata"`
+}
+
+// IngestStructuredRequest 描述一条结构化入湖请求（供 OpenAPI 单条/批量、bizsync 连接器与失败重放复用）。
+type IngestStructuredRequest struct {
+	KBID             string            `json:"kb_id"`
+	ExternalID       string            `json:"external_id"`
+	SourceSystem     string            `json:"source_system"`
+	SourceURL        string            `json:"source_url"`
+	ConnectorID      string            `json:"connector_id,omitempty"`
+	TriggerType      string            `json:"trigger_type,omitempty"`
+	Title            string            `json:"title"`
+	Content          string            `json:"content"`
+	Format           string            `json:"format"`
+	SensitivityLevel string            `json:"sensitivity_level"`
+	OwnerDeptID      *int64            `json:"owner_dept_id"`
+	Metadata         map[string]string `json:"metadata"`
+}
+
+// IngestItemResult 描述单条结构化入湖的处理结果。
+type IngestItemResult struct {
+	Success      bool   `json:"success"`
+	HTTPStatus   int    `json:"-"`
+	Action       string `json:"action,omitempty"`
+	KnowledgeID  string `json:"knowledge_id,omitempty"`
+	KBID         string `json:"kb_id,omitempty"`
+	ExternalID   string `json:"external_id,omitempty"`
+	Title        string `json:"title,omitempty"`
+	ParseStatus  string `json:"parse_status,omitempty"`
+	ErrorCode    string `json:"error_code,omitempty"`
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+
+// IngestStructuredItem 统一执行单条结构化文档的校验、幂等判重、入湖、元数据治理及流水记录。
+func (h *Handler) IngestStructuredItem(
+	ctx context.Context,
+	tenantID uint64,
+	scope *types.TenantAPIKeyScope,
+	req IngestStructuredRequest,
+) IngestItemResult {
+	itemStart := time.Now()
+	kbID := strings.TrimSpace(req.KBID)
+	externalID := strings.TrimSpace(req.ExternalID)
+	sourceSystem := strings.TrimSpace(req.SourceSystem)
+	sourceURL := strings.TrimSpace(req.SourceURL)
+	title := strings.TrimSpace(req.Title)
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format == "" {
+		format = "markdown"
+	}
+	triggerType := strings.TrimSpace(req.TriggerType)
+	if triggerType == "" {
+		triggerType = "openapi_push"
+	}
+	sensitivityRaw := strings.TrimSpace(req.SensitivityLevel)
+
+	meta := make(map[string]string, len(req.Metadata)+3)
+	for k, v := range req.Metadata {
+		meta[k] = v
+	}
+	if externalID != "" {
+		meta["external_id"] = externalID
+	}
+	if sourceSystem != "" {
+		meta["source_system"] = sourceSystem
+	}
+	if sourceURL != "" {
+		meta["source_url"] = sourceURL
+	}
+	metaJSONBytes, _ := json.Marshal(meta)
+	metaJSON := string(metaJSONBytes)
+
+	recordFail := func(httpStatus int, code, msg string) IngestItemResult {
+		if h.store != nil {
+			_ = h.store.RecordIngestLog(ctx, &IngestLog{
+				TenantID:         tenantID,
+				KBID:             kbID,
+				ExternalID:       externalID,
+				SourceSystem:     sourceSystem,
+				ConnectorID:      strings.TrimSpace(req.ConnectorID),
+				TriggerType:      triggerType,
+				Action:           "failed",
+				Status:           "failed",
+				Title:            title,
+				SourceURL:        sourceURL,
+				ContentSnapshot:  req.Content,
+				Format:           format,
+				SensitivityLevel: sensitivityRaw,
+				OwnerDeptID:      req.OwnerDeptID,
+				MetadataJSON:     metaJSON,
+				ErrorCode:        code,
+				ErrorMessage:     msg,
+				DurationMs:       time.Since(itemStart).Milliseconds(),
+			})
+		}
+		return IngestItemResult{
+			Success:      false,
+			HTTPStatus:   httpStatus,
+			Action:       "failed",
+			KBID:         kbID,
+			ExternalID:   externalID,
+			Title:        title,
+			ErrorCode:    code,
+			ErrorMessage: msg,
+		}
+	}
+
+	if h.knowledgeSvc == nil {
+		return recordFail(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "knowledge service unavailable")
+	}
+	if kbID == "" {
+		return recordFail(http.StatusBadRequest, "INVALID_REQUEST", "kb_id is required")
+	}
+	if scope != nil && !scope.AllowsKnowledgeBase(kbID) {
+		return recordFail(http.StatusForbidden, "KB_SCOPE_DENIED", "kb_id is outside api key scope")
+	}
+	if title == "" || strings.TrimSpace(req.Content) == "" {
+		return recordFail(http.StatusBadRequest, "INVALID_REQUEST", "title and content are required")
+	}
+
+	var sensitivity types.SensitivityLevel
+	if sensitivityRaw != "" {
+		parsed, valid := types.ParseSensitivityLevel(sensitivityRaw)
+		if !valid {
+			return recordFail(http.StatusBadRequest, "INVALID_SENSITIVITY",
+				"sensitivity_level must be PUBLIC, INTERNAL, SENSITIVE, or RESTRICTED")
+		}
+		sensitivity = parsed
+		sensitivityRaw = string(parsed)
+	}
+
+	ext := ".md"
+	if format == "txt" {
+		ext = ".txt"
+	}
+	customFileName := title
+	if !strings.HasSuffix(strings.ToLower(title), ext) {
+		customFileName = title + ext
+	}
+	sum := sha256.Sum256([]byte(customFileName + "\n" + req.Content))
+	contentHash := hex.EncodeToString(sum[:])
+
+	var existing *ExternalDocMapping
+	if externalID != "" && h.store != nil {
+		var err error
+		existing, err = h.store.GetByExternalID(ctx, tenantID, kbID, externalID)
+		if err != nil {
+			return recordFail(http.StatusInternalServerError, "MAPPING_LOOKUP_FAILED", err.Error())
+		}
+		if existing != nil && existing.ContentHash != "" && existing.ContentHash == contentHash {
+			_ = h.store.RecordIngestLog(ctx, &IngestLog{
+				TenantID:         tenantID,
+				KBID:             kbID,
+				ExternalID:       externalID,
+				KnowledgeID:      existing.KnowledgeID,
+				SourceSystem:     sourceSystem,
+				ConnectorID:      strings.TrimSpace(req.ConnectorID),
+				TriggerType:      triggerType,
+				Action:           "unchanged",
+				Status:           "success",
+				Title:            title,
+				SourceURL:        sourceURL,
+				Format:           format,
+				SensitivityLevel: sensitivityRaw,
+				OwnerDeptID:      req.OwnerDeptID,
+				MetadataJSON:     metaJSON,
+				DurationMs:       time.Since(itemStart).Milliseconds(),
+			})
+			return IngestItemResult{
+				Success:     true,
+				HTTPStatus:  http.StatusOK,
+				Action:      "unchanged",
+				KnowledgeID: existing.KnowledgeID,
+				KBID:        kbID,
+				ExternalID:  externalID,
+				Title:       title,
+			}
+		}
+	}
+
+	fileHeader, err := buildInMemoryFileHeader(customFileName, []byte(req.Content))
+	if err != nil {
+		return recordFail(http.StatusInternalServerError, "BUILD_FILE_FAILED", err.Error())
+	}
+	knowledge, err := h.knowledgeSvc.CreateKnowledgeFromFile(
+		ctx, kbID, fileHeader, meta, nil, customFileName, nil, channelOpenAPI, nil,
+	)
+	if err != nil {
+		return recordFail(http.StatusBadRequest, "INGEST_FAILED", err.Error())
+	}
+
+	if h.store != nil {
+		h.store.ApplyDocGovernanceMetadata(ctx, tenantID, kbID, knowledge.ID, sensitivity, req.OwnerDeptID)
+	}
+
+	action := "created"
+	statusCode := http.StatusCreated
+	if externalID != "" && h.store != nil {
+		oldKnowledgeID := ""
+		if existing != nil {
+			oldKnowledgeID = existing.KnowledgeID
+			action = "updated"
+			statusCode = http.StatusOK
+		}
+		if mapErr := h.store.UpsertMapping(ctx, &ExternalDocMapping{
+			TenantID:     tenantID,
+			KBID:         kbID,
+			ExternalID:   externalID,
+			KnowledgeID:  knowledge.ID,
+			SourceSystem: sourceSystem,
+			ContentHash:  contentHash,
+		}); mapErr != nil {
+			return recordFail(http.StatusInternalServerError, "MAPPING_SAVE_FAILED", mapErr.Error())
+		}
+		if oldKnowledgeID != "" && oldKnowledgeID != knowledge.ID {
+			delCtx := ctx
+			if granted, gErr := access.WithKBTaskWrite(ctx, &types.KnowledgeBase{ID: kbID, TenantID: tenantID}, tenantID); gErr == nil {
+				delCtx = granted
+			}
+			_ = h.knowledgeSvc.DeleteKnowledge(delCtx, oldKnowledgeID)
+		}
+	}
+
+	if h.store != nil {
+		_ = h.store.RecordIngestLog(ctx, &IngestLog{
+			TenantID:         tenantID,
+			KBID:             kbID,
+			ExternalID:       externalID,
+			KnowledgeID:      knowledge.ID,
+			SourceSystem:     sourceSystem,
+			ConnectorID:      strings.TrimSpace(req.ConnectorID),
+			TriggerType:      triggerType,
+			Action:           action,
+			Status:           "success",
+			Title:            knowledge.Title,
+			SourceURL:        sourceURL,
+			Format:           format,
+			SensitivityLevel: sensitivityRaw,
+			OwnerDeptID:      req.OwnerDeptID,
+			MetadataJSON:     metaJSON,
+			DurationMs:       time.Since(itemStart).Milliseconds(),
+		})
+	}
+
+	return IngestItemResult{
+		Success:     true,
+		HTTPStatus:  statusCode,
+		Action:      action,
+		KnowledgeID: knowledge.ID,
+		KBID:        kbID,
+		ExternalID:  externalID,
+		Title:       knowledge.Title,
+		ParseStatus: knowledge.ParseStatus,
+	}
 }
 
 // UpsertDocument POST /api/open/v1/documents
@@ -294,75 +574,82 @@ func (h *Handler) UpsertDocument(c *gin.Context) {
 		return
 	}
 
-	var (
-		kbID             string
-		externalID       string
-		sourceSystem     string
-		customFileName   string
-		sensitivityRaw   string
-		ownerDeptID      *int64
-		metadata         map[string]string
-		fileHeader       *multipart.FileHeader
-		contentHash      string
-		err              error
-	)
-
 	ct := strings.ToLower(c.ContentType())
-	if strings.HasPrefix(ct, "multipart/form-data") {
-		kbID = strings.TrimSpace(c.PostForm("kb_id"))
-		externalID = strings.TrimSpace(c.PostForm("external_id"))
-		sourceSystem = strings.TrimSpace(c.PostForm("source_system"))
-		sensitivityRaw = strings.TrimSpace(c.PostForm("sensitivity_level"))
-		if deptRaw := strings.TrimSpace(c.PostForm("owner_dept_id")); deptRaw != "" {
-			if v, parseErr := strconv.ParseInt(deptRaw, 10, 64); parseErr == nil && v > 0 {
-				ownerDeptID = &v
-			}
-		}
-		fileHeader, err = c.FormFile("file")
-		if err != nil {
-			writeOpenError(c, http.StatusBadRequest, "INVALID_FILE", "file field is required: "+err.Error())
-			return
-		}
-		customFileName = fileHeader.Filename
-		if f, openErr := fileHeader.Open(); openErr == nil {
-			sum := sha256.New()
-			_, _ = io.Copy(sum, io.LimitReader(f, 64<<20))
-			_ = f.Close()
-			contentHash = hex.EncodeToString(sum.Sum(nil))
-		}
-	} else {
+	if !strings.HasPrefix(ct, "multipart/form-data") {
 		var req upsertDocumentRequest
-		if err = c.ShouldBindJSON(&req); err != nil {
+		if err := c.ShouldBindJSON(&req); err != nil {
 			writeOpenError(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid json payload: "+err.Error())
 			return
 		}
-		kbID = strings.TrimSpace(req.KBID)
-		externalID = strings.TrimSpace(req.ExternalID)
-		sourceSystem = strings.TrimSpace(req.SourceSystem)
-		sensitivityRaw = strings.TrimSpace(req.SensitivityLevel)
-		ownerDeptID = req.OwnerDeptID
-		metadata = req.Metadata
-		title := strings.TrimSpace(req.Title)
-		if title == "" || strings.TrimSpace(req.Content) == "" {
-			writeOpenError(c, http.StatusBadRequest, "INVALID_REQUEST", "title and content are required")
+		res := h.IngestStructuredItem(ctx, tenantID, scope, IngestStructuredRequest{
+			KBID:             req.KBID,
+			ExternalID:       req.ExternalID,
+			SourceSystem:     req.SourceSystem,
+			SourceURL:        req.SourceURL,
+			TriggerType:      "openapi_push",
+			Title:            req.Title,
+			Content:          req.Content,
+			Format:           req.Format,
+			SensitivityLevel: req.SensitivityLevel,
+			OwnerDeptID:      req.OwnerDeptID,
+			Metadata:         req.Metadata,
+		})
+		if !res.Success {
+			h.emitAudit(ctx, tenantID, scope, acting, "upsert_document", []string{res.KBID}, res.HTTPStatus, start, errors.New(res.ErrorMessage))
+			writeOpenError(c, res.HTTPStatus, res.ErrorCode, res.ErrorMessage)
 			return
 		}
-		ext := ".md"
-		if strings.EqualFold(strings.TrimSpace(req.Format), "txt") {
-			ext = ".txt"
+		h.emitAudit(ctx, tenantID, scope, acting, "upsert_document", []string{res.KBID}, res.HTTPStatus, start, nil)
+		data := gin.H{
+			"action":       res.Action,
+			"knowledge_id": res.KnowledgeID,
+			"kb_id":        res.KBID,
+			"external_id":  res.ExternalID,
 		}
-		if !strings.HasSuffix(strings.ToLower(title), ext) {
-			customFileName = title + ext
-		} else {
-			customFileName = title
+		if res.Title != "" {
+			data["title"] = res.Title
 		}
-		sum := sha256.Sum256([]byte(customFileName + "\n" + req.Content))
-		contentHash = hex.EncodeToString(sum[:])
-		fileHeader, err = buildInMemoryFileHeader(customFileName, []byte(req.Content))
-		if err != nil {
-			writeOpenError(c, http.StatusInternalServerError, "BUILD_FILE_FAILED", err.Error())
-			return
+		if res.ParseStatus != "" {
+			data["parse_status"] = res.ParseStatus
 		}
+		c.JSON(res.HTTPStatus, gin.H{"success": true, "data": data})
+		return
+	}
+
+	var (
+		kbID           string
+		externalID     string
+		sourceSystem   string
+		sourceURL      string
+		customFileName string
+		sensitivityRaw string
+		ownerDeptID    *int64
+		fileHeader     *multipart.FileHeader
+		contentHash    string
+		err            error
+	)
+
+	kbID = strings.TrimSpace(c.PostForm("kb_id"))
+	externalID = strings.TrimSpace(c.PostForm("external_id"))
+	sourceSystem = strings.TrimSpace(c.PostForm("source_system"))
+	sourceURL = strings.TrimSpace(c.PostForm("source_url"))
+	sensitivityRaw = strings.TrimSpace(c.PostForm("sensitivity_level"))
+	if deptRaw := strings.TrimSpace(c.PostForm("owner_dept_id")); deptRaw != "" {
+		if v, parseErr := strconv.ParseInt(deptRaw, 10, 64); parseErr == nil && v > 0 {
+			ownerDeptID = &v
+		}
+	}
+	fileHeader, err = c.FormFile("file")
+	if err != nil {
+		writeOpenError(c, http.StatusBadRequest, "INVALID_FILE", "file field is required: "+err.Error())
+		return
+	}
+	customFileName = fileHeader.Filename
+	if f, openErr := fileHeader.Open(); openErr == nil {
+		sum := sha256.New()
+		_, _ = io.Copy(sum, io.LimitReader(f, 64<<20))
+		_ = f.Close()
+		contentHash = hex.EncodeToString(sum.Sum(nil))
 	}
 
 	if kbID == "" {
@@ -383,9 +670,9 @@ func (h *Handler) UpsertDocument(c *gin.Context) {
 			return
 		}
 		sensitivity = parsed
+		sensitivityRaw = string(parsed)
 	}
 
-	// 校验 external_id 幂等映射：内容哈希未变化时直接返回 unchanged，避免重复切块与向量化。
 	var existing *ExternalDocMapping
 	if externalID != "" && h.store != nil {
 		existing, err = h.store.GetByExternalID(ctx, tenantID, kbID, externalID)
@@ -394,6 +681,22 @@ func (h *Handler) UpsertDocument(c *gin.Context) {
 			return
 		}
 		if existing != nil && existing.ContentHash != "" && existing.ContentHash == contentHash {
+			_ = h.store.RecordIngestLog(ctx, &IngestLog{
+				TenantID:         tenantID,
+				KBID:             kbID,
+				ExternalID:       externalID,
+				KnowledgeID:      existing.KnowledgeID,
+				SourceSystem:     sourceSystem,
+				TriggerType:      "openapi_push",
+				Action:           "unchanged",
+				Status:           "success",
+				Title:            customFileName,
+				SourceURL:        sourceURL,
+				Format:           "file",
+				SensitivityLevel: sensitivityRaw,
+				OwnerDeptID:      ownerDeptID,
+				DurationMs:       time.Since(start).Milliseconds(),
+			})
 			h.emitAudit(ctx, tenantID, scope, acting, "upsert_document", []string{kbID}, http.StatusOK, start, nil)
 			c.JSON(http.StatusOK, gin.H{
 				"success": true,
@@ -408,20 +711,40 @@ func (h *Handler) UpsertDocument(c *gin.Context) {
 		}
 	}
 
-	if metadata == nil {
-		metadata = map[string]string{}
-	}
+	metadata := map[string]string{}
 	if externalID != "" {
 		metadata["external_id"] = externalID
 	}
 	if sourceSystem != "" {
 		metadata["source_system"] = sourceSystem
 	}
+	if sourceURL != "" {
+		metadata["source_url"] = sourceURL
+	}
 
 	knowledge, err := h.knowledgeSvc.CreateKnowledgeFromFile(
 		ctx, kbID, fileHeader, metadata, nil, customFileName, nil, channelOpenAPI, nil,
 	)
 	if err != nil {
+		if h.store != nil {
+			_ = h.store.RecordIngestLog(ctx, &IngestLog{
+				TenantID:         tenantID,
+				KBID:             kbID,
+				ExternalID:       externalID,
+				SourceSystem:     sourceSystem,
+				TriggerType:      "openapi_push",
+				Action:           "failed",
+				Status:           "failed",
+				Title:            customFileName,
+				SourceURL:        sourceURL,
+				Format:           "file",
+				SensitivityLevel: sensitivityRaw,
+				OwnerDeptID:      ownerDeptID,
+				ErrorCode:        "INGEST_FAILED",
+				ErrorMessage:     err.Error(),
+				DurationMs:       time.Since(start).Milliseconds(),
+			})
+		}
 		h.emitAudit(ctx, tenantID, scope, acting, "upsert_document", []string{kbID}, http.StatusBadRequest, start, err)
 		writeOpenError(c, http.StatusBadRequest, "INGEST_FAILED", err.Error())
 		return
@@ -460,6 +783,25 @@ func (h *Handler) UpsertDocument(c *gin.Context) {
 		}
 	}
 
+	if h.store != nil {
+		_ = h.store.RecordIngestLog(ctx, &IngestLog{
+			TenantID:         tenantID,
+			KBID:             kbID,
+			ExternalID:       externalID,
+			KnowledgeID:      knowledge.ID,
+			SourceSystem:     sourceSystem,
+			TriggerType:      "openapi_push",
+			Action:           action,
+			Status:           "success",
+			Title:            knowledge.Title,
+			SourceURL:        sourceURL,
+			Format:           "file",
+			SensitivityLevel: sensitivityRaw,
+			OwnerDeptID:      ownerDeptID,
+			DurationMs:       time.Since(start).Milliseconds(),
+		})
+	}
+
 	h.emitAudit(ctx, tenantID, scope, acting, "upsert_document", []string{kbID}, statusCode, start, nil)
 	c.JSON(statusCode, gin.H{
 		"success": true,
@@ -472,6 +814,167 @@ func (h *Handler) UpsertDocument(c *gin.Context) {
 			"parse_status": knowledge.ParseStatus,
 		},
 	})
+}
+
+const maxBatchUpsertItems = 100
+
+type batchUpsertDocumentsRequest struct {
+	KBID         string                  `json:"kb_id"`
+	SourceSystem string                  `json:"source_system"`
+	Items        []upsertDocumentRequest `json:"items"`
+}
+
+// BatchUpsertDocuments POST /api/open/v1/documents/batch
+// 单次最多支持 100 条结构化文档幂等入湖，单条失败不影响其余条目。
+func (h *Handler) BatchUpsertDocuments(c *gin.Context) {
+	start := time.Now()
+	ctx, tenantID, scope, acting, ok := h.authContext(c, types.APIKeyCapabilityIngest)
+	if !ok {
+		return
+	}
+	var req batchUpsertDocumentsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeOpenError(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid batch json payload: "+err.Error())
+		return
+	}
+	if len(req.Items) == 0 {
+		writeOpenError(c, http.StatusBadRequest, "INVALID_REQUEST", "items must not be empty")
+		return
+	}
+	if len(req.Items) > maxBatchUpsertItems {
+		writeOpenError(c, http.StatusBadRequest, "BATCH_TOO_LARGE",
+			fmt.Sprintf("batch size %d exceeds maximum %d", len(req.Items), maxBatchUpsertItems))
+		return
+	}
+
+	defaultKB := strings.TrimSpace(req.KBID)
+	defaultSrc := strings.TrimSpace(req.SourceSystem)
+	results := make([]IngestItemResult, 0, len(req.Items))
+	kbSet := make(map[string]struct{})
+	var created, updated, unchanged, failed int
+
+	for _, item := range req.Items {
+		kbID := strings.TrimSpace(item.KBID)
+		if kbID == "" {
+			kbID = defaultKB
+		}
+		src := strings.TrimSpace(item.SourceSystem)
+		if src == "" {
+			src = defaultSrc
+		}
+		if kbID != "" {
+			kbSet[kbID] = struct{}{}
+		}
+		res := h.IngestStructuredItem(ctx, tenantID, scope, IngestStructuredRequest{
+			KBID:             kbID,
+			ExternalID:       item.ExternalID,
+			SourceSystem:     src,
+			SourceURL:        item.SourceURL,
+			TriggerType:      "openapi_batch",
+			Title:            item.Title,
+			Content:          item.Content,
+			Format:           item.Format,
+			SensitivityLevel: item.SensitivityLevel,
+			OwnerDeptID:      item.OwnerDeptID,
+			Metadata:         item.Metadata,
+		})
+		switch res.Action {
+		case "created":
+			created++
+		case "updated":
+			updated++
+		case "unchanged":
+			unchanged++
+		default:
+			failed++
+		}
+		results = append(results, res)
+	}
+
+	kbIDs := make([]string, 0, len(kbSet))
+	for k := range kbSet {
+		kbIDs = append(kbIDs, k)
+	}
+	h.emitAudit(ctx, tenantID, scope, acting, "batch_upsert_documents", kbIDs, http.StatusOK, start, nil)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"total":     len(req.Items),
+			"created":   created,
+			"updated":   updated,
+			"unchanged": unchanged,
+			"failed":    failed,
+			"results":   results,
+		},
+	})
+}
+
+// GetDocumentStatusByExternalID GET /api/open/v1/documents/by-external/:external_id/status
+// 回查外部文档的解析状态、启用状态、报错信息与最近入湖流水。
+func (h *Handler) GetDocumentStatusByExternalID(c *gin.Context) {
+	start := time.Now()
+	ctx, tenantID, scope, acting, ok := h.authContextAnyCap(c, types.APIKeyCapabilityRetrieve, types.APIKeyCapabilityIngest)
+	if !ok {
+		return
+	}
+	externalID := strings.TrimSpace(c.Param("external_id"))
+	kbID := strings.TrimSpace(c.Query("kb_id"))
+	if externalID == "" {
+		writeOpenError(c, http.StatusBadRequest, "INVALID_REQUEST", "external_id is required")
+		return
+	}
+	if kbID != "" && scope != nil && !scope.AllowsKnowledgeBase(kbID) {
+		writeOpenError(c, http.StatusForbidden, "KB_SCOPE_DENIED", "kb_id is outside api key scope")
+		return
+	}
+	mapping, err := h.store.GetByExternalID(ctx, tenantID, kbID, externalID)
+	if err != nil {
+		writeOpenError(c, http.StatusInternalServerError, "MAPPING_LOOKUP_FAILED", err.Error())
+		return
+	}
+	if mapping == nil {
+		writeOpenError(c, http.StatusNotFound, "NOT_FOUND", "external document mapping not found")
+		return
+	}
+	if scope != nil && !scope.AllowsKnowledgeBase(mapping.KBID) {
+		writeOpenError(c, http.StatusForbidden, "KB_SCOPE_DENIED", "target document kb is outside api key scope")
+		return
+	}
+
+	resp := gin.H{
+		"external_id":   mapping.ExternalID,
+		"kb_id":         mapping.KBID,
+		"knowledge_id":  mapping.KnowledgeID,
+		"source_system": mapping.SourceSystem,
+		"content_hash":  mapping.ContentHash,
+		"updated_at":    mapping.UpdatedAt,
+	}
+	if h.knowledgeSvc != nil && mapping.KnowledgeID != "" {
+		if k, kErr := h.knowledgeSvc.GetKnowledgeByID(ctx, mapping.KnowledgeID); kErr == nil && k != nil {
+			resp["title"] = k.Title
+			resp["parse_status"] = k.ParseStatus
+			resp["enable_status"] = k.EnableStatus
+			resp["error_message"] = k.ErrorMessage
+			resp["knowledge_updated_at"] = k.UpdatedAt
+		}
+	}
+	if h.store != nil {
+		if latest, lErr := h.store.GetLatestIngestLogByExternalID(ctx, tenantID, mapping.KBID, mapping.ExternalID); lErr == nil && latest != nil {
+			resp["last_ingest"] = gin.H{
+				"id":            latest.ID,
+				"trigger_type":  latest.TriggerType,
+				"action":        latest.Action,
+				"status":        latest.Status,
+				"source_url":    latest.SourceURL,
+				"error_code":    latest.ErrorCode,
+				"error_message": latest.ErrorMessage,
+				"duration_ms":   latest.DurationMs,
+				"created_at":    latest.CreatedAt,
+			}
+		}
+	}
+	h.emitAudit(ctx, tenantID, scope, acting, "document_status", []string{mapping.KBID}, http.StatusOK, start, nil)
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
 }
 
 // DeleteDocumentByExternalID DELETE /api/open/v1/documents/by-external/:external_id

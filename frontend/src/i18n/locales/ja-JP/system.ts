@@ -343,7 +343,8 @@ export default {
           multimodal: 'マルチモーダル',
           graph: 'グラフ抽出',
           question: '質問',
-          wiki: 'Wikiパイプライン'
+          wiki: 'Wikiパイプライン',
+          memory: '長期メモリ'
         },
         queueDescriptions: {
           default: 'ドキュメント解析、手動での再解析',
@@ -355,7 +356,8 @@ export default {
           multimodal: '画像のOCR、視覚キャプション',
           graph: 'チャンク単位のグラフ抽出',
           question: 'チャンク単位の質問生成',
-          wiki: 'コンテンツ生成、インデックスの最終処理'
+          wiki: 'コンテンツ生成、インデックスの最終処理',
+          memory: '会話メモリ抽出とアーカイブ整理'
         }
       },
       keyLabels: {
@@ -603,7 +605,10 @@ export default {
         },
         outcome: {
           success: '成功',
-          denied: '拒否'
+          denied: '拒否',
+          failed: '失敗',
+          failure: '失敗',
+          error: 'エラー'
         },
         target: {
           bulkQuota: '一括同期: デフォルトのストレージクォータ',

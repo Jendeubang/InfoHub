@@ -15,6 +15,8 @@ func RegisterRoutes(r *gin.Engine, h *Handler) {
 	{
 		secured.GET("/knowledge-bases", h.ListKnowledgeBases)
 		secured.POST("/documents", h.UpsertDocument)
+		secured.POST("/documents/batch", h.BatchUpsertDocuments)
+		secured.GET("/documents/by-external/:external_id/status", h.GetDocumentStatusByExternalID)
 		secured.DELETE("/documents/by-external/:external_id", h.DeleteDocumentByExternalID)
 		secured.POST("/retrieve", h.Retrieve)
 		secured.POST("/ask", h.Ask)
