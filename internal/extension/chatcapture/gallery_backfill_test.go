@@ -175,3 +175,65 @@ func TestBackfillGalleryImages_Idempotent(t *testing.T) {
 		t.Fatalf("expected idempotent skip on second run, got %+v", stats2)
 	}
 }
+
+func TestBackfillGalleryOCR_And_SearchGalleryByOCR(t *testing.T) {
+	src := &mediaSource{}
+	svc, store, _ := newTestService(t, src)
+	db := store.db
+
+	for _, ddl := range []string{
+		`CREATE TABLE knowledge_bases (id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, deleted_at DATETIME)`,
+		`CREATE TABLE knowledges (id TEXT PRIMARY KEY, tenant_id INTEGER, knowledge_base_id TEXT, title TEXT, file_path TEXT, file_type TEXT, folder_path TEXT, created_at DATETIME, deleted_at DATETIME)`,
+		`CREATE TABLE chunks (id TEXT PRIMARY KEY, tenant_id INTEGER, knowledge_id TEXT, chunk_type TEXT, chunk_index INTEGER, content TEXT, image_info TEXT, updated_at DATETIME, deleted_at DATETIME)`,
+		`CREATE TABLE chunk_images (chunk_id TEXT, image_index INTEGER, tenant_id INTEGER, knowledge_base_id TEXT, knowledge_id TEXT, image_key TEXT, url TEXT, caption TEXT, ocr_text TEXT, updated_at DATETIME, PRIMARY KEY (chunk_id, image_index))`,
+	} {
+		if err := db.Exec(ddl).Error; err != nil {
+			t.Fatalf("ddl %s: %v", ddl, err)
+		}
+	}
+
+	pngBytes := makePNG(t, 64, 64)
+	fs := &stubGalleryFileSvc{files: map[string][]byte{"local://shot-1.png": pngBytes}}
+	svc.SetGalleryStorage(fs, &stubGalleryCatalog{})
+	svc.SetTextExtractor(fakeOCR{})
+
+	now := time.Now().UTC()
+	emptyInfo, _ := json.Marshal([]types.ImageInfo{{URL: "local://shot-1.png", Caption: "车间白板", OCRText: ""}})
+	_ = db.Exec(`INSERT INTO knowledge_bases VALUES ('kb-1', 10000, '生产知识库', NULL)`).Error
+	_ = db.Exec(`INSERT INTO knowledge_bases VALUES ('kb-2', 20000, '他租户库', NULL)`).Error
+	_ = db.Exec(`INSERT INTO knowledges VALUES ('doc-ocr', 10000, 'kb-1', '白板拍照.md', '', 'md', '群聊图片/车间', ?, NULL)`, now).Error
+	_ = db.Exec(`INSERT INTO knowledges VALUES ('doc-other', 20000, 'kb-2', '机密图片.md', '', 'md', '群聊图片/他组', ?, NULL)`, now).Error
+	_ = db.Exec(`INSERT INTO chunks VALUES ('ch-ocr', 10000, 'doc-ocr', 'text', 0, '原始说明', ?, ?, NULL)`, string(emptyInfo), now).Error
+	_ = db.Exec(`INSERT INTO chunk_images VALUES ('ch-ocr', 0, 10000, 'kb-1', 'doc-ocr', 'key-1', 'local://shot-1.png', '车间白板', '', ?)`, now).Error
+	_ = db.Exec(`INSERT INTO chunk_images VALUES ('ch-other', 0, 20000, 'kb-2', 'doc-other', 'key-2', 'local://other.png', '机密', '订单报价单 9999', ?)`, now).Error
+
+	stats, err := svc.BackfillGalleryOCR(context.Background(), 10000, 10)
+	if err != nil {
+		t.Fatalf("BackfillGalleryOCR failed: %v", err)
+	}
+	if stats.Scanned != 1 || stats.Updated != 1 || stats.Failed != 0 {
+		t.Fatalf("unexpected OCR backfill stats: %+v", stats)
+	}
+	var rawInfo, updatedContent string
+	_ = db.Table("chunks").Select("image_info").Where("id = 'ch-ocr'").Scan(&rawInfo).Error
+	_ = db.Table("chunks").Select("content").Where("id = 'ch-ocr'").Scan(&updatedContent).Error
+	if !strings.Contains(rawInfo, "OEE 看板 85%") || !strings.Contains(updatedContent, "## 图片文字（OCR 识别）") {
+		t.Fatalf("expected OCR text synced to image_info and content, got info=%s content=%s", rawInfo, updatedContent)
+	}
+
+	// 模拟触发器已将 ocr_text 同步进 chunk_images
+	_ = db.Exec(`UPDATE chunk_images SET ocr_text = '订单进度 良率 99.5% 换模优化' WHERE chunk_id = 'ch-ocr'`).Error
+
+	res, err := svc.SearchGalleryByOCR(context.Background(), 10000, []string{"kb-1"}, "良率 换模", 20, 0)
+	if err != nil {
+		t.Fatalf("SearchGalleryByOCR failed: %v", err)
+	}
+	if res.Total != 1 || res.WithOCRTotal != 1 || len(res.Items) != 1 || res.Items[0].KnowledgeID != "doc-ocr" {
+		t.Fatalf("unexpected OCR search result: %+v", res)
+	}
+	// 租户与 KB 隔离校验
+	resEmpty, err := svc.SearchGalleryByOCR(context.Background(), 10000, []string{"kb-2"}, "报价单", 20, 0)
+	if err != nil || resEmpty.Total != 0 {
+		t.Fatalf("expected cross-tenant isolation, got res=%+v err=%v", resEmpty, err)
+	}
+}

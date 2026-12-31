@@ -470,6 +470,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 						params.ChatCaptureHandler,
 						rbacGuards,
 					)
+					chatcapture.RegisterImageSearchRoutes(
+						v1,
+						params.ChatCaptureHandler,
+						pageacl.RequireAnyPageAccess(params.PageACLHandler, "image-search", "chat-capture", "knowledge-bases"),
+					)
 				},
 			},
 			registry.FuncModule{

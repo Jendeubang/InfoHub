@@ -209,3 +209,53 @@ func TestRerankBySignals_SingleLowVectorHitStillAnchoredAndSkipsNil(t *testing.T
 		t.Fatalf("expected single low-vector hit anchored < 0.58, got score=%.4f meta=%v", got[0].Score, got[0].Metadata)
 	}
 }
+
+func TestRerankBySignals_TieBreaksClampedHighScoreByContentLexical(t *testing.T) {
+	candidates := []*types.SearchResult{
+		{
+			ID:             "generic-chunk",
+			KnowledgeTitle: "小智蜂企业简介.pdf",
+			Content:        "很多供应商只卖云资源或工具，卖完就结束，我们四条线接在一起。",
+			Score:          0.99,
+			VectorScore:    0.90,
+		},
+		{
+			ID:             "evidence-chunk",
+			KnowledgeTitle: "小智蜂企业简介.pdf",
+			Content:        "腾讯云 WorkBuddy AI 落地 30+ 已服务企业，100+ 制造业场景跑通。",
+			Score:          0.99,
+			VectorScore:    0.90,
+		},
+	}
+
+	got := RerankBySignals("小智蜂企业简介里提到的腾讯云 WorkBuddy 已服务多少家企业和制造业场景？", candidates, 2)
+	if len(got) != 2 || got[0].ID != "evidence-chunk" {
+		t.Fatalf("expected evidence chunk ranked #1 on clamped 1.0 tie, got %s (%.4f) vs %s (%.4f)",
+			got[0].ID, got[0].Score, got[1].ID, got[1].Score)
+	}
+}
+
+func TestRerankBySignals_ContentLexicalPicksSpecBasisChunk(t *testing.T) {
+	candidates := []*types.SearchResult{
+		{
+			ID:             "table-chunk",
+			KnowledgeTitle: "08-设计说明书.md",
+			Content:        "## 2. 语义层表设计（11 张）",
+			Score:          0.95,
+			VectorScore:    0.88,
+		},
+		{
+			ID:             "basis-chunk",
+			KnowledgeTitle: "08-设计说明书.md",
+			Content:        "# 经营驾驶舱智能问数 · 语义层与本体层设计说明书 v2.2 依据文件：01-建模规范.md、02-语义层建表.sql",
+			Score:          0.92,
+			VectorScore:    0.86,
+		},
+	}
+
+	got := RerankBySignals("经营驾驶舱智能问数语义层与本体层设计说明书依据了哪些基础文件？", candidates, 2)
+	if len(got) != 2 || got[0].ID != "basis-chunk" {
+		t.Fatalf("expected basis-chunk ranked #1, got %s (%.4f) vs %s (%.4f)",
+			got[0].ID, got[0].Score, got[1].ID, got[1].Score)
+	}
+}

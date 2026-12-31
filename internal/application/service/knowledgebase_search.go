@@ -306,7 +306,8 @@ func (s *knowledgeBaseService) hybridSearchCandidates(ctx context.Context,
 		}
 	}
 	if len(params.QueryEmbedding) == 0 && embeddingKB != nil && !params.DisableVectorMatch {
-		emb, embErr := s.GetQueryEmbedding(ctx, embeddingKB.ID, params.QueryText)
+		embedQuery := glossary.BoostKeywords(ctx, params.QueryText)
+		emb, embErr := s.GetQueryEmbedding(ctx, embeddingKB.ID, embedQuery)
 		if embErr != nil {
 			return nil, embErr
 		}

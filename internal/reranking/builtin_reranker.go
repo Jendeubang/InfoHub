@@ -22,6 +22,7 @@ const (
 	builtinRerankTitleWeight      = 0.08
 	builtinRerankCodeWeight       = 0.07
 	builtinRerankBigramWeight     = 0.04
+	builtinRerankContentLexWeight = 0.05
 	builtinRerankFAQBoost         = 0.06
 	builtinRerankOCRNoisePenalty  = 0.03
 )
@@ -66,9 +67,11 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 	queryTokens := extractMatchTokens(query)
 
 	type scoredItem struct {
-		idx   int
-		res   *types.SearchResult
-		score float64
+		idx            int
+		res            *types.SearchResult
+		score          float64
+		rawScore       float64
+		contentLexical float64
 	}
 	scored := make([]scoredItem, 0, len(candidates))
 
@@ -88,10 +91,23 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 		}
 		title := strings.TrimSpace(c.KnowledgeTitle + " " + c.KnowledgeFilename)
 		titleLower := strings.ToLower(title)
+		contentLower := strings.ToLower(c.Content)
 		bodyLower := strings.ToLower(title + "\n" + c.Content)
 
 		codeRatio := codeHitRatio(codes, bodyLower)
 		bigramRatio := bigramCoverage(bigrams, bodyLower)
+		contentCodeRatio := codeHitRatio(codes, contentLower)
+		contentBigramRatio := bigramCoverage(bigrams, contentLower)
+		contentLexical := 0.0
+		switch {
+		case len(codes) > 0 && len(bigrams) > 0:
+			contentLexical = 0.6*contentCodeRatio + 0.4*contentBigramRatio
+		case len(codes) > 0:
+			contentLexical = contentCodeRatio
+		case len(bigrams) > 0:
+			contentLexical = contentBigramRatio
+		}
+
 		// 强词法证据：命中至少一半精确编号/数字，或中文二元分词覆盖率 >= 35%。
 		hasStrongLexicalEvidence := (len(codes) > 0 && codeRatio >= 0.5) || bigramRatio >= 0.35
 		// RRF 语义锚定门禁：防止 BM25 修好后域外泛词提问被纯排名归一化 RRF 虚抬至 ~0.97。
@@ -121,6 +137,10 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 			if len(bigrams) > 0 && bigramRatio > 0 {
 				posBoost += builtinRerankBigramWeight * bigramRatio
 			}
+			// 信号 3b：正文精确词法区分度（不含标题，最高 +0.05，用于同文档高分块消歧）
+			if contentLexical > 0 {
+				posBoost += builtinRerankContentLexWeight * contentLexical
+			}
 			// 信号 4：FAQ 确定性加权（需基础分 >= 0.48 且至少命中一个有效查询词，+0.06）
 			if base >= builtinRerankFAQMinBaseScore && isFAQResult(c) && anyTokenHit(queryTokens, bodyLower) {
 				posBoost += builtinRerankFAQBoost
@@ -141,7 +161,8 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 			penalty = builtinRerankOCRNoisePenalty
 		}
 
-		finalScore := clampUnit(base + posBoost - penalty)
+		rawScore := base + posBoost - penalty
+		finalScore := clampUnit(rawScore)
 		cp.Score = finalScore
 		cp.Metadata["builtin_rerank"] = "signals-v1"
 		cp.Metadata["base_score"] = strconv.FormatFloat(base, 'f', 4, 64)
@@ -149,12 +170,24 @@ func RerankBySignals(query string, candidates []*types.SearchResult, topK int) [
 		if rrfAnchored {
 			cp.Metadata["rrf_anchored"] = "true"
 		}
-		scored = append(scored, scoredItem{idx: i, res: &cp, score: finalScore})
+		scored = append(scored, scoredItem{
+			idx:            i,
+			res:            &cp,
+			score:          finalScore,
+			rawScore:       rawScore,
+			contentLexical: contentLexical,
+		})
 	}
 
 	sort.SliceStable(scored, func(i, j int) bool {
 		if scored[i].score != scored[j].score {
 			return scored[i].score > scored[j].score
+		}
+		if scored[i].rawScore != scored[j].rawScore {
+			return scored[i].rawScore > scored[j].rawScore
+		}
+		if scored[i].contentLexical != scored[j].contentLexical {
+			return scored[i].contentLexical > scored[j].contentLexical
 		}
 		return scored[i].idx < scored[j].idx
 	})
