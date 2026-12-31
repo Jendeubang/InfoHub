@@ -95,12 +95,18 @@
     <!-- 底部双栏待办：知识盲区 + 临期/已退出检索文档 -->
     <div class="bottom-grid">
       <div class="panel">
-        <div class="panel-head"><span>待处理知识盲区（员工点踩 / 纠偏）</span></div>
+        <div class="panel-head">
+          <span>待处理知识盲区（员工点踩 / 纠偏）</span>
+          <t-button size="small" variant="text" theme="primary" @click="goToFeedbackGaps">去处理</t-button>
+        </div>
         <div v-if="!data?.recent_gaps?.length" class="empty-tip">当前无待处理知识盲区，运行良好。</div>
         <div v-else class="list-rows">
-          <div v-for="g in data.recent_gaps" :key="g.id" class="list-item">
-            <div class="item-title">{{ g.query_text }}</div>
-            <div class="item-meta">{{ g.user_name || '员工' }} · {{ fmtTime(g.created_at) }}</div>
+          <div v-for="g in data.recent_gaps" :key="g.id" class="list-item list-item--action">
+            <div class="item-body">
+              <div class="item-title">{{ g.query_text }}</div>
+              <div class="item-meta">{{ g.user_name || '员工' }} · {{ fmtTime(g.created_at) }}</div>
+            </div>
+            <t-button size="small" variant="outline" theme="primary" @click="goToFeedbackGaps">去处理</t-button>
           </div>
         </div>
       </div>
@@ -108,21 +114,27 @@
       <div class="panel">
         <div class="panel-head">
           <span>文档治理待办（已自动退出检索 / 30 天内临期）</span>
-          <span v-if="data?.kpi.unowned_docs" class="sub-hint">未指定知识 Owner：{{ data.kpi.unowned_docs }} 篇</span>
+          <div class="head-actions">
+            <span v-if="data?.kpi.unowned_docs" class="sub-hint">未指定知识 Owner：{{ data.kpi.unowned_docs }} 篇</span>
+            <t-button size="small" variant="text" theme="primary" @click="goToDocGovernance">去处理</t-button>
+          </div>
         </div>
         <div v-if="!data?.doc_alerts?.length" class="empty-tip">所有已纳管受控文档均在有效期内。</div>
         <div v-else class="list-rows">
-          <div v-for="d in data.doc_alerts" :key="d.knowledge_id" class="list-item">
-            <div class="item-head">
-              <span class="item-title">{{ d.title || d.doc_no }}</span>
-              <t-tag size="small" variant="light" :theme="d.alert_type === 'expired' ? 'danger' : 'warning'">
-                {{ d.alert_label }}
-              </t-tag>
+          <div v-for="d in data.doc_alerts" :key="d.knowledge_id" class="list-item list-item--action">
+            <div class="item-body">
+              <div class="item-head">
+                <span class="item-title">{{ d.title || d.doc_no }}</span>
+                <t-tag size="small" variant="light" :theme="d.alert_type === 'expired' ? 'danger' : 'warning'">
+                  {{ d.alert_label }}
+                </t-tag>
+              </div>
+              <div class="item-meta">
+                知识 Owner：{{ d.owner_name || '未指派（请去文档治理指派责任人）' }}
+                <span v-if="d.effective_to"> · 失效日 {{ d.effective_to }}</span>
+              </div>
             </div>
-            <div class="item-meta">
-              知识 Owner：{{ d.owner_name || '未指派（请去文档治理指派责任人）' }}
-              <span v-if="d.effective_to"> · 失效日 {{ d.effective_to }}</span>
-            </div>
+            <t-button size="small" variant="outline" theme="primary" @click="goToDocGovernance">去处理</t-button>
           </div>
         </div>
       </div>
@@ -149,6 +161,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   getROIOverview,
@@ -156,6 +169,11 @@ import {
   type DeptBudgetStat,
   type ROIOverviewResponse,
 } from '@/extensions/api/observability'
+
+const router = useRouter()
+const emit = defineEmits<{
+  (e: 'go-tab', tab: string): void
+}>()
 
 const days = ref(30)
 const loading = ref(false)
@@ -241,6 +259,14 @@ async function handleSaveBudget() {
   }
 }
 
+function goToFeedbackGaps() {
+  emit('go-tab', 'feedback_gaps')
+}
+
+function goToDocGovernance() {
+  void router.push('/platform/doc-governance')
+}
+
 onMounted(loadROI)
 </script>
 
@@ -268,7 +294,8 @@ onMounted(loadROI)
   background: var(--td-bg-color-container, #fff);
   border: 1px solid var(--td-component-stroke, #e7e7e7);
 }
-.panel-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 14px; margin-bottom: 10px; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; margin-bottom: 10px; }
+.head-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .sub-hint { font-size: 12px; font-weight: 400; color: #666; }
 .usage-cell { display: flex; align-items: center; gap: 8px; }
 
@@ -276,6 +303,8 @@ onMounted(loadROI)
 .empty-tip { padding: 18px 0; font-size: 13px; color: #888; text-align: center; }
 .list-rows { display: flex; flex-direction: column; gap: 8px; }
 .list-item { padding: 8px 10px; border-radius: 6px; background: #fafafa; border: 1px solid #f0f0f0; }
+.list-item--action { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.item-body { min-width: 0; flex: 1; }
 .item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .item-title { font-size: 13px; font-weight: 500; }
 .item-meta { font-size: 12px; color: #777; margin-top: 2px; }

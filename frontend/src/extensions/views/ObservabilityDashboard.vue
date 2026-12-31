@@ -14,7 +14,7 @@
       <t-tab-panel value="feedback_gaps" label="问答反馈与知识盲区" />
     </t-tabs>
 
-    <BossRoiDashboard v-if="activeTab === 'roi'" />
+    <BossRoiDashboard v-if="activeTab === 'roi'" @go-tab="handleGoTab" />
     <EvalCenterPanel v-else-if="activeTab === 'eval'" />
     <OpsHealthPanel v-else-if="activeTab === 'ops_health'" @inspect-trace="openDetailById" />
     <QaFeedbackGapPanel v-else-if="activeTab === 'feedback_gaps'" />
@@ -188,6 +188,9 @@ import type {
 
 const { t } = useI18n()
 const activeTab = ref('roi')
+const handleGoTab = (tab: string) => {
+  activeTab.value = tab
+}
 const loading = ref(false)
 const summary = ref<ObservabilitySummary | null>(null)
 const traces = ref<ObservabilityTrace[]>([])
