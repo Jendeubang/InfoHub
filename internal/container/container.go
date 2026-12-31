@@ -85,6 +85,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/artifacthub"
 	"github.com/Tencent/WeKnora/internal/extension/auditguard"
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
+	"github.com/Tencent/WeKnora/internal/extension/bizsync"
 	"github.com/Tencent/WeKnora/internal/extension/chataudit"
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
 	"github.com/Tencent/WeKnora/internal/extension/chatdigest"
@@ -475,6 +476,32 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(func(store *experience.Store) *experience.Handler {
 		return experience.NewHandler(store)
+	}))
+	// 通用 SQL / HTTP API 定时业务数据源连接器与接入看板。
+	must(container.Provide(func(db *gorm.DB) *bizsync.Store {
+		return bizsync.NewStore(db)
+	}))
+	must(container.Provide(func(
+		store *bizsync.Store,
+		ingestStore *openapi.Store,
+		openHandler *openapi.Handler,
+		cleaner interfaces.ResourceCleaner,
+	) *bizsync.Service {
+		var ing bizsync.Ingestor
+		if openHandler != nil {
+			ing = openHandler
+		}
+		svc := bizsync.NewService(store, ingestStore, ing)
+		syncCtx, syncCancel := context.WithCancel(context.Background())
+		svc.StartPollLoop(syncCtx)
+		cleaner.RegisterWithName("BizSyncPollLoop", func() error {
+			syncCancel()
+			return nil
+		})
+		return svc
+	}))
+	must(container.Provide(func(store *bizsync.Store, svc *bizsync.Service, ingestStore *openapi.Store) *bizsync.Handler {
+		return bizsync.NewHandler(store, svc, ingestStore)
 	}))
 
 	// 审批与运维企微主动通知（文档流转审批 + 分级临期预警 + 双人复核 + 解析失败/链路异常运维告警 + 瞬态失败自愈）。

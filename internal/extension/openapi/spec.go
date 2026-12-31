@@ -65,6 +65,7 @@ func BuildOpenAPISpec() map[string]any {
 										"kb_id":             map[string]any{"type": "string"},
 										"external_id":       map[string]any{"type": "string", "description": "外部系统主键（幂等键）"},
 										"source_system":     map[string]any{"type": "string", "description": "来源系统标识（如 erp / oa / plm）"},
+										"source_url":        map[string]any{"type": "string", "description": "来源业务系统单据跳转链接"},
 										"title":             map[string]any{"type": "string"},
 										"content":           map[string]any{"type": "string"},
 										"format":            map[string]any{"type": "string", "enum": []string{"markdown", "txt"}, "default": "markdown"},
@@ -93,6 +94,65 @@ func BuildOpenAPISpec() map[string]any {
 					"responses": map[string]any{
 						"200": map[string]any{"description": "写入成功（幂等替换或新建）"},
 						"201": map[string]any{"description": "新建成功"},
+					},
+				},
+			},
+			"/documents/batch": map[string]any{
+				"post": map[string]any{
+					"summary":     "批量写入或幂等更新知识文档（单次最多 100 条）",
+					"description": "需要 ingest 或 full_access 能力。单条失败不会中断整个批次，返回逐条结果与汇总统计。",
+					"requestBody": map[string]any{
+						"required": true,
+						"content": map[string]any{
+							"application/json": map[string]any{
+								"schema": map[string]any{
+									"type":     "object",
+									"required": []string{"items"},
+									"properties": map[string]any{
+										"kb_id":         map[string]any{"type": "string", "description": "默认目标知识库 ID（可被单条覆盖）"},
+										"source_system": map[string]any{"type": "string", "description": "默认来源系统标识（可被单条覆盖）"},
+										"items": map[string]any{
+											"type":     "array",
+											"maxItems": 100,
+											"items": map[string]any{
+												"type":     "object",
+												"required": []string{"title", "content"},
+												"properties": map[string]any{
+													"kb_id":             map[string]any{"type": "string"},
+													"external_id":       map[string]any{"type": "string"},
+													"source_system":     map[string]any{"type": "string"},
+													"source_url":        map[string]any{"type": "string"},
+													"title":             map[string]any{"type": "string"},
+													"content":           map[string]any{"type": "string"},
+													"format":            map[string]any{"type": "string", "enum": []string{"markdown", "txt"}},
+													"sensitivity_level": map[string]any{"type": "string", "enum": []string{"PUBLIC", "INTERNAL", "SENSITIVE", "RESTRICTED"}},
+													"owner_dept_id":     map[string]any{"type": "integer"},
+													"metadata":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "批次处理完成（含 total/created/updated/unchanged/failed 与逐条结果）"},
+						"400": map[string]any{"description": "请求非法或超过 100 条上限"},
+					},
+				},
+			},
+			"/documents/by-external/{external_id}/status": map[string]any{
+				"get": map[string]any{
+					"summary":     "按外部业务主键回查文档解析与入湖状态",
+					"description": "具备 retrieve、ingest 或 full_access 任一能力即可调用。",
+					"parameters": []map[string]any{
+						{"name": "external_id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
+						{"name": "kb_id", "in": "query", "required": false, "schema": map[string]any{"type": "string"}},
+					},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "返回实时 parse_status、enable_status、error_message 与最近入湖流水"},
+						"404": map[string]any{"description": "未找到映射"},
 					},
 				},
 			},

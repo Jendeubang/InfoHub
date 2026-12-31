@@ -79,6 +79,7 @@ jobs:
             scripts/install_backup_cron.sh \
             scripts/backup_all.sh \
             scripts/restore_all.sh \
+            scripts/ci_upload_hotswap.sh \
             frontend/docker-entrypoint.sh; do
             bash -n "$s"
             echo "[OK] $s"
@@ -129,6 +130,8 @@ jobs:
             src/composables/useConfigSkillInstallProgress.test.ts \
             src/composables/useSkillInstallerModel.test.ts \
             src/components/SandboxSkillsPanel.test.mjs \
+            src/components/assistant/AssistantPanel.test.ts \
+            src/i18n/localeKeyAudit.test.ts \
             src/views/settings/SkillSettings.test.mjs
 
       - name: Build production bundle
@@ -278,6 +281,10 @@ jobs:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          DEPLOY_COS_BUCKET: ${{ secrets.DEPLOY_COS_BUCKET }}
+          DEPLOY_COS_REGION: ${{ secrets.DEPLOY_COS_REGION }}
+          DEPLOY_COS_SECRET_ID: ${{ secrets.DEPLOY_COS_SECRET_ID }}
+          DEPLOY_COS_SECRET_KEY: ${{ secrets.DEPLOY_COS_SECRET_KEY }}
           DO_BACKEND: ${{ steps.detect.outputs.do_backend }}
           DO_FRONTEND: ${{ steps.detect.outputs.do_frontend }}
           COMMIT_SHA: ${{ github.sha }}
@@ -286,8 +293,7 @@ jobs:
           PORT="${DEPLOY_PORT:-22}"
           USER="${DEPLOY_USER:-root}"
           APP_DIR="${DEPLOY_DIR:-/opt/infohub}"
-          LOCAL_TAR="/tmp/infohub-sync.tar.gz"
-          REMOTE_TAR="/tmp/infohub-sync-${COMMIT_SHA::7}.tar.gz"
+          REMOTE_TAR="/tmp/infohub-sync-${COMMIT_SHA::7}.tar.zst"
 
           PACK_ITEMS=()
           if [[ "${DO_BACKEND}" == "true" ]]; then
@@ -297,37 +303,24 @@ jobs:
             PACK_ITEMS+=("dist" "frontend-nginx")
           fi
 
-          tar -czf "${LOCAL_TAR}" -C /tmp/infohub-stage "${PACK_ITEMS[@]}"
-          TAR_SIZE="$(du -h "${LOCAL_TAR}" | cut -f1)"
-          echo "[INFO] Hot-swap archive size: ${TAR_SIZE} (backend=${DO_BACKEND}, frontend=${DO_FRONTEND})"
-
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           KEY_FILE="$(mktemp ~/.ssh/id_deploy.XXXXXX)"
-          trap 'rm -f "${KEY_FILE}" "${LOCAL_TAR}"' EXIT
+          trap 'rm -f "${KEY_FILE}"' EXIT
           printf '%s\n' "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
           chmod 600 "${KEY_FILE}"
 
-          SSH_OPTS=(-4 -i "${KEY_FILE}" -p "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes)
-          SCP_OPTS=(-4 -i "${KEY_FILE}" -P "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o TCPKeepAlive=yes)
-
-          UPLOAD_OK="false"
-          for attempt in 1 2; do
-            echo "[INFO] Uploading hot-swap archive (attempt ${attempt}/2)..."
-            if timeout 900 scp "${SCP_OPTS[@]}" "${LOCAL_TAR}" "${USER}@${DEPLOY_HOST}:${REMOTE_TAR}"; then
-              UPLOAD_OK="true"
-              break
-            fi
-            echo "[WARN] SCP attempt ${attempt} failed or timed out, cleaning remote partial archive..."
-            ssh "${SSH_OPTS[@]}" "${USER}@${DEPLOY_HOST}" "rm -f '${REMOTE_TAR}'" || true
-            if [[ "${attempt}" -lt 2 ]]; then
-              sleep 5
-            fi
-          done
-          if [[ "${UPLOAD_OK}" != "true" ]]; then
-            echo "[ERR] SCP upload failed after 2 attempts"
+          UPLOAD_OUT="$(bash scripts/ci_upload_hotswap.sh /tmp/infohub-stage "${REMOTE_TAR}" "${USER}@${DEPLOY_HOST}" "${PORT}" "${KEY_FILE}" "${PACK_ITEMS[@]}")"
+          echo "${UPLOAD_OUT}"
+          ACTUAL_REMOTE_TAR="$(printf '%s\n' "${UPLOAD_OUT}" | awk -F= '/^UPLOADED_ARCHIVE=/{print $2}' | tail -n 1)"
+          if [[ -z "${ACTUAL_REMOTE_TAR}" ]]; then
+            echo "[ERR] Failed to resolve uploaded archive path" >&2
             exit 1
           fi
+          REMOTE_TAR="${ACTUAL_REMOTE_TAR}"
+          TAR_SIZE="$(ssh -4 -i "${KEY_FILE}" -p "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "${USER}@${DEPLOY_HOST}" "du -h '${REMOTE_TAR}' | cut -f1")"
+
+          SSH_OPTS=(-4 -i "${KEY_FILE}" -p "${PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes)
 
           ssh "${SSH_OPTS[@]}" "${USER}@${DEPLOY_HOST}" bash -s -- "${APP_DIR}" "${REMOTE_TAR}" "${DO_BACKEND}" "${DO_FRONTEND}" <<'REMOTE'
           set -euo pipefail
@@ -338,7 +331,11 @@ jobs:
           WORK="/tmp/infohub-ci-unpack"
 
           rm -rf "${WORK}" && mkdir -p "${WORK}"
-          tar -xzf "${REMOTE_TAR}" -C "${WORK}"
+          if [[ "${REMOTE_TAR}" == *.tar.zst ]]; then
+            tar --zstd -xf "${REMOTE_TAR}" -C "${WORK}"
+          else
+            tar -xzf "${REMOTE_TAR}" -C "${WORK}"
+          fi
           rm -f "${REMOTE_TAR}"
 
           NEED_RECREATE=""

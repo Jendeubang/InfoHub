@@ -8,6 +8,7 @@
 
     <t-tabs v-model="activeTab" style="margin-bottom: 16px">
       <t-tab-panel value="roi" label="老板 ROI 经营看板" />
+      <t-tab-panel value="data_ingest" label="数据接入与同步看板" />
       <t-tab-panel value="eval" label="准确率评测与验收中心" />
       <t-tab-panel value="overview" label="链路与成本监控" />
       <t-tab-panel value="ops_health" label="运维与数据库健康" />
@@ -17,6 +18,7 @@
     </t-tabs>
 
     <BossRoiDashboard v-if="activeTab === 'roi'" @go-tab="handleGoTab" />
+    <DataIngestDashboard v-else-if="activeTab === 'data_ingest'" />
     <EvalCenterPanel v-else-if="activeTab === 'eval'" />
     <OpsHealthPanel v-else-if="activeTab === 'ops_health'" @inspect-trace="openDetailById" />
     <QaFeedbackGapPanel v-else-if="activeTab === 'feedback_gaps'" />
@@ -178,6 +180,7 @@ import BossRoiDashboard from '@/extensions/views/BossRoiDashboard.vue'
 import EvalCenterPanel from '@/extensions/views/EvalCenterPanel.vue'
 
 const OpsHealthPanel = defineAsyncComponent(() => import('@/extensions/views/OpsHealthPanel.vue'))
+const DataIngestDashboard = defineAsyncComponent(() => import('@/extensions/views/DataIngestDashboard.vue'))
 const SemanticCatalogPanel = defineAsyncComponent(() => import('@/extensions/views/SemanticCatalogPanel.vue'))
 const DecisionExperiencePanel = defineAsyncComponent(() => import('@/extensions/views/DecisionExperiencePanel.vue'))
 import {
