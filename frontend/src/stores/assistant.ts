@@ -144,12 +144,8 @@ function readLayout(): AssistantLayout {
 }
 
 function readEntry(): AssistantEntry {
-  try {
-    const raw = localStorage.getItem(ENTRY_KEY) as AssistantEntry | null
-    return raw && ASSISTANT_ENTRIES.includes(raw) ? raw : 'sidebar'
-  } catch {
-    return 'sidebar'
-  }
+  // 企业知识助手入口已全站下线，固定返回 'palette' 避免触发新手引导气泡。
+  return 'palette'
 }
 
 function readWidth(): number {
@@ -243,7 +239,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     return isAssistantAccessLevel(level) ? level : DEFAULT_ASSISTANT_ACCESS_LEVEL
   })
   // Whether the assistant may read and fill the page beside it.
-  const pageAccess = ref(true)
+  // 全站下线「企业知识助手」入口与内嵌快捷按钮。
+  const pageAccess = ref(false)
   // Suggestions belong to the page or dialog from which the assistant was opened.
   watch([attachKey, pageAccess], clearActionSuggestions, { flush: 'sync' })
   const effectiveAccessLevel = computed(() => capAssistantAccessLevel(accessLevel.value, accessCeiling.value))
@@ -254,17 +251,17 @@ export const useAssistantStore = defineStore('assistant', () => {
     clearActionSuggestions()
     try {
       sessionId.value = sessionStorage.getItem(storageKey(SESSION_KEY_PREFIX)) || ''
-      visible.value = sessionStorage.getItem(storageKey(VISIBLE_KEY_PREFIX)) === '1'
+      visible.value = false
       modelId.value = localStorage.getItem(storageKey(MODEL_KEY_PREFIX)) || ''
       const level = localStorage.getItem(storageKey(ACCESS_KEY_PREFIX))
       accessLevel.value = isAssistantAccessLevel(level) ? level : DEFAULT_ASSISTANT_ACCESS_LEVEL
-      pageAccess.value = localStorage.getItem(storageKey(PAGE_ACCESS_KEY_PREFIX)) !== '0'
+      pageAccess.value = false
     } catch {
       sessionId.value = ''
       visible.value = false
       modelId.value = ''
       accessLevel.value = DEFAULT_ASSISTANT_ACCESS_LEVEL
-      pageAccess.value = true
+      pageAccess.value = false
     }
     void loadWorkspaceConfig()
   }

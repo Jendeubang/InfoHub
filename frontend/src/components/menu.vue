@@ -8,10 +8,6 @@
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
             </div>
             <div class="logo_actions">
-                <t-tooltip v-if="assistantStore.entry === 'sidebar'" :content="assistantName" placement="bottom">
-                    <AssistantButton data-guide="assistant-entry" icon-only :icon-size="18" :label="assistantName"
-                        :active="assistantStore.visible" @click="assistantStore.toggle()" />
-                </t-tooltip>
                 <t-tooltip placement="bottom">
                     <template #content>
                         <span class="cmdk-tip">
@@ -81,10 +77,6 @@
                             </div>
                         </div>
                     </div>
-                </t-tooltip>
-                <t-tooltip v-if="assistantStore.entry === 'sidebar'" :content="assistantName" placement="right">
-                    <AssistantButton data-guide="assistant-entry" class="assistant-sidebar-entry" icon-only :icon-size="18"
-                        :label="assistantName" :active="assistantStore.visible" @click="assistantStore.toggle()" />
                 </t-tooltip>
             </div>
             <div class="menu_box" :class="{ 'menu_box--sticky': item.children && !uiStore.sidebarCollapsed }"
@@ -289,8 +281,6 @@ import { useBrowserConnectionStore } from '@/stores/browserConnection';
 import { useOrganizationStore } from '@/stores/organization';
 import { useUIStore } from '@/stores/ui';
 import { useCommandPaletteStore } from '@/stores/commandPalette';
-import { useAssistantStore } from '@/stores/assistant';
-import AssistantButton from '@/components/assistant/AssistantButton.vue';
 import ExtensionMenuIcon from '@/extensions/components/ExtensionMenuIcon.vue';
 import BRAND from '@/config/brand';
 import defaultBrandLogo from '@/assets/img/brand-logo.png';
@@ -353,8 +343,6 @@ watch(() => uiStore.sidebarBrowserStatus && toolboxPreview.value.some((tool) => 
     if (visible && !browserConnection.loaded) browserConnection.refresh().catch(() => {});
 }, { immediate: true });
 const commandPaletteStore = useCommandPaletteStore();
-const assistantStore = useAssistantStore();
-const assistantName = computed(() => assistantStore.displayName || t('assistant.title'));
 
 // Platform-aware label for the ⌘K hint. navigator.platform is deprecated but
 // the alternatives (userAgentData.platform) aren't universally available yet;
