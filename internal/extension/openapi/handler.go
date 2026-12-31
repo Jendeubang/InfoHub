@@ -21,8 +21,10 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/extension/experience"
 	"github.com/Tencent/WeKnora/internal/extension/fallback"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
+	"github.com/Tencent/WeKnora/internal/extension/semantic"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -36,8 +38,10 @@ type Handler struct {
 	kbSvc        interfaces.KnowledgeBaseService
 	knowledgeSvc interfaces.KnowledgeService
 	sessionSvc   interfaces.SessionService
-	auditSvc     interfaces.AuditLogService
-	answerGuard  *fallback.Guard
+	auditSvc        interfaces.AuditLogService
+	answerGuard     *fallback.Guard
+	semanticStore   *semantic.Store
+	experienceStore *experience.Store
 }
 
 func NewHandler(
@@ -61,6 +65,16 @@ func NewHandler(
 // SetRateLimiter 允许测试或运维注入自定义限流器。
 func (h *Handler) SetRateLimiter(l *RateLimiter) {
 	h.limiter = l
+}
+
+// SetSemanticStore 注入业务语义与口径中心存储。
+func (h *Handler) SetSemanticStore(s *semantic.Store) {
+	h.semanticStore = s
+}
+
+// SetExperienceStore 注入排产与经营决策经验库存储。
+func (h *Handler) SetExperienceStore(s *experience.Store) {
+	h.experienceStore = s
 }
 
 // Spec 返回 OpenAPI 3.0.3 JSON 规范文档（公开只读）。

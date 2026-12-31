@@ -29,6 +29,9 @@ const (
 	MCPEndpointToolReadGroupChatAttachment = "read_group_chat_attachment"
 	MCPEndpointToolSaveGroupChatAttachment = "save_group_chat_attachment"
 	MCPEndpointToolSubmitQAFeedback        = "submit_qa_feedback"
+	MCPEndpointToolGetSemanticContext      = "get_semantic_context"
+	MCPEndpointToolRecallDecisionExperiences = "recall_decision_experiences"
+	MCPEndpointToolRecordDecisionExperience  = "record_decision_experience"
 	MCPEndpointToolAsk                     = "ask"
 	MCPEndpointToolWikiSearch         = "wiki_search"
 	MCPEndpointToolWikiReadPage       = "wiki_read_page"
@@ -61,6 +64,8 @@ var mcpEndpointToolCatalog = []MCPEndpointToolDefinition{
 	{Name: MCPEndpointToolReadGroupChatAttachment, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolAsk, Group: MCPEndpointToolGroupChat},
 	{Name: MCPEndpointToolSubmitQAFeedback, Group: MCPEndpointToolGroupChat},
+	{Name: MCPEndpointToolGetSemanticContext, Group: MCPEndpointToolGroupRetrieve},
+	{Name: MCPEndpointToolRecallDecisionExperiences, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolWikiSearch, Group: MCPEndpointToolGroupWiki},
 	{Name: MCPEndpointToolWikiReadPage, Group: MCPEndpointToolGroupWiki},
 	{Name: MCPEndpointToolWikiIndex, Group: MCPEndpointToolGroupWiki},
@@ -69,6 +74,7 @@ var mcpEndpointToolCatalog = []MCPEndpointToolDefinition{
 	{Name: MCPEndpointToolDeleteDocument, Group: MCPEndpointToolGroupIngest, Destructive: true},
 	// 写入型群聊工具：需在端点上显式勾选并具备知识库编辑权限。
 	{Name: MCPEndpointToolSaveGroupChatAttachment, Group: MCPEndpointToolGroupIngest, Destructive: true},
+	{Name: MCPEndpointToolRecordDecisionExperience, Group: MCPEndpointToolGroupIngest, Destructive: true},
 }
 
 // MCPEndpointToolCatalog returns a copy of the ordered tool catalog.

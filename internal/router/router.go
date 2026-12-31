@@ -24,6 +24,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/batchimport"
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
 	"github.com/Tencent/WeKnora/internal/extension/docreview"
+	"github.com/Tencent/WeKnora/internal/extension/experience"
 	"github.com/Tencent/WeKnora/internal/extension/lexiangsync"
 	"github.com/Tencent/WeKnora/internal/extension/modelrouter"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
@@ -32,6 +33,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/registry"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
+	"github.com/Tencent/WeKnora/internal/extension/semantic"
 	wecomdir "github.com/Tencent/WeKnora/internal/extension/wecom"
 	"github.com/Tencent/WeKnora/internal/extension/wecomnotify"
 	"github.com/Tencent/WeKnora/internal/extension/wecomsync"
@@ -70,6 +72,8 @@ type RouterParams struct {
 	WecomWorkspaceHandler        *wecomsync.Handler      `optional:"true"`
 	OpsAlertHandler              *wecomnotify.OpsHandler `optional:"true"`
 	QAFeedbackHandler            *qafeedback.Handler     `optional:"true"`
+	SemanticHandler              *semantic.Handler       `optional:"true"`
+	ExperienceHandler            *experience.Handler     `optional:"true"`
 	PageACLHandler               *pageacl.Handler        `optional:"true"`
 	ArtifactHubHandler           *artifacthub.Handler    `optional:"true"`
 	FileService                  interfaces.FileService
@@ -550,6 +554,18 @@ func NewRouter(params RouterParams) *gin.Engine {
 		qafeedback.RegisterRoutes(
 			v1.Group("", pageacl.RequireAnyPageAccess(params.PageACLHandler, "creatChat", "observability")),
 			params.QAFeedbackHandler,
+			rbacGuards,
+			pageacl.RequirePageAccess(params.PageACLHandler, "observability"),
+		)
+		semantic.RegisterRoutes(
+			v1,
+			params.SemanticHandler,
+			rbacGuards,
+			pageacl.RequirePageAccess(params.PageACLHandler, "observability"),
+		)
+		experience.RegisterRoutes(
+			v1,
+			params.ExperienceHandler,
 			rbacGuards,
 			pageacl.RequirePageAccess(params.PageACLHandler, "observability"),
 		)

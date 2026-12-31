@@ -12,12 +12,16 @@
       <t-tab-panel value="overview" label="链路与成本监控" />
       <t-tab-panel value="ops_health" label="运维与数据库健康" />
       <t-tab-panel value="feedback_gaps" label="问答反馈与知识盲区" />
+      <t-tab-panel value="semantic" label="业务语义与口径" />
+      <t-tab-panel value="experiences" label="决策经验库" />
     </t-tabs>
 
     <BossRoiDashboard v-if="activeTab === 'roi'" @go-tab="handleGoTab" />
     <EvalCenterPanel v-else-if="activeTab === 'eval'" />
     <OpsHealthPanel v-else-if="activeTab === 'ops_health'" @inspect-trace="openDetailById" />
     <QaFeedbackGapPanel v-else-if="activeTab === 'feedback_gaps'" />
+    <SemanticCatalogPanel v-else-if="activeTab === 'semantic'" />
+    <DecisionExperiencePanel v-else-if="activeTab === 'experiences'" />
 
     <template v-else>
     <div class="stat-grid">
@@ -174,6 +178,8 @@ import BossRoiDashboard from '@/extensions/views/BossRoiDashboard.vue'
 import EvalCenterPanel from '@/extensions/views/EvalCenterPanel.vue'
 
 const OpsHealthPanel = defineAsyncComponent(() => import('@/extensions/views/OpsHealthPanel.vue'))
+const SemanticCatalogPanel = defineAsyncComponent(() => import('@/extensions/views/SemanticCatalogPanel.vue'))
+const DecisionExperiencePanel = defineAsyncComponent(() => import('@/extensions/views/DecisionExperiencePanel.vue'))
 import {
   getObservabilitySummary,
   getObservabilityTraceDetail,

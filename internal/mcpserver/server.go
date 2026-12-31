@@ -21,9 +21,11 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/extension/chatcapture"
+	"github.com/Tencent/WeKnora/internal/extension/experience"
 	"github.com/Tencent/WeKnora/internal/extension/observability"
 	"github.com/Tencent/WeKnora/internal/extension/qafeedback"
 	"github.com/Tencent/WeKnora/internal/extension/retrieval"
+	"github.com/Tencent/WeKnora/internal/extension/semantic"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ratelimit"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -65,6 +67,8 @@ type Server struct {
 	documentReader   interfaces.DocumentReader
 	obsStore         *observability.Store
 	feedbackStore    *qafeedback.Store
+	semanticStore    *semantic.Store
+	experienceStore  *experience.Store
 	db               *gorm.DB
 	cfg              *config.Config
 
@@ -168,6 +172,16 @@ func (s *Server) SetObservabilityStore(store *observability.Store) {
 // searches automatically register deduplicated knowledge gaps.
 func (s *Server) SetFeedbackStore(store *qafeedback.Store) {
 	s.feedbackStore = store
+}
+
+// SetSemanticStore attaches the business semantic/metric catalog store.
+func (s *Server) SetSemanticStore(store *semantic.Store) {
+	s.semanticStore = store
+}
+
+// SetExperienceStore attaches the scheduling/cockpit decision experience store.
+func (s *Server) SetExperienceStore(store *experience.Store) {
+	s.experienceStore = store
 }
 
 const serverInstructions = "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope, " +
@@ -338,6 +352,8 @@ func (s *Server) toolCatalog() []server.ServerTool {
 		{Tool: readGroupChatAttachmentTool(), Handler: s.handleReadGroupChatAttachment},
 		{Tool: askTool(), Handler: s.handleAsk},
 		{Tool: submitQAFeedbackTool(), Handler: s.handleSubmitQAFeedback},
+		{Tool: getSemanticContextTool(), Handler: s.handleGetSemanticContext},
+		{Tool: recallDecisionExperiencesTool(), Handler: s.handleRecallDecisionExperiences},
 		{Tool: wikiSearchTool(), Handler: s.handleWikiSearch},
 		{Tool: wikiReadPageTool(), Handler: s.handleWikiReadPage},
 		{Tool: wikiIndexTool(), Handler: s.handleWikiIndex},
@@ -345,6 +361,7 @@ func (s *Server) toolCatalog() []server.ServerTool {
 		{Tool: updateDocumentTool(), Handler: s.handleUpdateDocument},
 		{Tool: deleteDocumentTool(), Handler: s.handleDeleteDocument},
 		{Tool: saveGroupChatAttachmentTool(), Handler: s.handleSaveGroupChatAttachment},
+		{Tool: recordDecisionExperienceTool(), Handler: s.handleRecordDecisionExperience},
 	}
 }
 

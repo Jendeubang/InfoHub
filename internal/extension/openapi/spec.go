@@ -167,6 +167,93 @@ func BuildOpenAPISpec() map[string]any {
 					},
 				},
 			},
+			"/semantic/context": map[string]any{
+				"post": map[string]any{
+					"summary":     "获取业务语义、指标口径、Query 改写与回答模板约束上下文",
+					"description": "需要 retrieve 或 full_access 能力。供经营驾驶舱与 SCM 排产 Agent 在生成 SQL / 推演前获取确定性业务口径。",
+					"parameters":  []map[string]any{{"$ref": "#/components/parameters/ActingUserHeader"}},
+					"requestBody": map[string]any{
+						"required": true,
+						"content": map[string]any{
+							"application/json": map[string]any{
+								"schema": map[string]any{
+									"type":     "object",
+									"required": []string{"query"},
+									"properties": map[string]any{
+										"query":  map[string]any{"type": "string"},
+										"domain": map[string]any{"type": "string", "enum": []string{"cockpit", "finite_capacity", "order_driven", "general"}},
+										"limit":  map[string]any{"type": "integer", "default": 5},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "结构化语义上下文与 constraint_prompt"},
+					},
+				},
+			},
+			"/experiences": map[string]any{
+				"post": map[string]any{
+					"summary":     "人工确认后幂等回写排产/经营决策经验（支持成功经验与踩坑反例）",
+					"description": "需要 ingest 或 full_access 能力。scheduling_mode 区分有限排产（finite_capacity）与按订单需求排产（order_driven）。",
+					"requestBody": map[string]any{
+						"required": true,
+						"content": map[string]any{
+							"application/json": map[string]any{
+								"schema": map[string]any{
+									"type":     "object",
+									"required": []string{"title"},
+									"properties": map[string]any{
+										"external_id":          map[string]any{"type": "string"},
+										"source_system":        map[string]any{"type": "string"},
+										"scheduling_mode":      map[string]any{"type": "string", "enum": []string{"finite_capacity", "order_driven", "cockpit", "general"}},
+										"scenario_type":        map[string]any{"type": "string"},
+										"outcome":              map[string]any{"type": "string", "enum": []string{"success", "pitfall"}},
+										"title":                map[string]any{"type": "string"},
+										"context_summary":      map[string]any{"type": "string"},
+										"action_taken":         map[string]any{"type": "string"},
+										"lesson_learned":       map[string]any{"type": "string"},
+										"constraints_snapshot": map[string]any{"type": "object"},
+										"impact_metrics":       map[string]any{"type": "object"},
+										"confirmed_by":         map[string]any{"type": "string"},
+										"classification":       map[string]any{"type": "string", "enum": []string{"PUBLIC", "INTERNAL", "SENSITIVE", "RESTRICTED"}},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "写入成功"},
+					},
+				},
+			},
+			"/experiences/recall": map[string]any{
+				"post": map[string]any{
+					"summary":     "按排产模式双轨召回历史成功方案与踩坑反例",
+					"description": "需要 retrieve 或 full_access 能力。默认返回 Top-3 成功经验 + Top-2 踩坑反例，严格隔离 finite_capacity 与 order_driven。",
+					"requestBody": map[string]any{
+						"required": true,
+						"content": map[string]any{
+							"application/json": map[string]any{
+								"schema": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"query":           map[string]any{"type": "string"},
+										"scheduling_mode": map[string]any{"type": "string", "enum": []string{"finite_capacity", "order_driven", "cockpit", "general"}},
+										"scenario_type":   map[string]any{"type": "string"},
+										"success_limit":   map[string]any{"type": "integer", "default": 3},
+										"pitfall_limit":   map[string]any{"type": "integer", "default": 2},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "双轨正反经验列表与 prompt_summary"},
+					},
+				},
+			},
 		},
 	}
 }
